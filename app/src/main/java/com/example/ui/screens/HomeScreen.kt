@@ -14,6 +14,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -207,6 +209,8 @@ fun HomeScreen(
     val allOrders by viewModel.allOrders.collectAsState()
     val eyeCareEnabled by viewModel.eyeCareEnabled.collectAsState()
     val eyeCareBrightness by viewModel.eyeCareBrightness.collectAsState()
+    val isAdminUnlocked by viewModel.isAdminUnlocked.collectAsState()
+    val showAdminControl = isAdminUnlocked || (currentCustomer?.isAdmin == true)
     var isEyeCarePanelExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(products) {
@@ -319,6 +323,35 @@ fun HomeScreen(
                                         color = AccentGold,
                                         softWrap = false
                                     )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            if (showAdminControl) {
+                                Surface(
+                                    onClick = { viewModel.openAdminControlRoom() },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = AccentGold.copy(alpha = 0.18f),
+                                    border = BorderStroke(1.dp, AccentGold),
+                                    modifier = Modifier.testTag("home_admin_control_shortcut_btn")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AdminPanelSettings,
+                                            contentDescription = "Admin Control Room",
+                                            tint = AccentGold,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = "Admin",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = AccentGold
+                                        )
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.width(7.dp))

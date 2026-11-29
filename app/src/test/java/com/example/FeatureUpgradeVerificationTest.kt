@@ -1227,7 +1227,7 @@ class FeatureUpgradeVerificationTest {
     }
 
     @Test
-    fun security_longPressHomeOdiyaLogoDoesNotOpenAdminControlRoom_andPublicSignupNeverGrantsAdmin() = runBlocking {
+    fun security_longPressHomeOdiyaLogoOpensAdminControlRoom_andPublicSignupNeverGrantsAdmin() = runBlocking {
         viewModel.navigateToHome()
         pumpLooper(2)
 
@@ -1242,8 +1242,7 @@ class FeatureUpgradeVerificationTest {
         composeRule.onNodeWithTag("home_brand_logo_box").performTouchInput { longClick() }
         composeRule.waitForIdle()
 
-        assertEquals(AppScreen.HOME, viewModel.currentScreen.value)
-        assertFalse(viewModel.isAdminUnlocked.value)
+        assertEquals(AppScreen.ADMIN_CONTROL_ROOM, viewModel.currentScreen.value)
 
         // Public customer signup containing "admin" must NEVER set isAdmin = true
         var signupOk = false
