@@ -117,7 +117,8 @@ fun generateQrBitmap(content: String, size: Int = 720): Bitmap? {
 fun generateShareableQrPosterBitmap(
     content: String,
     title: String = "ODIYA",
-    subtitle: String = "Scan with Phone Camera or QR Scanner"
+    subtitle: String = "Scan with Phone Camera or QR Scanner",
+    versionLabel: String = "v${com.example.BuildConfig.VERSION_NAME} • Build ${com.example.BuildConfig.VERSION_CODE}"
 ): Bitmap? {
     val qr = generateQrBitmap(content, 720) ?: return null
     val width = 960
@@ -132,23 +133,34 @@ fun generateShareableQrPosterBitmap(
     val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.parseColor("#0F172A")
     }
-    canvas.drawRoundRect(RectF(36f, 36f, width - 36f, 200f), 28f, 28f, headerPaint)
+    canvas.drawRoundRect(RectF(36f, 36f, width - 36f, 206f), 28f, 28f, headerPaint)
 
     val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
-        textSize = 52f
+        textSize = 48f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
-    canvas.drawText(title, width / 2f, 114f, titlePaint)
+    canvas.drawText(title, width / 2f, 102f, titlePaint)
 
     val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.parseColor("#38BDF8")
-        textSize = 28f
+        textSize = 25f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
-    canvas.drawText(subtitle, width / 2f, 166f, subPaint)
+    canvas.drawText(subtitle, width / 2f, 146f, subPaint)
+
+    val cleanVerLabel = versionLabel.trim()
+    if (cleanVerLabel.isNotBlank()) {
+        val verPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.parseColor("#4ADE80")
+            textSize = 24f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("Latest Release: $cleanVerLabel", width / 2f, 184f, verPaint)
+    }
 
     // QR border card
     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -177,7 +189,7 @@ fun generateShareableQrPosterBitmap(
     // Footer instruction & URL
     val ctaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.parseColor("#0F172A")
-        textSize = 28f
+        textSize = 27f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }

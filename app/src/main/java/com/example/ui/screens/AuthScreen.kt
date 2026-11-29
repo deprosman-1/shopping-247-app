@@ -574,6 +574,38 @@ fun AuthScreen(
                                 }
                             }
                         }
+
+                        val installedVersionInfo = remember(viewModel) { viewModel.getInstalledAppVersion() }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showQrDialog = true }
+                                .testTag("auth_installed_version_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "ODIYA App Version",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "v${installedVersionInfo.second} (Build ${installedVersionInfo.first})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = SuccessGreen
+                                )
+                            }
+                        }
                     }
 
                     CustomerAccountDestination.WELCOME_PROFILE -> {

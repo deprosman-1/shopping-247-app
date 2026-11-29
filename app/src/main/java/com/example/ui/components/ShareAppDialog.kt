@@ -165,12 +165,29 @@ fun ShareAppDialog(
     var includeCloudCreds by remember(hasCloudCreds) { mutableStateOf(hasCloudCreds) }
     var showWebPortalPreview by remember { mutableStateOf(false) }
 
-    val directConnectUrl = remember(hasCloudCreds, savedSbUrl, savedSbKey) {
-        if (hasCloudCreds) {
+    val installedVerInfo = remember(viewModel) {
+        viewModel?.getInstalledAppVersion()
+            ?: (com.example.BuildConfig.VERSION_CODE to com.example.BuildConfig.VERSION_NAME)
+    }
+    val effectiveLatestCode = maxOf(installedVerInfo.first, storeProfile.latestAppVersionCode)
+    val effectiveLatestName = if (installedVerInfo.first >= storeProfile.latestAppVersionCode) {
+        installedVerInfo.second
+    } else {
+        storeProfile.latestAppVersionName.ifBlank { installedVerInfo.second }
+    }
+    val effectiveVersionBadge = "v$effectiveLatestName • Build $effectiveLatestCode"
+
+    val directConnectUrl = remember(hasCloudCreds, savedSbUrl, savedSbKey, effectiveLatestCode, effectiveLatestName) {
+        val baseAppUri = if (hasCloudCreds) {
             "depros://connect?sb_url=${Uri.encode(savedSbUrl)}&sb_key=${Uri.encode(savedSbKey)}"
         } else {
             "depros://open"
         }
+        com.example.util.WebPortalExporter.buildVersionedShareUrl(
+            baseUrl = baseAppUri,
+            versionCode = effectiveLatestCode,
+            versionName = effectiveLatestName
+        )
     }
 
     val rawShareUrl = remember(linkMode, customUrl, directConnectUrl) {
@@ -184,35 +201,32 @@ fun ShareAppDialog(
         }
     }
 
-    val activeShareUrl = remember(rawShareUrl, includeCloudCreds, hasCloudCreds, savedSbUrl, savedSbKey, linkMode) {
+    val activeShareUrl = remember(rawShareUrl, includeCloudCreds, hasCloudCreds, savedSbUrl, savedSbKey, linkMode, effectiveLatestCode, effectiveLatestName) {
         val isDirectApkLink = com.example.util.WebPortalExporter.isDirectApkReleaseUrl(rawShareUrl)
         if (linkMode == 1 || !rawShareUrl.startsWith("http", ignoreCase = true) || isDirectApkLink) {
             rawShareUrl
         } else {
-            val baseWithSlash = if (!rawShareUrl.contains("?") && rawShareUrl.count { it == '/' } == 2) {
-                "$rawShareUrl/"
-            } else {
-                rawShareUrl
-            }
-            val sep = if (baseWithSlash.contains("?")) "&" else "?"
-            if (includeCloudCreds && hasCloudCreds) {
-                "${baseWithSlash}${sep}open_app=1&sb_url=${Uri.encode(savedSbUrl)}&sb_key=${Uri.encode(savedSbKey)}"
-            } else {
-                "${baseWithSlash}${sep}open_app=1"
-            }
+            com.example.util.WebPortalExporter.buildVersionedShareUrl(
+                baseUrl = rawShareUrl,
+                sbUrl = savedSbUrl,
+                sbKey = savedSbKey,
+                includeCloudCreds = includeCloudCreds && hasCloudCreds,
+                versionCode = effectiveLatestCode,
+                versionName = effectiveLatestName
+            )
         }
     }
 
-    val shareTextPayload = remember(activeShareUrl, directConnectUrl, linkMode, storeProfile) {
+    val shareTextPayload = remember(activeShareUrl, directConnectUrl, linkMode, storeProfile, effectiveVersionBadge) {
         val isLiveWeb = activeShareUrl.startsWith("http", ignoreCase = true)
         buildString {
-            append("🛍️ ${storeName.uppercase()}\n${storeProfile.tagline}\n")
+            append("🛍️ ${storeName.uppercase()} ($effectiveVersionBadge)\n${storeProfile.tagline}\n")
             val allPhones = listOf(storeProfile.phoneNumber, storeProfile.secondaryPhoneNumber).filter { it.isNotBlank() }.joinToString(" / ")
             if (allPhones.isNotBlank()) append("📞 Phone: $allPhones\n")
             if (storeProfile.storeAddress.isNotBlank()) append("📍 Address: ${storeProfile.storeAddress}\n")
             append("\n")
             if (isLiveWeb) {
-                append("📲 Open $storeName App or Web Storefront:\n$activeShareUrl\n\n")
+                append("📲 Open $storeName App or Web Storefront ($effectiveVersionBadge):\n$activeShareUrl\n\n")
             }
             if (directConnectUrl.contains("sb_url=")) {
                 append("🔗 Direct App Sync Link (for installed APK):\n$directConnectUrl\n\n")
@@ -220,7 +234,7 @@ fun ShareAppDialog(
             append("📱 ALREADY HAVE $storeName INSTALLED?\n")
             append("Tap the link above to open the app automatically — or copy this message and paste it into: $storeName → Account → Link Now!\n\n")
             append("📦 NEW CUSTOMER?\n")
-            append("Tap the link above to browse live or download the official Android APK.")
+            append("Tap the link above to browse live or download the latest official Android APK ($effectiveVersionBadge).")
         }
     }
 
@@ -508,7 +522,9 @@ fun ShareAppDialog(
                                             storePhone = storeProfile.phoneNumber,
                                             storeAddress = storeProfile.storeAddress,
                                             storeEmail = storeProfile.supportEmail,
-                                            apkDownloadUrl = storeProfile.apkDownloadUrl
+                                            apkDownloadUrl = storeProfile.apkDownloadUrl,
+                                            appVersionName = effectiveLatestName,
+                                            appVersionCode = effectiveLatestCode
                                         )
                                     },
                                     modifier = Modifier.weight(1f).height(44.dp)
@@ -591,8 +607,25 @@ fun ShareAppDialog(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = SuccessGreen.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("share_qr_version_badge")
+                ) {
+                    Text(
+                        text = "Latest Release: $effectiveVersionBadge",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = SuccessGreen,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
                 Text(
-                    text = "Point any QR Code Scanner, Phone Camera, or Google Lens here to open & install instantly",
+                    text = "Point any QR Code Scanner, Phone Camera, or Google Lens here to open & install $effectiveVersionBadge instantly",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -603,7 +636,14 @@ fun ShareAppDialog(
 
                 // Share / Save Scannable QR Code Poster Image Button
                 OutlinedButton(
-                    onClick = { shareQrCodeImage(context, activeShareUrl, storeTitle = storeName) },
+                    onClick = {
+                        shareQrCodeImage(
+                            context = context,
+                            qrTargetUrl = activeShareUrl,
+                            storeTitle = storeName,
+                            versionLabel = effectiveVersionBadge
+                        )
+                    },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -699,8 +739,8 @@ fun ShareAppDialog(
                 // BROADCAST APP INVITE TO ADMIN, CUSTOMER WHATSAPP & SOCIALS
                 Button(
                     onClick = {
-                        val broadcastText = "🚀 *INVITATION TO JOIN $storeName*\n\n" +
-                            "Hello friends, customers & partners! You're invited to install and use *${storeName}* — your always-on digital store with live catalog browsing, instant pre-orders, secure offline/online payments (Paystack, OPay, Moniepoint, PalmPay, POS), and real-time delivery tracking.\n\n" +
+                        val broadcastText = "🚀 *INVITATION TO JOIN $storeName ($effectiveVersionBadge)*\n\n" +
+                            "Hello friends, customers & partners! You're invited to install and use *${storeName}* ($effectiveVersionBadge) — your always-on digital store with live catalog browsing, instant pre-orders, secure offline/online payments (Paystack, OPay, Moniepoint, PalmPay, POS), and real-time delivery tracking.\n\n" +
                             "📲 *Download & Open Portal:* $activeShareUrl\n\n" +
                             "Tap the link above or open the app to shop anytime!"
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -888,7 +928,7 @@ fun ShareAppDialog(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // UPDATE APP BUTTON FOR NATIVE APK DOWNLOADS
-                val installedVerPair = remember(viewModel) { viewModel?.getInstalledAppVersion() ?: (1 to "1.0") }
+                val installedVerPair = installedVerInfo
                 var isCheckingApkUpdate by remember { mutableStateOf(false) }
                 Button(
                     onClick = {
@@ -926,7 +966,7 @@ fun ShareAppDialog(
                         Icon(Icons.Default.Update, contentDescription = "Update App", modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Update App (Installed v${installedVerPair.second})",
+                            text = "Update App (Installed v${installedVerPair.second} • Build ${installedVerPair.first})",
                             fontWeight = FontWeight.Black,
                             fontSize = 12.5.sp
                         )
@@ -942,6 +982,8 @@ fun ShareAppDialog(
                         storeAddress = storeProfile.storeAddress,
                         storeEmail = storeProfile.supportEmail,
                         apkDownloadUrl = storeProfile.apkDownloadUrl,
+                        appVersionName = effectiveLatestName,
+                        appVersionCode = effectiveLatestCode,
                         onDismiss = { showWebPortalPreview = false }
                     )
                 }
@@ -1065,7 +1107,7 @@ fun ShareAppDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                val installedInfo = remember(viewModel) { viewModel?.getInstalledAppVersion() ?: (1 to "1.0") }
+                val installedInfo = installedVerInfo
                 var isCheckingUpdate by remember { mutableStateOf(false) }
                 var updateStatusMessage by remember {
                     mutableStateOf("Installed Native APK: v${installedInfo.second} (Build ${installedInfo.first})")
@@ -1100,10 +1142,10 @@ fun ShareAppDialog(
                                 color = SuccessGreen.copy(alpha = 0.15f)
                             ) {
                                 Text(
-                                    text = "v${installedInfo.second}",
+                                    text = "v${installedInfo.second} • Build ${installedInfo.first}",
                                     color = SuccessGreen,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -1198,9 +1240,18 @@ fun ShareAppDialog(
  * Generates and shares a crisp printable/scannable QR Poster PNG via FileProvider
  * so users can send the QR code to WhatsApp, printers, Instagram, or flyers.
  */
-fun shareQrCodeImage(context: Context, qrTargetUrl: String, storeTitle: String = "ODIYA") {
+fun shareQrCodeImage(
+    context: Context,
+    qrTargetUrl: String,
+    storeTitle: String = "ODIYA",
+    versionLabel: String = "v${com.example.BuildConfig.VERSION_NAME} • Build ${com.example.BuildConfig.VERSION_CODE}"
+) {
     try {
-        val posterBitmap = generateShareableQrPosterBitmap(qrTargetUrl, title = storeTitle)
+        val posterBitmap = generateShareableQrPosterBitmap(
+            content = qrTargetUrl,
+            title = storeTitle,
+            versionLabel = versionLabel
+        )
         if (posterBitmap == null) {
             Toast.makeText(context, "Could not generate QR image", Toast.LENGTH_SHORT).show()
             return
@@ -1218,13 +1269,14 @@ fun shareQrCodeImage(context: Context, qrTargetUrl: String, storeTitle: String =
             qrFile
         )
 
+        val cleanVer = versionLabel.trim().ifBlank { "v${com.example.BuildConfig.VERSION_NAME} • Build ${com.example.BuildConfig.VERSION_CODE}" }
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, qrUri)
-            putExtra(Intent.EXTRA_SUBJECT, "$storeTitle - Scan QR Code to Install")
+            putExtra(Intent.EXTRA_SUBJECT, "$storeTitle ($cleanVer) - Scan QR Code to Install")
             putExtra(
                 Intent.EXTRA_TEXT,
-                "🛍️ Scan this QR Code with your phone camera or QR scanner to install $storeTitle:\n$qrTargetUrl"
+                "🛍️ Scan this QR Code with your phone camera or QR scanner to install $storeTitle ($cleanVer):\n$qrTargetUrl"
             )
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -1278,6 +1330,7 @@ fun openInWebBrowser(context: Context, url: String) {
  * using FileProvider so recipients on Android, Chromebook, or Windows/Mac emulators receive a valid, installable APK.
  */
 fun shareCleanApkFile(context: Context, fallbackUrl: String = DEPROS_DOWNLOAD_URL) {
+    val versionLabel = "v${com.example.BuildConfig.VERSION_NAME} (Build ${com.example.BuildConfig.VERSION_CODE})"
     try {
         val appInfo = context.applicationInfo
         val sourceApk = File(appInfo.sourceDir)
@@ -1287,7 +1340,7 @@ fun shareCleanApkFile(context: Context, fallbackUrl: String = DEPROS_DOWNLOAD_UR
                 type = "text/plain"
                 putExtra(
                     Intent.EXTRA_TEXT,
-                    "🛍️ Download ODIYA:\n$fallbackUrl\n\n📌 In Play Protect, tap 'More details' -> 'Install anyway'!"
+                    "🛍️ Download ODIYA $versionLabel:\n$fallbackUrl\n\n📌 In Play Protect, tap 'More details' -> 'Install anyway'!"
                 )
             }
             context.startActivity(Intent.createChooser(shareIntent, "Share Download Link"))
@@ -1296,7 +1349,7 @@ fun shareCleanApkFile(context: Context, fallbackUrl: String = DEPROS_DOWNLOAD_UR
 
         val shareFolder = File(context.cacheDir, "apk_share")
         if (!shareFolder.exists()) shareFolder.mkdirs()
-        val targetApk = File(shareFolder, "Odiya_Official.apk")
+        val targetApk = File(shareFolder, "Odiya_v${com.example.BuildConfig.VERSION_NAME}_b${com.example.BuildConfig.VERSION_CODE}.apk")
 
         sourceApk.copyTo(targetApk, overwrite = true)
 
@@ -1309,14 +1362,14 @@ fun shareCleanApkFile(context: Context, fallbackUrl: String = DEPROS_DOWNLOAD_UR
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "application/vnd.android.package-archive"
             putExtra(Intent.EXTRA_STREAM, apkUri)
-            putExtra(Intent.EXTRA_SUBJECT, "ODIYA - Official App APK")
+            putExtra(Intent.EXTRA_SUBJECT, "ODIYA $versionLabel - Official App APK")
             putExtra(
                 Intent.EXTRA_TEXT,
-                "🛍️ ODIYA Official App APK\n\n" +
+                "🛍️ ODIYA Official App APK $versionLabel\n\n" +
                     "📌 EASY INSTALLATION (Android & Computer Emulators):\n" +
                     "1. Tap to open the APK file.\n" +
                     "2. When prompted 'This app may be harmful', tap 'More details' ➡️ 'Install anyway'.\n" +
-                    "3. Or open the web portal on any phone/computer: $fallbackUrl"
+                    "3. Or open the live storefront & QR portal: $fallbackUrl"
             )
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -1327,7 +1380,7 @@ fun shareCleanApkFile(context: Context, fallbackUrl: String = DEPROS_DOWNLOAD_UR
             type = "text/plain"
             putExtra(
                 Intent.EXTRA_TEXT,
-                "🛍️ Download ODIYA Official App:\n$fallbackUrl\n\nTap 'More details' -> 'Install anyway'!"
+                "🛍️ Download ODIYA Official App $versionLabel:\n$fallbackUrl\n\nTap 'More details' -> 'Install anyway'!"
             )
         }
         context.startActivity(Intent.createChooser(shareIntent, "Share Official Download Link"))

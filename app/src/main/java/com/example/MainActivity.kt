@@ -254,6 +254,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        val dataUri = intent.data
+        if (dataUri != null &&
+            (dataUri.scheme.equals("content", ignoreCase = true) || dataUri.scheme.equals("file", ignoreCase = true)) &&
+            !result.contains(dataUri)
+        ) {
+            result.add(dataUri)
+        }
         return result
     }
 
@@ -265,12 +272,23 @@ class MainActivity : ComponentActivity() {
         }
         val action = intent.action
         if (action == android.content.Intent.ACTION_SEND || action == android.content.Intent.ACTION_SEND_MULTIPLE) {
-            val uris = extractStreamUris(intent)
+            val rawUris = extractStreamUris(intent)
+            val persistedOrRawUris = rawUris.map { rawUri ->
+                if (rawUri.scheme.equals("file", ignoreCase = true)) {
+                    rawUri
+                } else {
+                    com.example.util.SharedReceiptHelper.persistSharedReceiptToAppStorage(
+                        context = applicationContext,
+                        sourceUri = rawUri,
+                        mimeTypeHint = intent.type
+                    ) ?: rawUri
+                }
+            }
             val sharedText = intent.getStringExtra(android.content.Intent.EXTRA_TEXT)
             val sharedSubject = intent.getStringExtra(android.content.Intent.EXTRA_SUBJECT)
-            if (uris.isNotEmpty() || !sharedText.isNullOrBlank()) {
+            if (persistedOrRawUris.isNotEmpty() || !sharedText.isNullOrBlank()) {
                 pendingSharedReceiptPayload.value = RawSharedReceiptPayload(
-                    streamUris = uris,
+                    streamUris = persistedOrRawUris,
                     mimeType = intent.type,
                     sharedText = sharedText,
                     sharedSubject = sharedSubject,

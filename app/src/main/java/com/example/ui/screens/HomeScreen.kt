@@ -14,7 +14,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -285,7 +284,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Compact ODIYA Logo Badge (Long-press opens restricted Admin area)
+                        // Compact ODIYA Logo Badge (Tap returns Home; long-press deactivated for customer security)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
@@ -297,10 +296,7 @@ fun HomeScreen(
                                 shadowElevation = 2.dp,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .combinedClickable(
-                                        onClick = { viewModel.navigateToHome() },
-                                        onLongClick = { viewModel.navigateTo(AppScreen.ADMIN_CONTROL_ROOM) }
-                                    )
+                                    .clickable { viewModel.navigateToHome() }
                                     .testTag("home_brand_logo_box")
                             ) {
                                 Row(
@@ -1700,10 +1696,12 @@ fun HomeScreen(
                             }
                             Button(
                                 onClick = {
+                                    val (effCode, effName) = viewModel.getEffectiveLatestAppVersion()
                                     shareQrCodeImage(
                                         context = context,
                                         qrTargetUrl = dynamicCatalogUrl,
-                                        storeTitle = "${storeProfile.storeName.ifBlank { "ODIYA" }} ($scopeSummary)"
+                                        storeTitle = "${storeProfile.storeName.ifBlank { "ODIYA" }} ($scopeSummary)",
+                                        versionLabel = "v$effName • Build $effCode"
                                     )
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),

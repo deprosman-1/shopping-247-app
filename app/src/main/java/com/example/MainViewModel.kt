@@ -74,6 +74,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.UUID
 
@@ -542,11 +543,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 info.versionCode
             }
-            val name = info.versionName?.ifBlank { "1.0" } ?: "1.0"
+            val name = info.versionName?.ifBlank { BuildConfig.VERSION_NAME } ?: BuildConfig.VERSION_NAME
             code to name
         } catch (_: Exception) {
-            1 to "1.0"
+            BuildConfig.VERSION_CODE to BuildConfig.VERSION_NAME
         }
+    }
+
+    fun getEffectiveLatestAppVersion(): Pair<Int, String> {
+        val (installedCode, installedName) = getInstalledAppVersion()
+        val profile = _storeProfile.value
+        val effectiveCode = maxOf(installedCode, profile.latestAppVersionCode)
+        val effectiveName = if (installedCode >= profile.latestAppVersionCode) {
+            installedName
+        } else {
+            profile.latestAppVersionName.ifBlank { installedName }
+        }
+        return effectiveCode to effectiveName
     }
 
     fun checkForAppUpdates() {
@@ -1288,6 +1301,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isFullScreen.value = !_isFullScreen.value
     }
 
+    fun setFullScreen(enabled: Boolean) {
+        _isFullScreen.value = enabled
+    }
+
     // Standard Vertical Scrolling Modes (Grid & Horizontal Shelves)
     private val _catalogBrowseMode = MutableStateFlow(CatalogBrowseMode.CAROUSEL_AND_GRID)
     val catalogBrowseMode: StateFlow<CatalogBrowseMode> = _catalogBrowseMode.asStateFlow()
@@ -1521,11 +1538,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             adminPrefs.getBoolean("is_known_admin_device", false)
 
     fun selectAdminTab(tabIndex: Int) {
-        _adminSelectedTab.value = tabIndex.coerceIn(0, 11)
+        _adminSelectedTab.value = tabIndex.coerceIn(0, 13)
     }
 
     fun openAdminControlRoom(initialTab: Int = 0) {
-        _adminSelectedTab.value = initialTab.coerceIn(0, 11)
+        _adminSelectedTab.value = initialTab.coerceIn(0, 13)
         navigateTo(AppScreen.ADMIN_CONTROL_ROOM)
     }
 
@@ -1556,12 +1573,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun lockAdmin() {
         _isAdminUnlocked.value = false
         _isAdminDeviceAuthorized.value = false
+        _isFullScreen.value = false
         adminPrefs.edit().putBoolean("is_admin_device_authorized", false).apply()
     }
 
     fun hideAdminControlForCustomerMode() {
         _isAdminUnlocked.value = false
         _isAdminDeviceAuthorized.value = false
+        _isFullScreen.value = false
         adminPrefs.edit()
             .putBoolean("is_admin_device_authorized", false)
             .putBoolean("is_known_admin_device", false)
@@ -3023,6 +3042,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Navigation Methods
     fun navigateTo(screen: AppScreen) {
         if (_currentScreen.value != screen) {
+            if (_currentScreen.value == AppScreen.ADMIN_CONTROL_ROOM && screen != AppScreen.ADMIN_CONTROL_ROOM) {
+                _isFullScreen.value = false
+            }
             screenStack.add(_currentScreen.value)
             _currentScreen.value = screen
             if (screen != AppScreen.ADMIN_CONTROL_ROOM && !(screen == AppScreen.AUTH && _currentCustomer.value == null)) {
@@ -3044,6 +3066,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun navigateBack(): Boolean {
         if (screenStack.isNotEmpty()) {
             val dest = screenStack.removeAt(screenStack.size - 1)
+            if (_currentScreen.value == AppScreen.ADMIN_CONTROL_ROOM && dest != AppScreen.ADMIN_CONTROL_ROOM) {
+                _isFullScreen.value = false
+            }
             _currentScreen.value = dest
             if (dest != AppScreen.ADMIN_CONTROL_ROOM) {
                 reportCustomerOnlineHeartbeat(screenName = dest.name)
@@ -3051,6 +3076,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return true
         }
         if (_currentScreen.value != AppScreen.HOME) {
+            _isFullScreen.value = false
             _currentScreen.value = AppScreen.HOME
             reportCustomerOnlineHeartbeat(screenName = AppScreen.HOME.name)
             return true
@@ -3060,6 +3086,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun navigateToHome() {
         screenStack.clear()
+        _isFullScreen.value = false
         _currentScreen.value = AppScreen.HOME
         reportCustomerOnlineHeartbeat(screenName = AppScreen.HOME.name)
     }
@@ -4223,6 +4250,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signIn(phoneOrEmail: String, pass: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
+        val cleanIdentifier = phoneOrEmail.trim()
+        if ((cleanIdentifier.equals("odiya-admin", ignoreCase = true) || cleanIdentifier.equals("admin", ignoreCase = true)) &&
+            verifyAdminPassword(pass)
+        ) {
+            openAdminControlRoom(0)
+            onSuccess()
+            return
+        }
         viewModelScope.launch {
             val res = repository.authenticateCustomer(phoneOrEmail, pass)
             res.fold(
@@ -4238,6 +4273,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     voiceManager.speakCustomerSignIn(customer.fullName)
                     reportCustomerOnlineHeartbeat(isOnlineNow = true, explicitCustomer = customer)
+                    if (customer.isAdmin) {
+                        _isAdminUnlocked.value = true
+                        _isAdminDeviceAuthorized.value = true
+                        adminPrefs.edit().putBoolean("is_known_admin_device", true).apply()
+                    }
                     onSuccess()
                 },
                 onFailure = { error ->
@@ -4620,11 +4660,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun buildCustomerSyncLink(baseShareUrl: String? = null): String? {
         val cfg = repository.supabaseSync.getConfig()
         if (repository.supabaseSync.isPlaceholderConfig(cfg.url, cfg.anonKey)) return null
+        val (verCode, verName) = getEffectiveLatestAppVersion()
         val encUrl = java.net.URLEncoder.encode(cfg.url, "UTF-8")
         val encKey = java.net.URLEncoder.encode(cfg.anonKey, "UTF-8")
+        val encVer = java.net.URLEncoder.encode(verName, "UTF-8")
         val normalizedBase = baseShareUrl?.let { com.example.util.WebPortalExporter.normalizePortalUrl(it) }.orEmpty()
         return if (normalizedBase.isBlank()) {
-            "depros://connect?sb_url=$encUrl&sb_key=$encKey"
+            "depros://connect?sb_url=$encUrl&sb_key=$encKey&ver=$encVer&build=$verCode"
         } else {
             val baseWithRootSlash = if (!normalizedBase.contains("?") && normalizedBase.count { it == '/' } == 2) {
                 "$normalizedBase/"
@@ -4632,7 +4674,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 normalizedBase
             }
             val sep = if (baseWithRootSlash.contains("?")) "&" else "?"
-            "${baseWithRootSlash}${sep}open_app=1&sb_url=$encUrl&sb_key=$encKey"
+            "${baseWithRootSlash}${sep}open_app=1&ver=$encVer&build=$verCode&sb_url=$encUrl&sb_key=$encKey"
         }
     }
 
@@ -4646,10 +4688,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?.let { com.example.util.WebPortalExporter.normalizePortalUrl(it) }
             ?.takeIf { it.isNotBlank() }
             ?: savedPortal.ifBlank { com.example.util.WebPortalExporter.DEFAULT_LIVE_PORTAL_URL }
+        val (verCode, verName) = getEffectiveLatestAppVersion()
+        val encVer = java.net.URLEncoder.encode(verName, "UTF-8")
         val baseWithSync = buildCustomerSyncLink(resolvedBase) ?: run {
             val clean = if (!resolvedBase.contains("?") && resolvedBase.count { it == '/' } == 2) "$resolvedBase/" else resolvedBase
             val sep = if (clean.contains("?")) "&" else "?"
-            "${clean}${sep}open_app=1"
+            "${clean}${sep}open_app=1&ver=$encVer&build=$verCode"
         }
         val extraParams = buildList {
             val cat = category?.trim().takeIf { !it.isNullOrBlank() && !it.equals("All", ignoreCase = true) }
@@ -4719,6 +4763,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val activePaystackOrderId = _paystackCheckoutState.value.orderId
             val methodTag = pending.detectedPaymentMethod?.title ?: pending.sourceAppLabel
+            // On cold start from Share -> ODIYA, Room cart items may take ~100-400ms to emit; wait briefly before deciding navigation.
+            if (_cartItems.value.isEmpty() && activePaystackOrderId.isBlank()) {
+                withTimeoutOrNull(700L) {
+                    _cartItems.first { it.isNotEmpty() }
+                }
+            }
             if (activePaystackOrderId.isNotBlank() && savedFileUri != null && _cartItems.value.isEmpty()) {
                 attachReceiptToPaystackOrder(
                     orderId = activePaystackOrderId,

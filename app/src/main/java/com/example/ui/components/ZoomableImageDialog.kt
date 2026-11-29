@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -61,6 +62,7 @@ fun ZoomableImageDialog(
     imageUrl: String?,
     title: String,
     category: String = "",
+    colorFilter: ColorFilter? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -123,6 +125,7 @@ fun ZoomableImageDialog(
                     contentDescription = title,
                     contentScale = ContentScale.Fit,
                     filterQuality = FilterQuality.High,
+                    colorFilter = colorFilter,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 12.dp, vertical = 68.dp)

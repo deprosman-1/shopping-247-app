@@ -8,12 +8,16 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.DeprosDatabase
@@ -22,13 +26,21 @@ import com.example.data.model.HostingPeriodUnit
 import com.example.data.model.PartnerAgreementStatus
 import com.example.data.model.PartnershipInterestStatus
 import com.example.data.model.PaymentMethod
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.example.data.model.Product
 import com.example.data.model.ProductColor
+import com.example.data.model.ProductVariantPrice
 import com.example.data.model.AppUpdateManifest
 import com.example.data.remote.LiveCallMode
 import com.example.data.remote.LiveCallPhase
 import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.ProductStandardCard
 import com.example.ui.components.ReceiptViewDialog
 import com.example.ui.screens.AdminControlRoomScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CartScreen
 import com.example.ui.screens.CategoriesScreen
 import com.example.ui.screens.CustomerPartnershipPage
@@ -46,6 +58,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -1143,6 +1156,430 @@ class FeatureUpgradeVerificationTest {
             .assertTextContains("MONIE-44556677", substring = true)
         composeRule.onNodeWithTag("send_orders_and_receipt_button")
             .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun appVersion_reportsBuild4Version21_inViewModelAndAuthScreen() {
+        val (buildCode, versionName) = viewModel.getInstalledAppVersion()
+        assertEquals(4, buildCode)
+        assertEquals("2.1", versionName)
+
+        viewModel.openCustomerAccountShortcut()
+        composeRule.setContent {
+            MyApplicationTheme {
+                AuthScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("auth_installed_version_badge")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("v2.1 (Build 4)", substring = true)
+    }
+
+    @Test
+    fun appVersion_reportsBuild4Version21_inHelpSupportScreen() {
+        composeRule.setContent {
+            MyApplicationTheme {
+                HelpSupportScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("help_installed_version_badge")
+            .assertIsDisplayed()
+            .assertTextContains("v2.1 (Build 4)", substring = true)
+    }
+
+    @Test
+    fun shareToOdiya_persistsSharedImageWithoutDuplicationAndNavigatesToCheckout() = runBlocking {
+        val sampleProduct = viewModel.allProducts.value.first()
+        viewModel.addToCart(sampleProduct) { _, _ -> }
+        pumpLooper(4)
+
+        val sharedDir = java.io.File(app.filesDir, "shared_receipts").apply { mkdirs() }
+        sharedDir.listFiles()?.forEach { it.delete() }
+        val prePersistedFile = java.io.File(sharedDir, "opay_share_once.jpg").apply {
+            writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 10, 20, 30, 40))
+        }
+        val persistedUri = com.example.util.SharedReceiptHelper.persistSharedReceiptToAppStorage(
+            context = app,
+            sourceUri = android.net.Uri.fromFile(prePersistedFile),
+            mimeTypeHint = "image/jpeg"
+        )
+        assertEquals(android.net.Uri.fromFile(prePersistedFile), persistedUri)
+
+        viewModel.handleIncomingSharedReceipt(
+            context = app,
+            streamUris = listOf(persistedUri!!),
+            mimeTypeHint = "image/jpeg",
+            sharedText = "OPay Receipt Session ID: OPAY-776655",
+            sharedSubject = "OPay Receipt"
+        ) {}
+        repeat(15) {
+            if (viewModel.pendingSharedReceipt.value != null && viewModel.currentScreen.value == AppScreen.CHECKOUT) return@repeat
+            pumpLooper(4)
+        }
+
+        assertEquals(AppScreen.CHECKOUT, viewModel.currentScreen.value)
+        assertEquals(android.net.Uri.fromFile(prePersistedFile).toString(), viewModel.pendingSharedReceipt.value?.receiptUri)
+        assertEquals(1, sharedDir.listFiles()?.size)
+    }
+
+    @Test
+    fun security_longPressHomeOdiyaLogoDoesNotOpenAdminControlRoom_andPublicSignupNeverGrantsAdmin() = runBlocking {
+        viewModel.navigateToHome()
+        pumpLooper(2)
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                HomeScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("home_brand_logo_box").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_brand_logo_box").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        assertEquals(AppScreen.HOME, viewModel.currentScreen.value)
+        assertFalse(viewModel.isAdminUnlocked.value)
+
+        // Public customer signup containing "admin" must NEVER set isAdmin = true
+        var signupOk = false
+        viewModel.signUp(
+            name = "Odiya Admin Tester",
+            pass = "custpass123",
+            phone = "+2348091234567",
+            address = "Lagos",
+            onSuccess = { signupOk = true },
+            onError = {}
+        )
+        repeat(15) {
+            if (signupOk) return@repeat
+            pumpLooper(4)
+        }
+        assertTrue(signupOk)
+        assertFalse(viewModel.currentCustomer.value?.isAdmin == true)
+        assertFalse(viewModel.isAdminUnlocked.value)
+
+        // Admin sign-in via Sign In portal with admin identifier + admin password works cleanly
+        viewModel.signOut()
+        pumpLooper(2)
+        var adminSignInOk = false
+        viewModel.signIn(
+            phoneOrEmail = "odiya-admin",
+            pass = viewModel.adminPassword.value,
+            onSuccess = { adminSignInOk = true },
+            onError = {}
+        )
+        repeat(10) {
+            if (adminSignInOk) return@repeat
+            pumpLooper(3)
+        }
+        assertTrue(adminSignInOk)
+        assertTrue(viewModel.isAdminUnlocked.value)
+        assertEquals(AppScreen.ADMIN_CONTROL_ROOM, viewModel.currentScreen.value)
+    }
+
+    @Test
+    fun checkout_clipboardCopiesAccountAndAmountWithInstruction_andPosAllowsOptionalReceiptSubmission() {
+        runBlocking {
+            val sampleProduct = viewModel.allProducts.value.first()
+            viewModel.addToCart(sampleProduct) { _, _ -> }
+            viewModel.saveCustomerDeliveryInfo("Tunde Ade", "08011223344", "15 Lekki Phase 1, Lagos")
+            pumpLooper(5)
+        }
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                com.example.ui.screens.CheckoutScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Proceed with Delivery", substring = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Verify clipboard hint message & single-click dual copy on BankTransferDetailsBox
+        composeRule.onNodeWithTag("bank_box_clipboard_paste_hint")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Tap to paste odiya account number and total amount", substring = true)
+
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val recordedClips = mutableListOf<String>()
+        val clipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
+            cm.primaryClip?.getItemAt(0)?.text?.toString()?.let { recordedClips.add(it) }
+        }
+        cm.addPrimaryClipChangedListener(clipListener)
+        composeRule.onNodeWithTag("bank_box_clipboard_paste_hint").performClick()
+        composeRule.waitForIdle()
+        cm.removePrimaryClipChangedListener(clipListener)
+
+        assertTrue(recordedClips.size >= 2)
+        assertTrue(recordedClips.any { it.contains(".") })
+
+        // Select POS Terminal Transfer -> optional receipt badge displayed, gallery & inbox options available, submits without blocking dialog
+        composeRule.onNodeWithText("POS Terminal Transfer", substring = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("pos_optional_receipt_badge")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("upload_receipt_picker_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("upload_receipt_pdf_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("send_orders_and_receipt_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        runBlocking { pumpLooper(8) }
+
+        composeRule.onNodeWithText("ORDER DECLINED").assertDoesNotExist()
+        assertTrue(viewModel.allOrders.value.any { it.paymentMethod == PaymentMethod.POS_TRANSFER && it.customerName == "Tunde Ade" })
+    }
+
+    @Test
+    fun adminControlRoom_singleClickOnAnyScrollableTabOpensAndExitsFullScreen() {
+        runBlocking {
+            assertTrue(viewModel.verifyAdminPassword(viewModel.adminPassword.value))
+            pumpLooper(4)
+        }
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                AdminControlRoomScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val expectedTabs = listOf(
+            "admin_live_catalog_uploads_tab" to "Live Store Catalog Cloud Uploads",
+            "admin_customer_order_file_tab" to "Customer Order Files",
+            "admin_payment_receipts_tab" to "Payment Receipts",
+            "admin_sales_analytics_tab" to "Sales Analytics",
+            "admin_supabase_cloud_tab" to "Supabase Cloud",
+            "admin_delivery_options_tab" to "Delivery Options",
+            "admin_promo_activation_tab" to "Promo Activation",
+            "admin_pre_orders_tab" to "Pre-Orders",
+            "admin_store_security_tab" to "Store & Security",
+            "admin_partners_hub_tab" to "Partners",
+            "admin_returns_support_tab" to "Returns, Reviews & Support",
+            "admin_live_call_tab" to "Live Audio/Video",
+            "admin_expiry_low_stock_tab" to "Expiry & Low Stock",
+            "admin_add_new_products_tab" to "Add New Products"
+        )
+
+        expectedTabs.forEach { (tabTag, titlePrefix) ->
+            composeRule.onNodeWithTag(tabTag)
+                .performScrollTo()
+                .performClick()
+            composeRule.waitForIdle()
+
+            assertTrue(viewModel.isFullScreen.value)
+            composeRule.onNodeWithTag("admin_fullscreen_header").assertIsDisplayed()
+            composeRule.onNodeWithTag("admin_fullscreen_title")
+                .assertTextContains(titlePrefix, substring = true)
+
+            composeRule.onNodeWithTag("admin_exit_fullscreen_button").performClick()
+            composeRule.waitForIdle()
+            assertFalse(viewModel.isFullScreen.value)
+        }
+    }
+
+    @Test
+    fun cartScreen_narrowPhoneShowsFullProceedToPaymentPageWithoutTruncation() {
+        runBlocking {
+            val sampleProduct = viewModel.allProducts.value.first()
+            viewModel.addToCart(sampleProduct) { _, _ -> }
+            pumpLooper(4)
+        }
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                Box(modifier = Modifier.width(340.dp)) {
+                    CartScreen(viewModel = viewModel)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("proceed_to_checkout_button")
+            .assertIsDisplayed()
+            .assertTextContains("Proceed to Payment Page", substring = false)
+    }
+
+    @Test
+    fun productVariantModel_supportsColorImagesBrandVariantsAndSummaryFormat() {
+        val variants = listOf(
+            ProductVariantPrice(
+                brand = "Nike",
+                size = "42",
+                colorName = "Red",
+                amount = 45000.0,
+                colorHex = "#EF4444",
+                imageUrl = "https://cdn.example.com/shoe_red.jpg"
+            ),
+            ProductVariantPrice(
+                brand = "Adidas",
+                size = "43",
+                colorName = "Crimson",
+                amount = 52000.0,
+                colorHex = "#DC2626",
+                imageUrl = "https://cdn.example.com/shoe_crimson.jpg"
+            )
+        )
+        val encoded = ProductVariantPrice.encodeListToJson(variants)
+        val decoded = ProductVariantPrice.decodeListFromJson(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals("https://cdn.example.com/shoe_red.jpg", decoded[0].imageUrl)
+        assertEquals("https://cdn.example.com/shoe_crimson.jpg", decoded[1].imageUrl)
+
+        val product = Product(
+            id = "p_color_brand_1",
+            title = "Runner Pro",
+            category = "Shoes",
+            brand = "Nike",
+            availableBrands = listOf("Nike", "Adidas"),
+            availableSizes = listOf("42", "43"),
+            availableColors = listOf(
+                ProductColor("Red", "#EF4444"),
+                ProductColor("Crimson", "#DC2626")
+            ),
+            basePrice = 45000.0,
+            stockQuantity = 10,
+            imageUrl = "https://cdn.example.com/shoe_base.jpg",
+            description = "Pro runner",
+            variantPrices = decoded
+        )
+
+        assertEquals(
+            "https://cdn.example.com/shoe_red.jpg",
+            product.resolveColorImageUrl("Red", "Nike", "42")
+        )
+        assertEquals(
+            "https://cdn.example.com/shoe_crimson.jpg",
+            product.resolveColorImageUrl("Crimson", "Adidas", "43")
+        )
+        assertEquals(1, product.variantsForBrand("Adidas").size)
+        assertEquals(
+            "(Adidas/Crimson, 43, ₦52,000)",
+            product.formatVariantSummary("Adidas", "Crimson", "43", "₦52,000")
+        )
+    }
+
+    @Test
+    fun catalogCard_clickColorDotUpdatesDisplayedColorAndPrice() {
+        val multiColorProduct = Product(
+            id = "p_catalog_multi_1",
+            title = "Studio Sneaker",
+            category = "Shoes",
+            brand = "Nike",
+            availableBrands = listOf("Nike", "Adidas"),
+            availableSizes = listOf("42", "43"),
+            availableColors = listOf(
+                ProductColor("Red", "#EF4444"),
+                ProductColor("Crimson", "#DC2626")
+            ),
+            basePrice = 45000.0,
+            stockQuantity = 12,
+            imageUrl = "https://cdn.example.com/sneaker_red.jpg",
+            description = "Multi color sneaker",
+            variantPrices = listOf(
+                ProductVariantPrice("Nike", "42", "Red", 45000.0, "#EF4444", "https://cdn.example.com/sneaker_red.jpg"),
+                ProductVariantPrice("Nike", "42", "Crimson", 52000.0, "#DC2626", "https://cdn.example.com/sneaker_crimson.jpg")
+            )
+        )
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                ProductStandardCard(
+                    product = multiColorProduct,
+                    onClick = {},
+                    onAddToCart = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("card_active_color_badge_${multiColorProduct.id}", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Red", substring = false, useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("card_color_dot_${multiColorProduct.id}_Crimson", useUnmergedTree = true)
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Crimson", substring = false, useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("₦52,000", substring = false, useUnmergedTree = true)
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun productDetailScreen_selectingBrandDisplaysBrandColorSizeAmountAndSwitchesColor() {
+        val multiColorProduct = Product(
+            id = "p_catalog_multi_2",
+            title = "Studio Sneaker Detail",
+            category = "Shoes",
+            brand = "Nike",
+            availableBrands = listOf("Nike", "Adidas"),
+            availableSizes = listOf("42", "43"),
+            availableColors = listOf(
+                ProductColor("Red", "#EF4444"),
+                ProductColor("Crimson", "#DC2626")
+            ),
+            basePrice = 45000.0,
+            stockQuantity = 12,
+            imageUrl = "https://cdn.example.com/sneaker_red.jpg",
+            description = "Multi color sneaker",
+            variantPrices = listOf(
+                ProductVariantPrice("Nike", "42", "Red", 45000.0, "#EF4444", "https://cdn.example.com/sneaker_red.jpg"),
+                ProductVariantPrice("Adidas", "43", "Crimson", 52000.0, "#DC2626", "https://cdn.example.com/sneaker_crimson.jpg")
+            )
+        )
+
+        runBlocking {
+            viewModel.openProductDetails(multiColorProduct)
+            pumpLooper(2)
+        }
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                ProductDetailScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("detail_brand_chip_Adidas")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("detail_brand_variants_display")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onAllNodesWithText("(Adidas/Crimson, 43, ₦52,000)", substring = true, useUnmergedTree = true)
+            .onFirst()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_selected_variant_format", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_active_color_image_badge", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onAllNodesWithText("Adidas/Crimson", substring = true, useUnmergedTree = true)
+            .onFirst()
             .assertIsDisplayed()
     }
 }

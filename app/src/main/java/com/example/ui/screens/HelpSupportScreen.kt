@@ -169,12 +169,33 @@ fun HelpSupportScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "${storeProfile.storeName} Support Desk",
-                            color = AccentGold,
-                            fontWeight = FontWeight.Black,
-                            style = MaterialTheme.typography.titleMedium
-                        )
+                        val helpInstalledVersion = remember(viewModel) { viewModel.getInstalledAppVersion() }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${storeProfile.storeName} Support Desk",
+                                color = AccentGold,
+                                fontWeight = FontWeight.Black,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = AccentGold.copy(alpha = 0.2f)
+                            ) {
+                                Text(
+                                    text = "v${helpInstalledVersion.second} (Build ${helpInstalledVersion.first})",
+                                    color = AccentGold,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .testTag("help_installed_version_badge")
+                                )
+                            }
+                        }
                         Text(
                             text = "Need immediate assistance with an order, delivery rider, or partner store? Reach our support desk directly:",
                             color = Color.White.copy(alpha = 0.9f),

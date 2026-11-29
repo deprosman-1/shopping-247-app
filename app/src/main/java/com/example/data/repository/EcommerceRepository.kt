@@ -1225,7 +1225,7 @@ class EcommerceRepository(
                 phoneNumber = cleanPhone,
                 deliveryAddress = address.trim(),
                 createdAt = System.currentTimeMillis(),
-                isAdmin = fullName.trim().lowercase().contains("admin") || effectiveEmail.contains("admin"),
+                isAdmin = false,
                 signUpPassword = hashedPassword
             )
             val entity = CustomerEntity(

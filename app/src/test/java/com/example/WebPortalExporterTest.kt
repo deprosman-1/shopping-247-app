@@ -131,4 +131,54 @@ class WebPortalExporterTest {
         assertEquals(960, poster?.width)
         assertEquals(1160, poster?.height)
     }
+
+    @Test
+    fun buildVersionedShareUrlAndStorePortalHtmlEmbedLatestVersionAndBuild() {
+        val versionedWeb = WebPortalExporter.buildVersionedShareUrl(
+            baseUrl = "https://deprosman-1.github.io/shopping-247-app/",
+            sbUrl = "https://example.supabase.co",
+            sbKey = "sb_publishable_demo",
+            includeCloudCreds = true,
+            versionCode = 7,
+            versionName = "3.4"
+        )
+        org.junit.Assert.assertTrue(versionedWeb.contains("open_app=1"))
+        org.junit.Assert.assertTrue(versionedWeb.contains("ver=3.4"))
+        org.junit.Assert.assertTrue(versionedWeb.contains("build=7"))
+        org.junit.Assert.assertTrue(versionedWeb.contains("sb_url="))
+
+        // normalizePortalUrl must strip transient version parameters so base URL doesn't accumulate duplicates
+        assertEquals(
+            "https://deprosman-1.github.io/shopping-247-app/",
+            WebPortalExporter.normalizePortalUrl(versionedWeb)
+        )
+
+        val versionedDeepLink = WebPortalExporter.buildVersionedShareUrl(
+            baseUrl = "depros://open",
+            versionCode = 7,
+            versionName = "3.4"
+        )
+        org.junit.Assert.assertTrue(versionedDeepLink.startsWith("depros://open?"))
+        org.junit.Assert.assertTrue(versionedDeepLink.contains("ver=3.4"))
+        org.junit.Assert.assertTrue(versionedDeepLink.contains("build=7"))
+
+        val versionedHtml = WebPortalExporter.buildStorePortalHtml(
+            sbUrl = "https://example.supabase.co",
+            sbKey = "sb_publishable_demo_key_123",
+            storeName = "ODIYA",
+            appVersionName = "3.4",
+            appVersionCode = 7
+        )
+        org.junit.Assert.assertTrue(versionedHtml.contains("v3.4 (Build 7)"))
+        org.junit.Assert.assertTrue(versionedHtml.contains("const APP_VERSION_NAME = \"3.4\""))
+        org.junit.Assert.assertTrue(versionedHtml.contains("const APP_VERSION_CODE = 7"))
+
+        val versionedPoster = com.example.ui.components.generateShareableQrPosterBitmap(
+            content = versionedWeb,
+            title = "ODIYA",
+            versionLabel = WebPortalExporter.formatVersionLabel(7, "3.4")
+        )
+        org.junit.Assert.assertNotNull(versionedPoster)
+        assertEquals(960, versionedPoster?.width)
+    }
 }

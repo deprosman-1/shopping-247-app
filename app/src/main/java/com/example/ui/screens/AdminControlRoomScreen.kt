@@ -152,7 +152,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -238,10 +241,26 @@ fun AdminControlRoomScreen(
     val context = LocalContext.current
     val initialAdminTab by viewModel.adminSelectedTab.collectAsState()
     var selectedTab by remember(initialAdminTab) { mutableIntStateOf(initialAdminTab) }
-    // 0 = Products Form, 1 = Customer Identity, 2 = Payment Receipts, 4 = Supabase Cloud
+    // 0 = Live Store Catalog Cloud Uploads, 1 = Customer Order Files, 2 = Payment Receipts, 3 = Sales Analytics,
+    // 4 = Supabase Cloud, 5 = Delivery Options, 6 = Promo Activation, 7 = Pre-Orders, 8 = Store & Security,
+    // 9 = Partners, 10 = Returns/Reviews/Support, 11 = Live Audio/Video, 12 = Expiry & Low Stock, 13 = Add New Products
+    var isSectionFullScreen by remember { mutableStateOf(false) }
+    var productSubViewRequest by remember { mutableStateOf("CATALOG") }
+    var productSubViewUploadedOnly by remember { mutableStateOf(false) }
+    var productSubViewTrigger by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isSectionFullScreen) {
+        viewModel.setFullScreen(isSectionFullScreen)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.setFullScreen(false)
+        }
+    }
 
     LaunchedEffect(selectedTab) {
-        if (selectedTab == 0 || selectedTab == 3) {
+        if (selectedTab == 0 || selectedTab == 3 || selectedTab == 12 || selectedTab == 13) {
             viewModel.refreshUsdToNgnRateIfStale()
         }
     }
@@ -264,10 +283,18 @@ fun AdminControlRoomScreen(
     val hangingAlerts by viewModel.hangingAdminAlerts.collectAsState()
     val activeAdminAlertMessage by viewModel.activeAdminAlertMessage.collectAsState()
 
+    val totalExpiryAndLowStockCount = remember(products) {
+        products.count { it.expiryMonthsRemaining <= 0 || it.expiryMonthsRemaining in 1..3 || it.stockQuantity in 0..2 }
+    }
+
     var selectedCustomerFile by remember { mutableStateOf<Customer?>(null) }
 
     BackHandler {
-        viewModel.navigateBack()
+        if (isSectionFullScreen) {
+            isSectionFullScreen = false
+        } else {
+            viewModel.navigateBack()
+        }
     }
 
     if (!isAdminUnlocked) {
@@ -275,9 +302,28 @@ fun AdminControlRoomScreen(
         return
     }
 
+    val fullScreenSectionTitle = when (selectedTab) {
+        0 -> "Live Store Catalog Cloud Uploads (${products.size})"
+        1 -> "Customer Order Files (${customers.size})"
+        2 -> "Payment Receipts (${orders.size})"
+        3 -> "Sales Analytics"
+        4 -> "Supabase Cloud"
+        5 -> "Delivery Options"
+        6 -> "Promo Activation"
+        7 -> "Pre-Orders (${preOrderRequests.size})"
+        8 -> "Store & Security"
+        9 -> "Partners (${partnerOrganizations.size})"
+        10 -> "Returns, Reviews & Support"
+        11 -> "Live Audio/Video"
+        12 -> "Expiry & Low Stock ($totalExpiryAndLowStockCount)"
+        13 -> "Add New Products"
+        else -> "Control Room"
+    }
+
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (!isSectionFullScreen) {
+                TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
@@ -330,15 +376,99 @@ fun AdminControlRoomScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-            )
+                )
+            }
         },
         modifier = modifier
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .then(
+                    if (isSectionFullScreen) {
+                        Modifier.statusBarsPadding().navigationBarsPadding()
+                    } else {
+                        Modifier.padding(innerPadding)
+                    }
+                )
         ) {
+            if (isSectionFullScreen) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 4.dp,
+                    border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_fullscreen_header")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            IconButton(
+                                onClick = { isSectionFullScreen = false },
+                                modifier = Modifier.testTag("admin_exit_fullscreen_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Exit Full Screen",
+                                    tint = AccentGold
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = fullScreenSectionTitle,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("admin_fullscreen_title")
+                                )
+                                Text(
+                                    text = "Full-Screen Mode • Tap Back or Exit to switch forms",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = { isSectionFullScreen = false },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Icon(Icons.Default.FullscreenExit, contentDescription = null, modifier = Modifier.size(15.dp), tint = AccentGold)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Tabs", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = AccentGold)
+                            }
+                            Button(
+                                onClick = {
+                                    isSectionFullScreen = false
+                                    viewModel.navigateToHome()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Icon(Icons.Default.Storefront, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("FRONT", fontSize = 10.sp, fontWeight = FontWeight.Black)
+                            }
+                        }
+                    }
+                }
+            } else {
             // Prominent Direct ENTER STORE FRONT Switch Banner (Compact size)
             Surface(
                 color = CyberCyan.copy(alpha = 0.12f),
@@ -627,21 +757,34 @@ fun AdminControlRoomScreen(
                 }
             }
 
-            // Tabs Bar
+            // Tabs Bar — Single click on ANY horizontally scrollable form or button opens Full Screen immediately
             ScrollableTabRow(
-                selectedTabIndex = selectedTab,
+                selectedTabIndex = selectedTab.coerceIn(0, 13),
                 edgePadding = 16.dp,
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.testTag("admin_scrollable_tabs_bar")
             ) {
                 Tab(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0; viewModel.selectAdminTab(0) },
-                    text = { Text("Product Form (${products.size})") },
-                    icon = { Icon(Icons.Default.Inventory, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    onClick = {
+                        selectedTab = 0
+                        viewModel.selectAdminTab(0)
+                        productSubViewRequest = "CATALOG"
+                        productSubViewUploadedOnly = false
+                        productSubViewTrigger++
+                        isSectionFullScreen = true
+                    },
+                    text = { Text("Live Store Catalog Cloud Uploads (${products.size})") },
+                    icon = { Icon(Icons.Default.Inventory, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_live_catalog_uploads_tab")
                 )
                 Tab(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1; viewModel.selectAdminTab(1) },
+                    onClick = {
+                        selectedTab = 1
+                        viewModel.selectAdminTab(1)
+                        isSectionFullScreen = true
+                    },
                     text = {
                         Text(
                             if (onlineCustomers.isNotEmpty()) {
@@ -651,53 +794,93 @@ fun AdminControlRoomScreen(
                             }
                         )
                     },
-                    icon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    icon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_customer_order_file_tab")
                 )
                 Tab(
                     selected = selectedTab == 2,
-                    onClick = { selectedTab = 2; viewModel.selectAdminTab(2) },
+                    onClick = {
+                        selectedTab = 2
+                        viewModel.selectAdminTab(2)
+                        isSectionFullScreen = true
+                    },
                     text = { Text("Payment Receipts (${orders.size})") },
-                    icon = { Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    icon = { Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_payment_receipts_tab")
                 )
                 Tab(
                     selected = selectedTab == 3,
-                    onClick = { selectedTab = 3; viewModel.selectAdminTab(3) },
+                    onClick = {
+                        selectedTab = 3
+                        viewModel.selectAdminTab(3)
+                        isSectionFullScreen = true
+                    },
                     text = { Text("Sales Analytics") },
-                    icon = { Icon(Icons.Default.BarChart, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    icon = { Icon(Icons.Default.BarChart, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_sales_analytics_tab")
                 )
                 Tab(
                     selected = selectedTab == 4,
-                    onClick = { selectedTab = 4; viewModel.selectAdminTab(4) },
+                    onClick = {
+                        selectedTab = 4
+                        viewModel.selectAdminTab(4)
+                        isSectionFullScreen = true
+                    },
                     text = { Text("Supabase Cloud") },
-                    icon = { Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    icon = { Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_supabase_cloud_tab")
                 )
                 Tab(
                     selected = selectedTab == 5,
-                    onClick = { selectedTab = 5; viewModel.selectAdminTab(5) },
+                    onClick = {
+                        selectedTab = 5
+                        viewModel.selectAdminTab(5)
+                        isSectionFullScreen = true
+                    },
                     text = { Text("Delivery Options") },
-                    icon = { Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    icon = { Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_delivery_options_tab")
                 )
                 Tab(
                     selected = selectedTab == 6,
-                    onClick = { selectedTab = 6; viewModel.selectAdminTab(6) },
+                    onClick = {
+                        selectedTab = 6
+                        viewModel.selectAdminTab(6)
+                        isSectionFullScreen = true
+                    },
                     text = { Text("Promo Activation") },
-                    icon = { Icon(Icons.Default.Sell, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    icon = { Icon(Icons.Default.Sell, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_promo_activation_tab")
                 )
                 Tab(
                     selected = selectedTab == 7,
-                    onClick = { selectedTab = 7; viewModel.selectAdminTab(7) },
+                    onClick = {
+                        selectedTab = 7
+                        viewModel.selectAdminTab(7)
+                        isSectionFullScreen = true
+                    },
                     text = { Text("Pre-Orders (${preOrderRequests.size})") },
-                    icon = { Icon(Icons.Default.NewReleases, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    icon = { Icon(Icons.Default.NewReleases, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_pre_orders_tab")
                 )
                 Tab(
                     selected = selectedTab == 8,
-                    onClick = { selectedTab = 8; viewModel.selectAdminTab(8) },
+                    onClick = {
+                        selectedTab = 8
+                        viewModel.selectAdminTab(8)
+                        isSectionFullScreen = true
+                    },
                     text = { Text("Store & Security") },
-                    icon = { Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    icon = { Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_store_security_tab")
                 )
                 Tab(
                     selected = selectedTab == 9,
-                    onClick = { selectedTab = 9; viewModel.selectAdminTab(9) },
+                    onClick = {
+                        selectedTab = 9
+                        viewModel.selectAdminTab(9)
+                        isSectionFullScreen = true
+                    },
                     text = { Text("Partners (${partnerOrganizations.size})") },
                     icon = { Icon(Icons.Default.Handshake, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("admin_partners_hub_tab")
@@ -705,7 +888,11 @@ fun AdminControlRoomScreen(
                 val reviewsCount = viewModel.productReviews.collectAsState().value.size
                 Tab(
                     selected = selectedTab == 10,
-                    onClick = { selectedTab = 10; viewModel.selectAdminTab(10) },
+                    onClick = {
+                        selectedTab = 10
+                        viewModel.selectAdminTab(10)
+                        isSectionFullScreen = true
+                    },
                     text = { Text("Returns, Reviews & Support (${returnRequests.size + supportTickets.size + reviewsCount})") },
                     icon = { Icon(Icons.Default.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("admin_returns_support_tab")
@@ -713,7 +900,11 @@ fun AdminControlRoomScreen(
                 val liveCallState by viewModel.liveCallState.collectAsState()
                 Tab(
                     selected = selectedTab == 11,
-                    onClick = { selectedTab = 11; viewModel.selectAdminTab(11) },
+                    onClick = {
+                        selectedTab = 11
+                        viewModel.selectAdminTab(11)
+                        isSectionFullScreen = true
+                    },
                     text = {
                         val badge = if (liveCallState.incomingRequests.isNotEmpty()) " (${liveCallState.incomingRequests.size})" else ""
                         Text("Live Audio/Video$badge")
@@ -721,6 +912,35 @@ fun AdminControlRoomScreen(
                     icon = { Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("admin_live_call_tab")
                 )
+                Tab(
+                    selected = selectedTab == 12,
+                    onClick = {
+                        selectedTab = 12
+                        viewModel.selectAdminTab(12)
+                        productSubViewRequest = "ALERTS"
+                        productSubViewUploadedOnly = false
+                        productSubViewTrigger++
+                        isSectionFullScreen = true
+                    },
+                    text = { Text("Expiry & Low Stock ($totalExpiryAndLowStockCount)") },
+                    icon = { Icon(Icons.Default.WarningAmber, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_expiry_low_stock_tab")
+                )
+                Tab(
+                    selected = selectedTab == 13,
+                    onClick = {
+                        selectedTab = 13
+                        viewModel.selectAdminTab(13)
+                        productSubViewRequest = "ADD_FORM"
+                        productSubViewUploadedOnly = false
+                        productSubViewTrigger++
+                        isSectionFullScreen = true
+                    },
+                    text = { Text("Add New Products") },
+                    icon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_add_new_products_tab")
+                )
+            }
             }
 
             DualAxisScrollContainer(
@@ -731,7 +951,22 @@ fun AdminControlRoomScreen(
                     .weight(1f)
             ) { _, _ ->
                 when (selectedTab) {
-                    0 -> ProductManagementTab(viewModel, products)
+                    0, 12, 13 -> ProductManagementTab(
+                        viewModel = viewModel,
+                        products = products,
+                        requestedSubView = productSubViewRequest,
+                        requestedUploadedOnly = productSubViewUploadedOnly,
+                        subViewSyncTrigger = productSubViewTrigger,
+                        onOpenFullScreenSection = { subView ->
+                            productSubViewRequest = subView
+                            selectedTab = when (subView) {
+                                "ALERTS" -> 12
+                                "ADD_FORM" -> 13
+                                else -> 0
+                            }
+                            isSectionFullScreen = true
+                        }
+                    )
                     1 -> CustomerIdentityTab(
                         viewModel = viewModel,
                         customers = customers,
@@ -740,6 +975,7 @@ fun AdminControlRoomScreen(
                         onOpenPreOrdersTab = {
                             selectedTab = 7
                             viewModel.selectAdminTab(7)
+                            isSectionFullScreen = true
                         }
                     )
                     2 -> PaymentReceiptsTab(viewModel, orders)
@@ -753,10 +989,14 @@ fun AdminControlRoomScreen(
                         onNavigateToTab = { tab ->
                             selectedTab = tab
                             viewModel.selectAdminTab(tab)
+                            isSectionFullScreen = true
                         }
                     )
                     9 -> AdminPartnerHubTab(viewModel = viewModel)
-                    10 -> ReturnsAndSupportAdminTab(viewModel = viewModel)
+                    10 -> ReturnsAndSupportAdminTab(
+                        viewModel = viewModel,
+                        onRequestFullScreen = { isSectionFullScreen = true }
+                    )
                     11 -> LiveCallsAdminTab(viewModel = viewModel)
                 }
             }
@@ -2629,7 +2869,11 @@ private fun CustomerFileModal(
 @Composable
 private fun ProductManagementTab(
     viewModel: MainViewModel,
-    products: List<Product>
+    products: List<Product>,
+    requestedSubView: String = "CATALOG",
+    requestedUploadedOnly: Boolean = false,
+    subViewSyncTrigger: Int = 0,
+    onOpenFullScreenSection: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
@@ -2669,10 +2913,15 @@ private fun ProductManagementTab(
     var description by remember { mutableStateOf("") }
 
     var adminSearchQuery by remember { mutableStateOf("") }
-    var activeAdminSubView by remember { mutableStateOf("CATALOG") } // "CATALOG", "ALERTS", "ADD_FORM"
+    var activeAdminSubView by remember { mutableStateOf(requestedSubView) } // "CATALOG", "ALERTS", "ADD_FORM"
     var selectedCategoryFilter by remember { mutableStateOf("All") }
-    var showUploadedOnly by remember { mutableStateOf(false) }
+    var showUploadedOnly by remember { mutableStateOf(requestedUploadedOnly) }
     var quickEditProduct by remember { mutableStateOf<Product?>(null) }
+
+    LaunchedEffect(subViewSyncTrigger, requestedSubView, requestedUploadedOnly) {
+        activeAdminSubView = requestedSubView
+        showUploadedOnly = requestedUploadedOnly
+    }
 
     val customUploadedProducts = remember(products) { products.filter { !it.id.startsWith("prod-") } }
     val expiredProducts = remember(products) { products.filter { it.expiryMonthsRemaining <= 0 } }
@@ -2757,9 +3006,11 @@ private fun ProductManagementTab(
                             onClick = {
                                 showUploadedOnly = false
                                 activeAdminSubView = "CATALOG"
+                                onOpenFullScreenSection("CATALOG")
                             },
-                            label = { Text("📦 Live Store Catalog (${products.size})", fontWeight = FontWeight.Bold) },
-                            leadingIcon = { Icon(Icons.Default.Storefront, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            label = { Text("📦 Catalog List (${products.size})", fontWeight = FontWeight.Bold) },
+                            leadingIcon = { Icon(Icons.Default.Storefront, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.testTag("product_subview_catalog_chip")
                         )
 
                         FilterChip(
@@ -2768,17 +3019,22 @@ private fun ProductManagementTab(
                                 showUploadedOnly = true
                                 selectedCategoryFilter = "All"
                                 activeAdminSubView = "CATALOG"
+                                onOpenFullScreenSection("CATALOG")
                             },
-                            label = { Text("✨ Uploaded (${customUploadedProducts.size})", fontWeight = FontWeight.Bold) },
-                            leadingIcon = { Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            label = { Text("✨ Cloud Uploads (${customUploadedProducts.size})", fontWeight = FontWeight.Bold) },
+                            leadingIcon = { Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.testTag("product_subview_uploaded_chip")
                         )
 
                         FilterChip(
                             selected = activeAdminSubView == "ALERTS",
-                            onClick = { activeAdminSubView = "ALERTS" },
+                            onClick = {
+                                activeAdminSubView = "ALERTS"
+                                onOpenFullScreenSection("ALERTS")
+                            },
                             label = {
                                 Text(
-                                    "⚠️ Expiry & Low Stock ($totalAlertsCount)",
+                                    "⚠️ Stock & Date Alerts ($totalAlertsCount)",
                                     fontWeight = FontWeight.Bold,
                                     color = if (totalAlertsCount > 0) Color(0xFFDC2626) else MaterialTheme.colorScheme.onSurface
                                 )
@@ -2793,14 +3049,19 @@ private fun ProductManagementTab(
                             },
                             colors = if (totalAlertsCount > 0) FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = Color(0xFFDC2626).copy(alpha = 0.15f)
-                            ) else FilterChipDefaults.filterChipColors()
+                            ) else FilterChipDefaults.filterChipColors(),
+                            modifier = Modifier.testTag("product_subview_alerts_chip")
                         )
 
                         FilterChip(
                             selected = activeAdminSubView == "ADD_FORM",
-                            onClick = { activeAdminSubView = "ADD_FORM" },
-                            label = { Text(if (isEditing) "✏️ Edit Product Form" else "➕ Add New Product", fontWeight = FontWeight.Bold) },
-                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            onClick = {
+                                activeAdminSubView = "ADD_FORM"
+                                onOpenFullScreenSection("ADD_FORM")
+                            },
+                            label = { Text(if (isEditing) "✏️ Edit Product Form" else "➕ Product Entry Form", fontWeight = FontWeight.Bold) },
+                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.testTag("product_subview_form_chip")
                         )
                     }
 
@@ -7631,9 +7892,11 @@ private fun SupabaseCloudTab(
                                     .testTag("admin_qr_code_view")
                             )
                         }
+                        val (effVerCode, effVerName) = viewModel.getEffectiveLatestAppVersion()
+                        val effVerLabel = "v$effVerName • Build $effVerCode"
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = if (liveWebCustomerLink != null) "QR Target: Live Store Web Link" else "QR Target: ODIYA Direct App Link",
+                            text = if (liveWebCustomerLink != null) "QR Target: Live Store Web Link ($effVerLabel)" else "QR Target: ODIYA Direct App Link ($effVerLabel)",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = SuccessGreen
@@ -7643,7 +7906,12 @@ private fun SupabaseCloudTab(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    shareQrCodeImage(context, qrTarget, storeTitle = storeProfile.storeName)
+                                    shareQrCodeImage(
+                                        context = context,
+                                        qrTargetUrl = qrTarget,
+                                        storeTitle = storeProfile.storeName,
+                                        versionLabel = effVerLabel
+                                    )
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                 shape = RoundedCornerShape(10.dp),
@@ -7789,6 +8057,7 @@ private fun SupabaseCloudTab(
                         Button(
                             enabled = hasValidCloud,
                             onClick = {
+                                val (effCode, effName) = viewModel.getEffectiveLatestAppVersion()
                                 com.example.util.WebPortalExporter.exportAndSharePortalHtml(
                                     context = context,
                                     sbUrl = cleanU,
@@ -7799,7 +8068,9 @@ private fun SupabaseCloudTab(
                                     storeEmail = storeProfile.supportEmail,
                                     apkDownloadUrl = adminStoreProfile.apkDownloadUrl.ifBlank {
                                         com.example.util.WebPortalExporter.DEFAULT_GITHUB_APK_RELEASE_URL
-                                    }
+                                    },
+                                    appVersionName = effName,
+                                    appVersionCode = effCode
                                 )
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = Color.Black),
@@ -7964,6 +8235,7 @@ private fun SupabaseCloudTab(
                 }
 
                 if (showWebPortalPreview) {
+                    val (effCode, effName) = viewModel.getEffectiveLatestAppVersion()
                     com.example.ui.components.WebPortalPreviewDialog(
                         sbUrl = cleanU,
                         sbKey = cleanK,
@@ -7972,6 +8244,8 @@ private fun SupabaseCloudTab(
                         storeAddress = storeProfile.storeAddress,
                         storeEmail = storeProfile.supportEmail,
                         apkDownloadUrl = adminStoreProfile.apkDownloadUrl,
+                        appVersionName = effName,
+                        appVersionCode = effCode,
                         onDismiss = { showWebPortalPreview = false }
                     )
                 }
@@ -12715,7 +12989,7 @@ private fun AdminSecuritySettingsTab(
                         color = AccentGold
                     )
                     Text(
-                        text = "Customer installs hide the Admin Control button automatically. Tap below to lock Admin and hide the Control button on this device too (you can always re-open Admin by long-pressing the ODIYA logo badge).",
+                        text = "Customer installs permanently disable logo long-press and hide the Admin Control button automatically. Tap below to lock Admin and hide the Control button on this device too (sign in via Customer Account using your authorized Admin credentials to re-open Admin Control Room).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -12986,7 +13260,10 @@ private fun AdminSecuritySettingsTab(
 // TAB 10: RETURNS, REFUNDS & SUPPORT TICKETS
 // ==========================================
 @Composable
-private fun ReturnsAndSupportAdminTab(viewModel: MainViewModel) {
+private fun ReturnsAndSupportAdminTab(
+    viewModel: MainViewModel,
+    onRequestFullScreen: () -> Unit = {}
+) {
     val context = LocalContext.current
     val returnRequests by viewModel.returnRequests.collectAsState()
     val supportTickets by viewModel.supportTickets.collectAsState()
@@ -13025,24 +13302,36 @@ private fun ReturnsAndSupportAdminTab(viewModel: MainViewModel) {
             ) {
                 FilterChip(
                     selected = filterMode == 0,
-                    onClick = { filterMode = 0 },
+                    onClick = {
+                        filterMode = 0
+                        onRequestFullScreen()
+                    },
                     label = { Text("All (${returnRequests.size + supportTickets.size + productReviews.size})") }
                 )
                 FilterChip(
                     selected = filterMode == 1,
-                    onClick = { filterMode = 1 },
+                    onClick = {
+                        filterMode = 1
+                        onRequestFullScreen()
+                    },
                     leadingIcon = { Icon(Icons.Default.AssignmentReturn, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text("Returns & Refunds (${returnRequests.size})") }
                 )
                 FilterChip(
                     selected = filterMode == 2,
-                    onClick = { filterMode = 2 },
+                    onClick = {
+                        filterMode = 2
+                        onRequestFullScreen()
+                    },
                     leadingIcon = { Icon(Icons.Default.SupportAgent, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text("Support Tickets (${supportTickets.size})") }
                 )
                 FilterChip(
                     selected = filterMode == 3,
-                    onClick = { filterMode = 3 },
+                    onClick = {
+                        filterMode = 3
+                        onRequestFullScreen()
+                    },
                     leadingIcon = { Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text("Ratings & Feedback (${productReviews.size})") },
                     modifier = Modifier.testTag("admin_reviews_filter_chip")

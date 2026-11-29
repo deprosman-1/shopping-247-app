@@ -101,7 +101,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -173,16 +175,65 @@ fun ProductDetailScreen(
         return
     }
 
+    val displayBrands = remember(product.id, product.availableBrands, product.variantPrices) {
+        (product.availableBrands + product.variantPrices.map { it.brand })
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .ifEmpty { listOf(product.brand) }
+    }
+    val displaySizes = remember(product.id, product.availableSizes, product.variantPrices) {
+        (product.availableSizes + product.variantPrices.map { it.size })
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .ifEmpty { listOf("Standard") }
+    }
+    val displayColors = remember(product.id, product.availableColors, product.variantPrices) {
+        val combined = product.availableColors.toMutableList()
+        product.variantPrices.forEach { vp ->
+            if (vp.colorName.isNotBlank() && combined.none { it.name.equals(vp.colorName, ignoreCase = true) }) {
+                combined.add(ProductColor(vp.colorName.trim(), vp.colorHex.ifBlank { "#111827" }))
+            }
+        }
+        combined
+    }
+
     val promoDiscountPercent = viewModel.getEffectiveDiscountPercent(product.category)
     val effectiveDiscount = if (promoDiscountPercent > 0) promoDiscountPercent else product.discountPercent
     val calculatedUnitPrice = product.calculatePrice(selectedBrand, selectedSize, effectiveDiscount, selectedColor.name)
     val adminPromo by viewModel.adminPromo.collectAsState()
     val backInStockIds by viewModel.backInStockProductIds.collectAsState()
     val isRestockWatched = backInStockIds.contains(product.id)
-    val galleryImages = remember(product.id, product.imageUrl, product.galleryUrls) {
+    val galleryImages = remember(product.id, product.imageUrl, product.galleryUrls, product.variantPrices) {
         product.allImageUrls.ifEmpty { listOf(product.imageUrl) }
     }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { galleryImages.size })
+
+    val targetColorImageUrl = remember(product.id, selectedColor.name, selectedBrand, selectedSize, displayColors) {
+        product.resolveColorImageUrl(selectedColor.name, selectedBrand, selectedSize, displayColors)
+    }
+    val selectedSwatchColor = remember(selectedColor.hex) {
+        try {
+            Color(android.graphics.Color.parseColor(selectedColor.hex))
+        } catch (_: Exception) {
+            Color.Gray
+        }
+    }
+    val isDefaultFirstColor = displayColors.firstOrNull()?.name?.equals(selectedColor.name, ignoreCase = true) ?: true
+    val hasDistinctColorPhoto = targetColorImageUrl.isNotBlank() &&
+        !targetColorImageUrl.equals(product.imageUrl.trim(), ignoreCase = true)
+    val shouldApplyColorTint = displayColors.size > 1 && !hasDistinctColorPhoto && !isDefaultFirstColor
+    val activeColorFilter = remember(shouldApplyColorTint, selectedSwatchColor) {
+        if (shouldApplyColorTint) ColorFilter.tint(selectedSwatchColor.copy(alpha = 0.25f), BlendMode.SrcAtop) else null
+    }
+
+    LaunchedEffect(product.id, selectedColor.name, selectedBrand, selectedSize, galleryImages) {
+        val targetIdx = galleryImages.indexOfFirst { it.equals(targetColorImageUrl, ignoreCase = true) }
+        if (targetIdx >= 0 && pagerState.currentPage != targetIdx) {
+            pagerState.animateScrollToPage(targetIdx)
+        }
+    }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(adminPromo.isActive, adminPromo.expiresAtMillis) {
@@ -454,6 +505,9 @@ fun ProductDetailScreen(
                             modifier = Modifier.fillMaxSize()
                         ) { page ->
                             val pageUrl = galleryImages[page]
+                            val pageColorFilter = if (pageUrl.equals(product.imageUrl.trim(), ignoreCase = true)) {
+                                activeColorFilter
+                            } else null
                             val pinnedDetailImageRequest = ProductImageHelper.rememberImageRequest(
                                 imageUrl = pageUrl,
                                 category = product.category,
@@ -462,9 +516,10 @@ fun ProductDetailScreen(
                             )
                             AsyncImage(
                                 model = pinnedDetailImageRequest,
-                                contentDescription = "${product.title} photo ${page + 1}",
+                                contentDescription = "${product.title} (${selectedColor.name}) photo ${page + 1}",
                                 contentScale = ContentScale.Fit,
                                 filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                                colorFilter = pageColorFilter,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clickable { showFullScreenImage = true }
@@ -561,6 +616,39 @@ fun ProductDetailScreen(
                                 }
                             }
                         }
+                        // Active Color & Brand Catalog Studio Pill (Top-End)
+                        if (selectedColor.name.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.Black.copy(alpha = 0.72f),
+                                border = BorderStroke(1.dp, selectedSwatchColor.copy(alpha = 0.9f)),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(10.dp)
+                                    .testTag("detail_active_color_image_badge")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(selectedSwatchColor)
+                                            .border(0.8.dp, Color.White, CircleShape)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "$selectedBrand/${selectedColor.name}",
+                                        color = Color.White,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -607,10 +695,14 @@ fun ProductDetailScreen(
                 // High-Clarity Pinch & Double-Tap Zoomable Modal Dialog
                 if (showFullScreenImage) {
                     val activeImageUrl = galleryImages.getOrNull(pagerState.currentPage) ?: product.imageUrl
+                    val zoomColorFilter = if (activeImageUrl.equals(product.imageUrl.trim(), ignoreCase = true)) {
+                        activeColorFilter
+                    } else null
                     com.example.ui.components.ZoomableImageDialog(
                         imageUrl = activeImageUrl,
-                        title = "${product.title} (${pagerState.currentPage + 1}/${galleryImages.size})",
+                        title = "${product.title} — $selectedBrand/${selectedColor.name} (${pagerState.currentPage + 1}/${galleryImages.size})",
                         category = product.category,
+                        colorFilter = zoomColorFilter,
                         onDismiss = { showFullScreenImage = false }
                     )
                 }
@@ -853,7 +945,12 @@ fun ProductDetailScreen(
                                     modifier = Modifier.testTag("detail_selected_variant_format")
                                 ) {
                                     Text(
-                                        text = "$selectedBrand / $selectedSize / ${nairaFormat.format(currentUnitPrice)} / ${selectedColor.name}",
+                                        text = product.formatVariantSummary(
+                                            selectedBrand = selectedBrand,
+                                            selectedColorName = selectedColor.name,
+                                            selectedSize = selectedSize,
+                                            formattedAmount = nairaFormat.format(currentUnitPrice)
+                                        ),
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary,
@@ -928,29 +1025,6 @@ fun ProductDetailScreen(
                         Spacer(modifier = Modifier.height(10.dp))
 
                         val hasVariantPricing = product.variantPrices.isNotEmpty()
-                        val displayBrands = remember(product.id, product.availableBrands, product.variantPrices) {
-                            (product.availableBrands + product.variantPrices.map { it.brand })
-                                .map { it.trim() }
-                                .filter { it.isNotBlank() }
-                                .distinctBy { it.lowercase() }
-                                .ifEmpty { listOf(product.brand) }
-                        }
-                        val displaySizes = remember(product.id, product.availableSizes, product.variantPrices) {
-                            (product.availableSizes + product.variantPrices.map { it.size })
-                                .map { it.trim() }
-                                .filter { it.isNotBlank() }
-                                .distinctBy { it.lowercase() }
-                                .ifEmpty { listOf("Standard") }
-                        }
-                        val displayColors = remember(product.id, product.availableColors, product.variantPrices) {
-                            val combined = product.availableColors.toMutableList()
-                            product.variantPrices.forEach { vp ->
-                                if (vp.colorName.isNotBlank() && combined.none { it.name.equals(vp.colorName, ignoreCase = true) }) {
-                                    combined.add(com.example.data.model.ProductColor(vp.colorName.trim(), vp.colorHex.ifBlank { "#111827" }))
-                                }
-                            }
-                            combined
-                        }
                         val brandPricesVary = remember(product.id, displayBrands, selectedSize, selectedColor, effectiveDiscount) {
                             displayBrands.map { product.calculatePrice(it, selectedSize, effectiveDiscount, selectedColor.name) }.distinct().size > 1
                         }
@@ -981,6 +1055,24 @@ fun ProductDetailScreen(
                                     selected = selectedBrand.equals(b, ignoreCase = true),
                                     onClick = { 
                                         viewModel.setDetailBrand(b)
+                                        val matchingForBrand = product.variantsForBrand(b)
+                                        if (matchingForBrand.isNotEmpty()) {
+                                            val exactMatch = matchingForBrand.firstOrNull {
+                                                it.size.equals(selectedSize, ignoreCase = true) &&
+                                                    it.colorName.equals(selectedColor.name, ignoreCase = true)
+                                            }
+                                            if (exactMatch == null) {
+                                                val preferred = matchingForBrand.firstOrNull {
+                                                    it.colorName.equals(selectedColor.name, ignoreCase = true)
+                                                } ?: matchingForBrand.first()
+                                                if (preferred.size.isNotBlank() && !preferred.size.equals("Any", ignoreCase = true)) {
+                                                    viewModel.setDetailSize(preferred.size)
+                                                }
+                                                displayColors.firstOrNull {
+                                                    it.name.equals(preferred.colorName, ignoreCase = true)
+                                                }?.let { viewModel.setDetailColor(it) }
+                                            }
+                                        }
                                         appliedBargainPrice = null
                                         bargainResultMsg = ""
                                     },
@@ -991,6 +1083,113 @@ fun ProductDetailScreen(
                                     ),
                                     modifier = Modifier.testTag("detail_brand_chip_$b")
                                 )
+                            }
+                        }
+
+                        // Selected Brand Options displayed in (Brand/Color, Size, Amount) format
+                        val brandCatalogOptions = remember(
+                            product.id,
+                            selectedBrand,
+                            selectedSize,
+                            displayColors,
+                            product.variantPrices,
+                            effectiveDiscount
+                        ) {
+                            val explicit = product.variantsForBrand(selectedBrand)
+                            if (explicit.isNotEmpty()) {
+                                explicit.map { vp ->
+                                    val discountedAmt = if (effectiveDiscount > 0) {
+                                        vp.amount * (1.0 - effectiveDiscount / 100.0)
+                                    } else vp.amount
+                                    Triple(
+                                        vp.colorName.ifBlank { selectedColor.name },
+                                        vp.size.ifBlank { selectedSize },
+                                        discountedAmt
+                                    ) to vp.colorHex
+                                }
+                            } else {
+                                displayColors.map { col ->
+                                    val amt = product.calculatePrice(selectedBrand, selectedSize, effectiveDiscount, col.name)
+                                    Triple(col.name, selectedSize, amt) to col.hex
+                                }
+                            }
+                        }
+                        if (brandCatalogOptions.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "$selectedBrand Catalog (Brand/Color, Size, Amount)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CyberCyan,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .testTag("detail_brand_variants_display"),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                brandCatalogOptions.forEach { (triple, hex) ->
+                                    val (colName, szName, amtVal) = triple
+                                    val isCurrentOpt = selectedColor.name.equals(colName, ignoreCase = true) &&
+                                        (szName.equals(selectedSize, ignoreCase = true) || szName.equals("Any", ignoreCase = true))
+                                    val swatch = try {
+                                        Color(android.graphics.Color.parseColor(hex))
+                                    } catch (_: Exception) {
+                                        Color.Gray
+                                    }
+                                    val optionText = product.formatVariantSummary(
+                                        selectedBrand = selectedBrand,
+                                        selectedColorName = colName,
+                                        selectedSize = szName,
+                                        formattedAmount = nairaFormat.format(amtVal)
+                                    )
+                                    Surface(
+                                        onClick = {
+                                            if (szName.isNotBlank() && !szName.equals("Any", ignoreCase = true)) {
+                                                viewModel.setDetailSize(szName)
+                                            }
+                                            val matchedColorObj = displayColors.firstOrNull {
+                                                it.name.equals(colName, ignoreCase = true)
+                                            } ?: ProductColor(colName, hex)
+                                            viewModel.setDetailColor(matchedColorObj)
+                                            appliedBargainPrice = null
+                                            bargainResultMsg = ""
+                                            coroutineScope.launch {
+                                                val targetUrl = product.resolveColorImageUrl(colName, selectedBrand, szName, displayColors)
+                                                val idx = galleryImages.indexOfFirst { it.equals(targetUrl, ignoreCase = true) }
+                                                if (idx >= 0) pagerState.animateScrollToPage(idx)
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isCurrentOpt) CyberCyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isCurrentOpt) CyberCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                        )
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(9.dp)
+                                                    .clip(CircleShape)
+                                                    .background(swatch)
+                                                    .border(0.6.dp, Color.Black.copy(alpha = 0.3f), CircleShape)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = optionText,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isCurrentOpt) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isCurrentOpt) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -1058,6 +1257,11 @@ fun ProductDetailScreen(
                                         viewModel.setDetailColor(c)
                                         appliedBargainPrice = null
                                         bargainResultMsg = ""
+                                        coroutineScope.launch {
+                                            val targetUrl = product.resolveColorImageUrl(c.name, selectedBrand, selectedSize, displayColors)
+                                            val idx = galleryImages.indexOfFirst { it.equals(targetUrl, ignoreCase = true) }
+                                            if (idx >= 0) pagerState.animateScrollToPage(idx)
+                                        }
                                     },
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),

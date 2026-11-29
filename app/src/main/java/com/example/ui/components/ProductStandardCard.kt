@@ -46,7 +46,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -57,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.model.Product
+import com.example.data.model.ProductColor
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.SuccessGreen
@@ -108,18 +111,62 @@ fun ProductStandardCard(
     val coroutineScope = rememberCoroutineScope()
     var addedFeedback by remember(product.id) { mutableStateOf(false) }
 
+    val effectiveColors = remember(product.id, product.availableColors, product.variantPrices) {
+        val merged = product.availableColors.toMutableList()
+        product.variantPrices.forEach { vp ->
+            if (vp.colorName.isNotBlank() && merged.none { it.name.equals(vp.colorName, ignoreCase = true) }) {
+                merged.add(ProductColor(vp.colorName.trim(), vp.colorHex.ifBlank { "#111827" }))
+            }
+        }
+        merged
+    }
+    var previewColor by remember(product.id, effectiveColors) {
+        mutableStateOf(effectiveColors.firstOrNull())
+    }
+    val previewColorHex = remember(previewColor) {
+        try {
+            Color(android.graphics.Color.parseColor(previewColor?.hex ?: "#111827"))
+        } catch (_: Exception) {
+            Color.Gray
+        }
+    }
+    val displayedCardImageUrl = remember(product.id, product.imageUrl, product.galleryUrls, product.variantPrices, previewColor) {
+        product.resolveColorImageUrl(
+            colorName = previewColor?.name.orEmpty(),
+            selectedBrand = product.brand,
+            selectedSize = "",
+            displayColors = effectiveColors
+        )
+    }
+    val isTintSimulated = previewColor != null &&
+        effectiveColors.size > 1 &&
+        displayedCardImageUrl == product.imageUrl.trim() &&
+        !previewColor!!.name.equals(effectiveColors.firstOrNull()?.name, ignoreCase = true)
+
     val effectiveDiscount = if (promoDiscountPercent > 0) promoDiscountPercent else product.discountPercent
-    val displayPrice = remember(product.id, product.basePrice, product.brand, product.availableSizes, product.variantPrices, effectiveDiscount) {
-        product.calculatePrice(promoDiscountPercent = effectiveDiscount)
+    val displayPrice = remember(
+        product.id,
+        product.basePrice,
+        product.brand,
+        product.availableSizes,
+        product.variantPrices,
+        effectiveDiscount,
+        previewColor
+    ) {
+        product.calculatePrice(
+            selectedBrand = product.brand,
+            promoDiscountPercent = effectiveDiscount,
+            selectedColor = previewColor?.name.orEmpty()
+        )
     }
     val hasDistinctVariantPrices = remember(product.variantPrices) {
         product.variantPrices.map { it.amount }.distinct().size > 1
     }
     val formattedDisplayPrice = remember(displayPrice) { formatNairaCompact(displayPrice) }
     val formattedOriginalPrice = remember(product.basePrice) { formatNairaCompact(product.basePrice) }
-    val parsedPreviewColors = remember(product.availableColors) {
-        product.availableColors.take(3).map { c ->
-            try {
+    val parsedPreviewColors = remember(effectiveColors) {
+        effectiveColors.take(5).map { c ->
+            c to try {
                 Color(android.graphics.Color.parseColor(c.hex))
             } catch (_: Exception) {
                 Color.Gray
@@ -173,15 +220,18 @@ fun ProductStandardCard(
                     )
             ) {
                 val pinnedImageRequest = ProductImageHelper.rememberImageRequest(
-                    imageUrl = product.imageUrl,
+                    imageUrl = displayedCardImageUrl,
                     category = product.category,
                     title = product.title
                 )
                 AsyncImage(
                     model = pinnedImageRequest,
-                    contentDescription = product.title,
+                    contentDescription = "${product.title} ${previewColor?.name.orEmpty()}".trim(),
                     contentScale = ContentScale.Crop,
                     filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                    colorFilter = if (isTintSimulated) {
+                        ColorFilter.tint(previewColorHex.copy(alpha = 0.24f), BlendMode.SrcAtop)
+                    } else null,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -292,6 +342,38 @@ fun ProductStandardCard(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
+                    }
+                }
+
+                if (previewColor != null && effectiveColors.size > 1) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Black.copy(alpha = 0.68f),
+                        border = BorderStroke(1.dp, previewColorHex.copy(alpha = 0.9f)),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp)
+                            .testTag("card_active_color_badge_${product.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(previewColorHex)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = previewColor!!.name,
+                                color = Color.White,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -521,15 +603,25 @@ fun ProductStandardCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        // Color dots preview
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            parsedPreviewColors.forEach { dotColor ->
+                        // Interactive color dots preview (clicking each dot displays that color)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            parsedPreviewColors.forEach { (productColor, dotColor) ->
+                                val isDotSelected = previewColor?.name.equals(productColor.name, ignoreCase = true)
                                 Box(
                                     modifier = Modifier
-                                        .size(10.dp)
+                                        .size(if (isDotSelected) 15.dp else 13.dp)
                                         .clip(CircleShape)
                                         .background(dotColor)
-                                        .border(0.5.dp, Color.Black.copy(alpha = 0.2f), CircleShape)
+                                        .border(
+                                            width = if (isDotSelected) 2.dp else 0.8.dp,
+                                            color = if (isDotSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.25f),
+                                            shape = CircleShape
+                                        )
+                                        .testTag("card_color_dot_${product.id}_${productColor.name}")
+                                        .clickable { previewColor = productColor }
                                 )
                             }
                         }

@@ -42,7 +42,8 @@ data class ProductVariantPrice(
     val size: String,
     val colorName: String,
     val amount: Double,
-    val colorHex: String = "#111827"
+    val colorHex: String = "#111827",
+    val imageUrl: String = ""
 ) {
     companion object {
         fun encodeListToJson(list: List<ProductVariantPrice>): String {
@@ -56,6 +57,9 @@ data class ProductVariantPrice(
                         put("c", item.colorName.trim())
                         put("a", item.amount)
                         put("h", item.colorHex.trim().ifBlank { "#111827" })
+                        if (item.imageUrl.isNotBlank()) {
+                            put("i", item.imageUrl.trim())
+                        }
                     }
                 )
             }
@@ -75,6 +79,7 @@ data class ProductVariantPrice(
                         val color = obj.optString("c", obj.optString("colorName", "")).trim()
                         val amt = if (obj.has("a")) obj.optDouble("a", 0.0) else obj.optDouble("amount", 0.0)
                         val hex = obj.optString("h", obj.optString("colorHex", "#111827")).trim().ifBlank { "#111827" }
+                        val img = obj.optString("i", obj.optString("img", obj.optString("imageUrl", ""))).trim()
                         if (!amt.isNaN() && amt > 0.0 && (brand.isNotBlank() || size.isNotBlank() || color.isNotBlank())) {
                             add(
                                 ProductVariantPrice(
@@ -82,7 +87,8 @@ data class ProductVariantPrice(
                                     size = size.ifBlank { "Standard" },
                                     colorName = color.ifBlank { "Default" },
                                     amount = amt,
-                                    colorHex = hex
+                                    colorHex = hex,
+                                    imageUrl = img
                                 )
                             )
                         }
@@ -151,7 +157,80 @@ data class Product(
                 val clean = url.trim()
                 if (clean.isNotBlank() && !contains(clean)) add(clean)
             }
+            variantPrices.forEach { vp ->
+                val clean = vp.imageUrl.trim()
+                if (clean.isNotBlank() && !contains(clean)) add(clean)
+            }
         }
+
+    fun resolveColorImageUrl(
+        colorName: String,
+        selectedBrand: String = brand,
+        selectedSize: String = "",
+        displayColors: List<ProductColor> = availableColors
+    ): String {
+        val cleanColor = colorName.trim()
+        val cleanBrand = selectedBrand.trim().ifBlank { brand }
+        val cleanSize = selectedSize.trim()
+        if (cleanColor.isNotBlank()) {
+            // 1. Exact Brand + Size + Color variant image
+            if (cleanSize.isNotBlank()) {
+                variantPrices.firstOrNull {
+                    it.imageUrl.isNotBlank() &&
+                        variantTokenMatches(it.brand, cleanBrand) &&
+                        variantTokenMatches(it.size, cleanSize, isSizeField = true) &&
+                        variantTokenMatches(it.colorName, cleanColor)
+                }?.let { return it.imageUrl.trim() }
+            }
+            // 2. Brand + Color variant image
+            variantPrices.firstOrNull {
+                it.imageUrl.isNotBlank() &&
+                    variantTokenMatches(it.brand, cleanBrand) &&
+                    variantTokenMatches(it.colorName, cleanColor)
+            }?.let { return it.imageUrl.trim() }
+            // 3. Any Brand + Color variant image
+            variantPrices.firstOrNull {
+                it.imageUrl.isNotBlank() &&
+                    variantTokenMatches(it.colorName, cleanColor)
+            }?.let { return it.imageUrl.trim() }
+
+            // 4. Match against gallery images by color keyword or color index
+            val baseGallery = buildList {
+                if (imageUrl.isNotBlank()) add(imageUrl.trim())
+                galleryUrls.forEach { url ->
+                    val u = url.trim()
+                    if (u.isNotBlank() && !contains(u)) add(u)
+                }
+            }
+            if (baseGallery.size > 1) {
+                baseGallery.firstOrNull { it.contains(cleanColor, ignoreCase = true) }?.let { return it }
+                val effectiveColors = displayColors.ifEmpty { availableColors }
+                val colorIdx = effectiveColors.indexOfFirst { it.name.equals(cleanColor, ignoreCase = true) }
+                if (colorIdx >= 0) {
+                    return baseGallery[colorIdx % baseGallery.size]
+                }
+            }
+        }
+        return imageUrl.trim().ifBlank { allImageUrls.firstOrNull().orEmpty() }
+    }
+
+    fun variantsForBrand(selectedBrand: String): List<ProductVariantPrice> {
+        val cleanBrand = selectedBrand.trim()
+        if (cleanBrand.isBlank()) return variantPrices
+        return variantPrices.filter { variantTokenMatches(it.brand, cleanBrand) }
+    }
+
+    fun formatVariantSummary(
+        selectedBrand: String,
+        selectedColorName: String,
+        selectedSize: String,
+        formattedAmount: String
+    ): String {
+        val b = selectedBrand.trim().ifBlank { brand.ifBlank { "Standard" } }
+        val c = selectedColorName.trim().ifBlank { "Default" }
+        val s = selectedSize.trim().ifBlank { "Standard" }
+        return "($b/$c, $s, $formattedAmount)"
+    }
 
     fun resolveVariantPriceEntry(
         selectedBrand: String = brand,

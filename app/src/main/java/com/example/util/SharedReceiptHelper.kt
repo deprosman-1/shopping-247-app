@@ -421,6 +421,18 @@ object SharedReceiptHelper {
         return try {
             val resolver = context.contentResolver
             val resolvedMime = (mimeTypeHint ?: resolver.getType(sourceUri) ?: "").lowercase()
+            if (sourceUri.scheme.equals("file", ignoreCase = true)) {
+                val existingPath = sourceUri.path
+                val existingFile = existingPath?.let { File(it) }
+                val expectedDir = File(context.filesDir, "shared_receipts")
+                val alreadyPersisted = existingFile != null &&
+                    existingFile.exists() &&
+                    existingFile.length() > 0L &&
+                    existingFile.parentFile?.canonicalPath == expectedDir.canonicalPath &&
+                    !resolvedMime.contains("pdf") &&
+                    !existingFile.name.endsWith(".pdf", ignoreCase = true)
+                if (alreadyPersisted) return sourceUri
+            }
             val bytes = resolver.openInputStream(sourceUri)?.use { it.readBytes() } ?: return null
             if (bytes.isEmpty()) return null
 

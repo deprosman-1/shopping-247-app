@@ -93,9 +93,74 @@ object WebPortalExporter {
         val query = url.substring(qIdx + 1)
         val kept = query.split("&").filter { param ->
             val key = param.substringBefore("=").lowercase()
-            key.isNotBlank() && key !in setOf("sb_url", "sb_key", "open_app", "web")
+            key.isNotBlank() && key !in setOf("sb_url", "sb_key", "open_app", "web", "ver", "build", "app_ver", "app_build")
         }
         return if (kept.isEmpty()) base else "$base?${kept.joinToString("&")}"
+    }
+
+    fun formatVersionLabel(
+        versionCode: Int = com.example.BuildConfig.VERSION_CODE,
+        versionName: String = com.example.BuildConfig.VERSION_NAME
+    ): String {
+        val cleanName = versionName.trim().ifBlank { com.example.BuildConfig.VERSION_NAME }
+        val cleanCode = versionCode.coerceAtLeast(1)
+        return "v$cleanName (Build $cleanCode)"
+    }
+
+    /**
+     * Stamps the current/latest app version (`ver` and `build`) onto shareable storefront URLs,
+     * QR targets, and direct app links so every released build automatically carries up-to-date
+     * version metadata across links and scannable QR codes.
+     */
+    fun buildVersionedShareUrl(
+        baseUrl: String,
+        sbUrl: String = "",
+        sbKey: String = "",
+        includeCloudCreds: Boolean = false,
+        versionCode: Int = com.example.BuildConfig.VERSION_CODE,
+        versionName: String = com.example.BuildConfig.VERSION_NAME
+    ): String {
+        val cleanBase = baseUrl.trim()
+        if (cleanBase.isBlank()) return ""
+        val cleanVer = versionName.trim().ifBlank { com.example.BuildConfig.VERSION_NAME }
+        val cleanBuild = versionCode.coerceAtLeast(1)
+        val encVer = Uri.encode(cleanVer)
+
+        if (cleanBase.startsWith("depros://", ignoreCase = true) ||
+            cleanBase.startsWith("deprosboutique://", ignoreCase = true)
+        ) {
+            val qIdx = cleanBase.indexOf('?')
+            val pathPart = if (qIdx >= 0) cleanBase.substring(0, qIdx) else cleanBase
+            val existing = if (qIdx >= 0) {
+                cleanBase.substring(qIdx + 1).split("&").filter { param ->
+                    val key = param.substringBefore("=").lowercase()
+                    key.isNotBlank() && key !in setOf("ver", "build")
+                }
+            } else emptyList()
+            val merged = existing + listOf("ver=$encVer", "build=$cleanBuild")
+            return "$pathPart?${merged.joinToString("&")}"
+        }
+
+        if (isDirectApkReleaseUrl(cleanBase)) {
+            return cleanBase
+        }
+
+        val baseWithSlash = if (!cleanBase.contains("?") && cleanBase.count { it == '/' } == 2) {
+            "$cleanBase/"
+        } else {
+            cleanBase
+        }
+        val sep = if (baseWithSlash.contains("?")) "&" else "?"
+        val paramsList = mutableListOf(
+            "open_app=1",
+            "ver=$encVer",
+            "build=$cleanBuild"
+        )
+        if (includeCloudCreds && sbUrl.isNotBlank() && sbKey.isNotBlank()) {
+            paramsList.add("sb_url=${Uri.encode(sbUrl.trim())}")
+            paramsList.add("sb_key=${Uri.encode(sbKey.trim())}")
+        }
+        return "${baseWithSlash}${sep}${paramsList.joinToString("&")}"
     }
 
     /**
@@ -322,11 +387,16 @@ object WebPortalExporter {
         storePhone: String = "",
         storeAddress: String = "",
         storeEmail: String = "",
-        apkDownloadUrl: String = ""
+        apkDownloadUrl: String = "",
+        appVersionName: String = com.example.BuildConfig.VERSION_NAME,
+        appVersionCode: Int = com.example.BuildConfig.VERSION_CODE
     ): String {
         val escapedSbUrl = JSONObject.quote(sbUrl.trim())
         val escapedSbKey = JSONObject.quote(sbKey.trim())
         val escapedPkg = JSONObject.quote(APP_PACKAGE)
+        val cleanVerName = appVersionName.trim().ifBlank { com.example.BuildConfig.VERSION_NAME }
+        val cleanVerCode = appVersionCode.coerceAtLeast(1)
+        val escapedVerName = JSONObject.quote(cleanVerName)
         val rawApkNorm = normalizeWebUrl(apkDownloadUrl)
         val cleanApkUrl = if (isDirectApkReleaseUrl(rawApkNorm)) {
             rawApkNorm
@@ -336,6 +406,10 @@ object WebPortalExporter {
         val escapedApkUrl = JSONObject.quote(cleanApkUrl)
         val cleanStoreName = storeName.trim().ifBlank { "ODIYA" }
         val safeHtmlName = cleanStoreName
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        val safeHtmlVersion = cleanVerName
             .replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
@@ -739,14 +813,14 @@ object WebPortalExporter {
     </div>
 
     <div class="hero">
-      <div class="pill">✅ $safeHtmlName • ANDROID &amp; IPHONE LIVE STOREFRONT</div>
+      <div class="pill">✅ $safeHtmlName • v$safeHtmlVersion (Build $cleanVerCode) • ANDROID &amp; IPHONE LIVE STOREFRONT</div>
       <h1>$safeHtmlName</h1>
       <div class="sub">Shop Live Catalog, Pay Securely via Paystack, Submit Pre-Orders &amp; Track Delivery on Any Phone</div>
 
       <div class="actions">
         <a id="openAppBtn" href="#" class="btn btn-cyan">⚡ Open $safeHtmlName App &amp; Connect</a>
         <button id="copySyncBtn" class="btn btn-green" onclick="copySyncLink()">📋 Copy Store Sync Link</button>
-        <a id="downloadApkBtn" href="#" class="btn btn-gold" style="display:none;">⬇️ Download Android APK</a>
+        <a id="downloadApkBtn" href="#" class="btn btn-gold" style="display:none;">⬇️ Download Android APK (v$safeHtmlVersion • Build $cleanVerCode)</a>
         <button id="installWebBtn" class="btn btn-dark" onclick="installWebApp()">📱 Add to Home Screen</button>
       </div>
 
@@ -1041,6 +1115,9 @@ object WebPortalExporter {
     const EMBEDDED_SB_KEY = $escapedSbKey;
     const ANDROID_PACKAGE = $escapedPkg;
     const APK_DOWNLOAD_URL = $escapedApkUrl;
+    const APP_VERSION_NAME = $escapedVerName;
+    const APP_VERSION_CODE = $cleanVerCode;
+    const APP_VERSION_LABEL = "v" + APP_VERSION_NAME + " (Build " + APP_VERSION_CODE + ")";
 
     const params = new URLSearchParams(window.location.search);
     const sbUrl = (params.get("sb_url") || EMBEDDED_SB_URL || "").trim().replace(/\/+$/, "");
@@ -2595,6 +2672,8 @@ object WebPortalExporter {
           : "https://deprosman-1.github.io/shopping-247-app/";
         const u = new URL(baseClean);
         u.searchParams.set("open_app", "1");
+        u.searchParams.set("ver", APP_VERSION_NAME);
+        u.searchParams.set("build", String(APP_VERSION_CODE));
         if (sbUrl && sbKey) {
           u.searchParams.set("sb_url", sbUrl);
           u.searchParams.set("sb_key", sbKey);
@@ -2607,7 +2686,11 @@ object WebPortalExporter {
         }
         return u.toString();
       } catch (_) {
-        const parts = ["open_app=1"];
+        const parts = [
+          "open_app=1",
+          "ver=" + encodeURIComponent(APP_VERSION_NAME),
+          "build=" + encodeURIComponent(String(APP_VERSION_CODE))
+        ];
         if (sbUrl && sbKey) {
           parts.push("sb_url=" + encodeURIComponent(sbUrl));
           parts.push("sb_key=" + encodeURIComponent(sbKey));
@@ -2731,7 +2814,7 @@ object WebPortalExporter {
       }
       pctx.fillStyle = "#0F172A";
       pctx.font = "bold 24px sans-serif";
-      pctx.fillText("Point Phone Camera or QR Scanner Here", poster.width / 2, 835);
+      pctx.fillText("Point Phone Camera or QR Scanner Here • " + APP_VERSION_LABEL, poster.width / 2, 835);
       pctx.fillStyle = "#047857";
       pctx.font = "16px monospace";
       pctx.fillText(url.length > 68 ? (url.slice(0, 65) + "...") : url, poster.width / 2, 875);
@@ -2767,7 +2850,9 @@ object WebPortalExporter {
         storePhone: String = "",
         storeAddress: String = "",
         storeEmail: String = "",
-        apkDownloadUrl: String = ""
+        apkDownloadUrl: String = "",
+        appVersionName: String = com.example.BuildConfig.VERSION_NAME,
+        appVersionCode: Int = com.example.BuildConfig.VERSION_CODE
     ): Boolean {
         return try {
             val html = buildStorePortalHtml(
@@ -2777,7 +2862,9 @@ object WebPortalExporter {
                 storePhone = storePhone,
                 storeAddress = storeAddress,
                 storeEmail = storeEmail,
-                apkDownloadUrl = apkDownloadUrl
+                apkDownloadUrl = apkDownloadUrl,
+                appVersionName = appVersionName,
+                appVersionCode = appVersionCode
             )
             context.contentResolver.openOutputStream(targetUri, "wt")?.use { out ->
                 out.write(html.toByteArray(Charsets.UTF_8))
@@ -2801,7 +2888,9 @@ object WebPortalExporter {
         storePhone: String = "",
         storeAddress: String = "",
         storeEmail: String = "",
-        apkDownloadUrl: String = ""
+        apkDownloadUrl: String = "",
+        appVersionName: String = com.example.BuildConfig.VERSION_NAME,
+        appVersionCode: Int = com.example.BuildConfig.VERSION_CODE
     ): String? {
         val html = buildStorePortalHtml(
             sbUrl = sbUrl,
@@ -2810,7 +2899,9 @@ object WebPortalExporter {
             storePhone = storePhone,
             storeAddress = storeAddress,
             storeEmail = storeEmail,
-            apkDownloadUrl = apkDownloadUrl
+            apkDownloadUrl = apkDownloadUrl,
+            appVersionName = appVersionName,
+            appVersionCode = appVersionCode
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
@@ -2860,7 +2951,9 @@ object WebPortalExporter {
         storePhone: String = "",
         storeAddress: String = "",
         storeEmail: String = "",
-        apkDownloadUrl: String = ""
+        apkDownloadUrl: String = "",
+        appVersionName: String = com.example.BuildConfig.VERSION_NAME,
+        appVersionCode: Int = com.example.BuildConfig.VERSION_CODE
     ) {
         try {
             val html = buildStorePortalHtml(
@@ -2870,7 +2963,9 @@ object WebPortalExporter {
                 storePhone = storePhone,
                 storeAddress = storeAddress,
                 storeEmail = storeEmail,
-                apkDownloadUrl = apkDownloadUrl
+                apkDownloadUrl = apkDownloadUrl,
+                appVersionName = appVersionName,
+                appVersionCode = appVersionCode
             )
             val savedPath = savePortalToDownloads(
                 context = context,
@@ -2880,7 +2975,9 @@ object WebPortalExporter {
                 storePhone = storePhone,
                 storeAddress = storeAddress,
                 storeEmail = storeEmail,
-                apkDownloadUrl = apkDownloadUrl
+                apkDownloadUrl = apkDownloadUrl,
+                appVersionName = appVersionName,
+                appVersionCode = appVersionCode
             )
             if (savedPath != null) {
                 Toast.makeText(

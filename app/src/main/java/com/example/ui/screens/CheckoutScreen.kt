@@ -29,11 +29,13 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -549,7 +551,9 @@ fun CheckoutScreen(
                                     Toast.makeText(context, "Please enter your Name, Phone and Delivery Address", Toast.LENGTH_SHORT).show()
                                     return@UploadPaymentReceiptOrderConfirmationAndTotalStep
                                 }
-                                if (receiptImageUri == null) {
+                                val isReceiptRequired = selectedPaymentMethod != PaymentMethod.POS_TRANSFER &&
+                                    selectedPaymentMethod != PaymentMethod.CASH_ON_DELIVERY
+                                if (receiptImageUri == null && isReceiptRequired) {
                                     showNoReceiptDialog = true
                                     return@UploadPaymentReceiptOrderConfirmationAndTotalStep
                                 }
@@ -1189,18 +1193,21 @@ private fun SelectDeliveryConditionStep(
         Button(
             onClick = onContinue,
             shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .heightIn(min = 52.dp)
                 .testTag("continue_to_summary_button"),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
         ) {
             Text(
                 text = "Proceed with Delivery (${if (combinedDeliveryFee == 0.0) "FREE" else nairaFormat.format(combinedDeliveryFee)} • ${selectedZone.etaLabel})",
                 fontWeight = FontWeight.Bold,
-                fontSize = 13.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false)
             )
             Spacer(modifier = Modifier.width(8.dp))
             Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -2474,6 +2481,11 @@ private fun BankTransferDetailsBox(
             maximumFractionDigits = 2
         }
     }
+    val plainAmt = remember(payableAmount) {
+        payableAmount?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()
+    }
+    var clipboardCopiedNotice by remember { mutableStateOf(false) }
+
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -2499,73 +2511,150 @@ private fun BankTransferDetailsBox(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Account Number", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        text = accountNumber,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 18.sp,
-                        fontFamily = FontFamily.Monospace
+            // Single-click Account Number Box
+            Surface(
+                onClick = {
+                    MerchantAppLauncher.copyAccountToClipboard(
+                        context = context,
+                        accountNumber = accountNumber,
+                        plainAmount = plainAmt
                     )
-                }
-
-                IconButton(
-                    onClick = {
-                        MerchantAppLauncher.copyAccountToClipboard(
-                            context = context,
-                            accountNumber = accountNumber,
-                            plainAmount = payableAmount?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()
-                        )
-                        Toast.makeText(context, "Copied Account & Payable Amount to clipboard!", Toast.LENGTH_SHORT).show()
-                    }
+                    clipboardCopiedNotice = true
+                    Toast.makeText(
+                        context,
+                        if (plainAmt.isNotBlank()) "Copied ODIYA Account ($accountNumber) & Total ($plainAmt)!" else "Copied ODIYA Account: $accountNumber",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                shape = RoundedCornerShape(10.dp),
+                color = brandColor.copy(alpha = 0.06f),
+                border = BorderStroke(1.dp, brandColor.copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bank_box_copy_account_box")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy Account Number", tint = brandColor)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("ODIYA Account Number (Tap to Copy)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = accountNumber,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 18.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = "Tap to paste odiya account number and total amount",
+                        tint = brandColor,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
 
             if (payableAmount != null) {
-                Spacer(modifier = Modifier.height(6.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Payable Amount (In Figures)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            text = nairaFormat.format(payableAmount),
-                            fontWeight = FontWeight.Black,
-                            fontSize = 16.sp,
-                            color = brandColor
+                Spacer(modifier = Modifier.height(8.dp))
+                // Single-click Total Payable Amount Box
+                Surface(
+                    onClick = {
+                        MerchantAppLauncher.copyAccountToClipboard(
+                            context = context,
+                            accountNumber = accountNumber,
+                            plainAmount = plainAmt
                         )
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            val amtPlain = String.format(Locale.US, "%.2f", payableAmount)
-                            MerchantAppLauncher.copyAmountToClipboard(context, amtPlain)
-                            Toast.makeText(context, "Copied Amount in figures: $amtPlain", Toast.LENGTH_SHORT).show()
-                        },
-                        border = BorderStroke(1.dp, brandColor),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        MerchantAppLauncher.copyAmountToClipboard(context, plainAmt)
+                        clipboardCopiedNotice = true
+                        Toast.makeText(context, "Copied Total Payable Amount ($plainAmt) & Account ($accountNumber)!", Toast.LENGTH_SHORT).show()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = brandColor.copy(alpha = 0.06f),
+                    border = BorderStroke(1.dp, brandColor.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("bank_box_copy_amount_button")
+                ) {
+                    Row(
                         modifier = Modifier
-                            .height(36.dp)
-                            .testTag("bank_box_copy_amount_button")
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = brandColor, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Copy Amt", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = brandColor)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Total Payable Amount (Tap to Copy in Figures)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = nairaFormat.format(payableAmount),
+                                fontWeight = FontWeight.Black,
+                                fontSize = 17.sp,
+                                color = brandColor
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Amount", tint = brandColor, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Copy Amt", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = brandColor)
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Single-Click Clipboard Icon with Clear Instruction Message
+            Surface(
+                onClick = {
+                    MerchantAppLauncher.copyAccountToClipboard(
+                        context = context,
+                        accountNumber = accountNumber,
+                        plainAmount = plainAmt
+                    )
+                    clipboardCopiedNotice = true
+                    Toast.makeText(
+                        context,
+                        "Clipboard ready: ODIYA Account ($accountNumber) & Total Amount ($plainAmt)!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                },
+                shape = RoundedCornerShape(10.dp),
+                color = if (clipboardCopiedNotice) SuccessGreen.copy(alpha = 0.14f) else brandColor.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, if (clipboardCopiedNotice) SuccessGreen else brandColor.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("bank_box_clipboard_paste_hint")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (clipboardCopiedNotice) Icons.Default.CheckCircle else Icons.Default.ContentCopy,
+                        contentDescription = "Tap to paste odiya account number and total amount",
+                        tint = if (clipboardCopiedNotice) SuccessGreen else brandColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (clipboardCopiedNotice) {
+                            "Copied Account & Total Amount! Tap to paste odiya account number and total amount"
+                        } else {
+                            "Tap to paste odiya account number and total amount"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (clipboardCopiedNotice) SuccessGreen else brandColor
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
             Text("Beneficiary: $accountName", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -3838,13 +3927,22 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         Spacer(modifier = Modifier.height(20.dp))
 
         // 3. UPLOAD PAYMENT RECEIPT SLIP / SCREENSHOT
+        val isPosTransferSelected = selectedPaymentMethod == PaymentMethod.POS_TRANSFER
         Text(
-            text = "3. Upload Payment Receipt (OPay / Moniepoint / PalmPay)",
+            text = if (isPosTransferSelected) {
+                "3. Upload Payment Receipt (Optional for POS Machine)"
+            } else {
+                "3. Upload Payment Receipt (OPay / Moniepoint / PalmPay)"
+            },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "Attach your merchant bank payment receipt screenshot or PDF slip, then tap Submit Order and Payment Receipt below",
+            text = if (isPosTransferSelected) {
+                "POS receipt upload is optional — submit directly or upload your merchant bank receipt from your phone Inbox or Gallery below, then click Submit Order and Payment Receipt."
+            } else {
+                "Tap Share -> ODIYA logo inside OPay, Moniepoint, or PalmPay to auto-paste your receipt here automatically, or upload from Phone Gallery / Inbox below."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -3925,7 +4023,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         ) {
                             Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(5.dp))
-                            Text("Change Image", fontSize = 11.5.sp)
+                            Text("Phone Gallery", fontSize = 11.5.sp)
                         }
                         OutlinedButton(
                             onClick = onChooseDocumentReceipt,
@@ -3936,7 +4034,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         ) {
                             Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(5.dp))
-                            Text("Attach PDF/File", fontSize = 11.5.sp)
+                            Text("Inbox / PDF File", fontSize = 11.5.sp)
                         }
                     }
                 } else {
@@ -3950,9 +4048,33 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text("No receipt selected yet", fontWeight = FontWeight.Bold)
+                    if (isPosTransferSelected) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = SuccessGreen.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .testTag("pos_optional_receipt_badge")
+                        ) {
+                            Text(
+                                text = "POS Machine: Receipt Optional — Submit Directly or Upload from Inbox/Gallery",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                color = SuccessGreen,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    } else {
+                        Text("No receipt selected yet", fontWeight = FontWeight.Bold)
+                    }
                     Text(
-                        text = "In OPay, Moniepoint, PalmPay, or Paystack: tap Share -> ODIYA (or Copy Receipt & return to app) to auto-paste your receipt here, or choose Image/PDF below.",
+                        text = if (isPosTransferSelected) {
+                            "Received your POS bank payment receipt in your phone Inbox or Gallery? Upload it directly here, or skip receipt upload and tap Submit Order and Payment Receipt."
+                        } else {
+                            "In OPay, Moniepoint, PalmPay, or Paystack: click Share Receipts -> tap the ODIYA logo to auto-pick & paste directly here (no file searching needed!), or upload below."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -3981,7 +4103,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                     ) {
                         Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Select Payment Receipt Image")
+                        Text("Upload Receipt from Phone Gallery")
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(
@@ -3994,7 +4116,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                     ) {
                         Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Upload Bank PDF / Receipt File", fontWeight = FontWeight.Bold)
+                        Text("Upload Receipt from Phone Inbox / Files", fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -4427,82 +4549,125 @@ private fun DirectPortalCheckoutDialog(
                 }
 
                 // Embedded ODIYA Account Number & Exact Payable Amount in Figures
+                val portalAmtPlain = remember(payableAmount) { String.format(Locale.US, "%.2f", payableAmount) }
+                var portalCopiedBoth by remember { mutableStateOf(false) }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                     border = BorderStroke(1.dp, portalColor.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("EMBEDDED ODIYA ACCOUNT & AMOUNT BOXES", fontSize = 10.sp, fontWeight = FontWeight.Black, color = portalColor)
+
+                        Surface(
+                            onClick = {
+                                MerchantAppLauncher.copyAccountToClipboard(context, accountNumber, portalAmtPlain)
+                                portalCopiedBoth = true
+                                Toast.makeText(context, "Copied ODIYA Account ($accountNumber) & Total Amount ($portalAmtPlain)!", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, portalColor.copy(alpha = 0.3f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("direct_portal_account_box")
                         ) {
-                            Text("EMBEDDED ODIYA ACCOUNT DETAILS", fontSize = 10.sp, fontWeight = FontWeight.Black, color = portalColor)
-                            OutlinedButton(
-                                onClick = {
-                                    val amtPlain = String.format(Locale.US, "%.2f", payableAmount)
-                                    MerchantAppLauncher.copyAccountToClipboard(context, accountNumber, amtPlain)
-                                    Toast.makeText(context, "Copied Amount ($amtPlain) & Account ($accountNumber)!", Toast.LENGTH_SHORT).show()
-                                },
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            Row(
                                 modifier = Modifier
-                                    .height(30.dp)
-                                    .testTag("direct_portal_copy_both_button")
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(12.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Copy Both", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = accountNumber,
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Black,
-                                    fontFamily = FontFamily.Monospace
-                                )
-                                Text("Account Name: $accountName", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            IconButton(
-                                onClick = {
-                                    MerchantAppLauncher.copyAccountToClipboard(context, accountNumber)
-                                    Toast.makeText(context, "Account copied: $accountNumber", Toast.LENGTH_SHORT).show()
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = accountNumber,
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Black,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                    Text("Account Name: $accountName", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
-                            ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = "Copy Account", tint = portalColor)
                             }
                         }
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
                         Text("AMOUNT TO PAY (IN FIGURES)", fontSize = 10.sp, fontWeight = FontWeight.Black, color = portalColor)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            onClick = {
+                                MerchantAppLauncher.copyAccountToClipboard(context, accountNumber, portalAmtPlain)
+                                MerchantAppLauncher.copyAmountToClipboard(context, portalAmtPlain)
+                                portalCopiedBoth = true
+                                Toast.makeText(context, "Amount copied in figures ($portalAmtPlain) & Account ($accountNumber)!", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, portalColor.copy(alpha = 0.3f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("direct_portal_amount_box")
                         ) {
-                            Text(
-                                text = nairaFormat.format(payableAmount),
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.Black,
-                                color = portalColor
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    val amtPlain = String.format(Locale.US, "%.2f", payableAmount)
-                                    MerchantAppLauncher.copyAmountToClipboard(context, amtPlain)
-                                    Toast.makeText(context, "Amount copied in figures: $amtPlain", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.testTag("direct_portal_copy_amount_button")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Copy Amount", fontSize = 11.sp)
+                                Text(
+                                    text = nairaFormat.format(payableAmount),
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = portalColor
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        MerchantAppLauncher.copyAmountToClipboard(context, portalAmtPlain)
+                                        portalCopiedBoth = true
+                                        Toast.makeText(context, "Amount copied in figures: $portalAmtPlain", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.testTag("direct_portal_copy_amount_button")
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Copy Amount", fontSize = 11.sp)
+                                }
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                MerchantAppLauncher.copyAccountToClipboard(context, accountNumber, portalAmtPlain)
+                                portalCopiedBoth = true
+                                Toast.makeText(context, "Copied Amount ($portalAmtPlain) & Account ($accountNumber)!", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (portalCopiedBoth) SuccessGreen.copy(alpha = 0.14f) else portalColor.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, if (portalCopiedBoth) SuccessGreen else portalColor),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("direct_portal_copy_both_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (portalCopiedBoth) Icons.Default.CheckCircle else Icons.Default.ContentCopy,
+                                    contentDescription = "Tap to paste odiya account number and total amount",
+                                    tint = if (portalCopiedBoth) SuccessGreen else portalColor,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Tap to paste odiya account number and total amount",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (portalCopiedBoth) SuccessGreen else portalColor
+                                )
                             }
                         }
                     }

@@ -54,11 +54,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import com.example.data.model.ProductColor
 import com.example.data.model.ProductVariantPrice
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.SuccessGreen
+import com.example.util.ProductImageHelper
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -132,6 +140,15 @@ fun VariantPriceMatrixEditor(
     var entrySize by remember { mutableStateOf(knownSizes.firstOrNull().orEmpty()) }
     var entryAmount by remember { mutableStateOf(basePriceText) }
     var entryColorName by remember { mutableStateOf(selectedColors.firstOrNull()?.name ?: "Black") }
+    var entryImageUrl by remember { mutableStateOf("") }
+
+    val colorPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            entryImageUrl = uri.toString()
+        }
+    }
 
     LaunchedEffect(primaryBrand) {
         if (entryBrand.isBlank() && primaryBrand.isNotBlank()) {
@@ -347,6 +364,44 @@ fun VariantPriceMatrixEditor(
                 }
             }
 
+            // Optional Per-Colour Photo Input & Photo Picker
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = entryImageUrl,
+                    onValueChange = { entryImageUrl = it },
+                    label = { Text("Colour Photo URL (Optional)") },
+                    placeholder = { Text("Photo for selected colour") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("variant_entry_image_input")
+                )
+                OutlinedButton(
+                    onClick = {
+                        colorPhotoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.testTag("variant_pick_color_photo_button")
+                ) {
+                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Pick Colour Photo", modifier = Modifier.size(18.dp))
+                }
+                if (entryImageUrl.isNotBlank()) {
+                    IconButton(
+                        onClick = { entryImageUrl = "" },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Default.Clear, contentDescription = "Clear Colour Photo", tint = Color(0xFFDC2626))
+                    }
+                }
+            }
+
             // Add / Update Variant Price Button
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -363,12 +418,14 @@ fun VariantPriceMatrixEditor(
                             return@Button
                         }
                         val hex = resolveColorHexByName(c, knownColors)
+                        val cleanImg = entryImageUrl.trim()
                         val newItem = ProductVariantPrice(
                             brand = b,
                             size = s,
                             colorName = c,
                             amount = amt,
-                            colorHex = hex
+                            colorHex = hex,
+                            imageUrl = cleanImg
                         )
                         val updated = variantPrices.filterNot {
                             it.brand.equals(b, ignoreCase = true) &&
@@ -377,9 +434,10 @@ fun VariantPriceMatrixEditor(
                         } + newItem
                         onVariantPricesChanged(updated)
                         onSyncVariantCatalogOptions(b, s, ProductColor(c, hex))
+                        entryImageUrl = ""
                         Toast.makeText(
                             context,
-                            "Saved: $b / $s / ${nairaFormat.format(amt)} / $c",
+                            "Saved: ($b/$c, $s, ${nairaFormat.format(amt)})",
                             Toast.LENGTH_SHORT
                         ).show()
                     },
@@ -444,7 +502,7 @@ fun VariantPriceMatrixEditor(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "FORMAT: BRAND / SIZE / AMOUNT / COLOUR",
+                        text = "FORMAT: (BRAND/COLOUR, SIZE, AMOUNT)",
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Black,
                         color = CyberCyan
@@ -475,6 +533,7 @@ fun VariantPriceMatrixEditor(
                                     entrySize = entry.size
                                     entryAmount = entry.amount.toInt().toString()
                                     entryColorName = entry.colorName
+                                    entryImageUrl = entry.imageUrl
                                 }
                         ) {
                             Row(
@@ -490,10 +549,23 @@ fun VariantPriceMatrixEditor(
                                         .background(swatch)
                                         .border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape)
                                 )
+                                if (entry.imageUrl.isNotBlank()) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    AsyncImage(
+                                        model = ProductImageHelper.rememberImageRequest(
+                                            imageUrl = entry.imageUrl
+                                        ),
+                                        contentDescription = "${entry.colorName} thumbnail",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "${entry.brand} / ${entry.size} / ${nairaFormat.format(entry.amount)} / ${entry.colorName}",
-                                    fontSize = 12.5.sp,
+                                    text = "(${entry.brand}/${entry.colorName}, ${entry.size}, ${nairaFormat.format(entry.amount)})",
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f)
@@ -504,6 +576,7 @@ fun VariantPriceMatrixEditor(
                                         entrySize = entry.size
                                         entryAmount = entry.amount.toInt().toString()
                                         entryColorName = entry.colorName
+                                        entryImageUrl = entry.imageUrl
                                     },
                                     modifier = Modifier.size(28.dp)
                                 ) {

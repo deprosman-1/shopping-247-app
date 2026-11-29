@@ -82,6 +82,8 @@ fun WebPortalPreviewDialog(
     storeAddress: String = "",
     storeEmail: String = "",
     apkDownloadUrl: String = "",
+    appVersionName: String = com.example.BuildConfig.VERSION_NAME,
+    appVersionCode: Int = com.example.BuildConfig.VERSION_CODE,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -98,7 +100,9 @@ fun WebPortalPreviewDialog(
                 storePhone = storePhone,
                 storeAddress = storeAddress,
                 storeEmail = storeEmail,
-                apkDownloadUrl = apkDownloadUrl
+                apkDownloadUrl = apkDownloadUrl,
+                appVersionName = appVersionName,
+                appVersionCode = appVersionCode
             )
             Toast.makeText(
                 context,
@@ -107,7 +111,7 @@ fun WebPortalPreviewDialog(
             ).show()
         }
     }
-    val portalHtml = remember(sbUrl, sbKey, storeName, storePhone, storeAddress, storeEmail, apkDownloadUrl) {
+    val portalHtml = remember(sbUrl, sbKey, storeName, storePhone, storeAddress, storeEmail, apkDownloadUrl, appVersionName, appVersionCode) {
         val raw = WebPortalExporter.buildStorePortalHtml(
             sbUrl = sbUrl,
             sbKey = sbKey,
@@ -115,7 +119,9 @@ fun WebPortalPreviewDialog(
             storePhone = storePhone,
             storeAddress = storeAddress,
             storeEmail = storeEmail,
-            apkDownloadUrl = apkDownloadUrl
+            apkDownloadUrl = apkDownloadUrl,
+            appVersionName = appVersionName,
+            appVersionCode = appVersionCode
         )
         // Enhance clipboard button inside in-app preview WebView via safe JS bridge
         raw.replace(
@@ -275,7 +281,9 @@ fun WebPortalPreviewDialog(
                                 storePhone = storePhone,
                                 storeAddress = storeAddress,
                                 storeEmail = storeEmail,
-                                apkDownloadUrl = apkDownloadUrl
+                                apkDownloadUrl = apkDownloadUrl,
+                                appVersionName = appVersionName,
+                                appVersionCode = appVersionCode
                             )
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = Color.Black),
