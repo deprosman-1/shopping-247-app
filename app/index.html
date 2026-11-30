@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#064E3B">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-title" content="24/7 SHOPPING">
-    <title>24/7 SHOPPING - Install on Android & Computers</title>
+    <meta name="apple-mobile-web-app-title" content="ODIYA">
+    <title>ODIYA (v2.1 • Build 4) - Install on Android & Computers</title>
     <link rel="manifest" id="pwaManifestLink" href="">
     <style>
         :root {
@@ -326,22 +326,22 @@
 <body>
     <div class="container">
         <div class="header-title-container">
-            <h1>24/7 SHOPPING</h1>
+            <h1>ODIYA</h1>
             <button class="search-icon-btn" onclick="promptProductSearch()" title="Search Catalog">🔍</button>
         </div>
-        <div class="subtitle">Shopping with ease and comfort • Cloud Synced & Offline Ready</div>
+        <div class="subtitle">Shopping with ease and comfort • v2.1 (Build 4) • Cloud Synced & Offline Ready</div>
 
         <div class="search-banner" onclick="promptProductSearch()">
             <span>🔍 Tap here to search 100+ items (Shoes, Gadgets, Fashion & More)</span>
         </div>
 
         <div class="badge">
-            ✅ Easy 1-Click Install • Android Phones, Tablets & Computers
+            ✅ v2.1 (Build 4) • Easy 1-Click Install • Android Phones, Tablets & Computers
         </div>
 
         <div>
             <div class="qr-box">
-                <img id="qrCodeImg" src="" alt="24/7 SHOPPING Scannable QR Code" onerror="fallbackQrImage()">
+                <img id="qrCodeImg" src="" alt="ODIYA Scannable QR Code" onerror="fallbackQrImage()">
             </div>
             <div class="qr-caption">📷 Scan with any Android Camera, QR Code Scanner, or Google Lens</div>
         </div>
@@ -397,10 +397,22 @@
     </div>
 
     <script>
+        const APP_VERSION_NAME = "2.1";
+        const APP_VERSION_CODE = 4;
         const DEFAULT_SHARED_URL = window.location.origin && window.location.origin.startsWith("http")
             ? (window.location.origin + window.location.pathname)
-            : "https://ais-pre-gjs6srxqc2prdx42l343un-645163211794.europe-west2.run.app/";
-        const appUrl = window.location.href;
+            : "https://deprosman-1.github.io/shopping-247-app/";
+        const versionedUrlObj = (() => {
+            try {
+                const u = new URL(window.location.href);
+                u.searchParams.set("ver", APP_VERSION_NAME);
+                u.searchParams.set("build", String(APP_VERSION_CODE));
+                return u.toString();
+            } catch (_) {
+                return window.location.href;
+            }
+        })();
+        const appUrl = versionedUrlObj;
 
         document.getElementById('appUrlText').innerText = appUrl;
         document.getElementById('downloadBtn').href = appUrl;
@@ -410,8 +422,9 @@
         const sbKey = urlParams.get('sb_key');
         if (sbUrl && sbKey) {
             const isAndroid = /Android/i.test(navigator.userAgent);
-            const deepLink = `depros://connect?sb_url=${encodeURIComponent(sbUrl)}&sb_key=${encodeURIComponent(sbKey)}`;
-            const intentLink = `intent://connect?sb_url=${encodeURIComponent(sbUrl)}&sb_key=${encodeURIComponent(sbKey)}#Intent;scheme=depros;package=com.aistudio.deprosboutique.kqwmxp;end`;
+            const verQuery = `ver=${encodeURIComponent(APP_VERSION_NAME)}&build=${APP_VERSION_CODE}`;
+            const deepLink = `depros://connect?sb_url=${encodeURIComponent(sbUrl)}&sb_key=${encodeURIComponent(sbKey)}&${verQuery}`;
+            const intentLink = `intent://connect?sb_url=${encodeURIComponent(sbUrl)}&sb_key=${encodeURIComponent(sbKey)}&${verQuery}#Intent;scheme=depros;package=com.aistudio.deprosboutique.kqwmxp;end`;
             const connectBtn = document.getElementById('connectNativeAppBtn');
             connectBtn.href = isAndroid ? intentLink : deepLink;
             connectBtn.style.display = 'inline-flex';
@@ -419,9 +432,9 @@
 
         // Dynamically attach an installable Web App Manifest so desktop/mobile browsers enable 1-click app install
         const manifestObj = {
-            name: "24/7 SHOPPING",
-            short_name: "24/7 Shop",
-            description: "Shopping with ease and comfort on Android and Desktop.",
+            name: "ODIYA",
+            short_name: "ODIYA",
+            description: "Shopping with ease and comfort on Android and Desktop (v2.1 Build 4).",
             start_url: appUrl,
             display: "standalone",
             background_color: "#052E16",
@@ -442,7 +455,7 @@
             }
         }
 
-        const shareText = "🛍️ 24/7 SHOPPING\nShopping with ease and comfort\n\nOpen or Install on Android & Computers:\n" + appUrl + "\n\n✅ Scan QR or tap link to install!";
+        const shareText = `🛍️ ODIYA (v${APP_VERSION_NAME} • Build ${APP_VERSION_CODE})\nShopping with ease and comfort\n\nOpen or Install on Android & Computers:\n${appUrl}\n\n✅ Scan QR or tap link to install!`;
         document.getElementById('whatsappShareBtn').href = `https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`;
 
         function copyShareLink() {
@@ -468,14 +481,14 @@
                 deferredPrompt.prompt();
                 deferredPrompt.userChoice.then(() => { deferredPrompt = null; });
             } else {
-                alert("💻 To install on your Computer or Phone:\n\n• Chrome / Edge Desktop: Click the Install icon (⊕) at the right end of the address bar, or open Menu (⋮) → 'Save and share / Apps' → 'Install 24/7 SHOPPING'.\n• Android: Tap 'Add to Home screen' in Chrome or install the APK.");
+                alert("💻 To install on your Computer or Phone:\n\n• Chrome / Edge Desktop: Click the Install icon (⊕) at the right end of the address bar, or open Menu (⋮) → 'Save and share / Apps' → 'Install ODIYA'.\n• Android: Tap 'Add to Home screen' in Chrome or install the APK.");
             }
         }
 
         function promptProductSearch() {
-            const query = prompt("🔍 Search 24/7 SHOPPING Catalog:\nEnter product title, category, or brand (e.g. Shoes, Watch, Shirt):");
+            const query = prompt("🔍 Search ODIYA Catalog:\nEnter product title, category, or brand (e.g. Shoes, Watch, Shirt):");
             if (query && query.trim().length > 0) {
-                alert(`🔎 Searching catalog for "${query.trim()}"...\n\n📲 Open or install 24/7 SHOPPING below for live inventory, bargaining, and instant orders!`);
+                alert(`🔎 Searching catalog for "${query.trim()}"...\n\n📲 Open or install ODIYA below for live inventory, bargaining, and instant orders!`);
             }
         }
     </script>

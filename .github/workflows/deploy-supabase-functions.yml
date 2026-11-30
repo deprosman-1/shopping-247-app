@@ -1,0 +1,78 @@
+name: Deploy Supabase Edge Functions
+
+on:
+  push:
+    paths:
+      - 'supabase/functions/**'
+      - '.github/workflows/deploy-supabase-functions.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy-edge-functions:
+    name: Deploy ODIYA Paystack Edge Functions
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Supabase deployment secrets
+        id: check_secrets
+        env:
+          SB_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SB_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          SB_URL: ${{ secrets.SUPABASE_URL || secrets.SUPABASE_URL_KEY || vars.SUPABASE_URL }}
+        run: |
+          TOKEN="$(printf '%s' "$SB_ACCESS_TOKEN" | tr -d '\r\n ')"
+          REF="$(printf '%s' "$SB_PROJECT_REF" | tr -d '\r\n ')"
+          if [ -z "$REF" ] && [ -n "$SB_URL" ]; then
+            REF="$(printf '%s' "$SB_URL" | sed -E 's|^https?://([^.]+)\.supabase\.co.*|\1|')"
+          fi
+          if [ -z "$TOKEN" ] || [ -z "$REF" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Add SUPABASE_ACCESS_TOKEN (and SUPABASE_URL or SUPABASE_PROJECT_REF) in GitHub Repository Secrets to enable automatic Edge Function deployment."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "project_ref=$REF" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Supabase CLI
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Link Supabase Project, Set Secrets & Deploy Edge Functions
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ steps.check_secrets.outputs.project_ref }}
+          PAYSTACK_SECRET_KEY: ${{ secrets.PAYSTACK_SECRET_KEY }}
+          WHATSAPP_ACCESS_TOKEN: ${{ secrets.WHATSAPP_ACCESS_TOKEN }}
+          WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+          ADMIN_WHATSAPP_NUMBER: ${{ secrets.ADMIN_WHATSAPP_NUMBER }}
+          TERMII_API_KEY: ${{ secrets.TERMII_API_KEY }}
+          TERMII_SENDER_ID: ${{ secrets.TERMII_SENDER_ID }}
+        run: |
+          supabase link --project-ref "$PROJECT_REF"
+
+          if [ -n "$PAYSTACK_SECRET_KEY" ]; then
+            supabase secrets set --project-ref "$PROJECT_REF" "PAYSTACK_SECRET_KEY=$PAYSTACK_SECRET_KEY"
+          else
+            echo "::warning::PAYSTACK_SECRET_KEY secret is not set in GitHub Secrets. Set it in Supabase Edge Functions -> Secrets."
+          fi
+
+          EXTRA_SECRETS=()
+          [ -n "$WHATSAPP_ACCESS_TOKEN" ] && EXTRA_SECRETS+=("WHATSAPP_ACCESS_TOKEN=$WHATSAPP_ACCESS_TOKEN")
+          [ -n "$WHATSAPP_PHONE_NUMBER_ID" ] && EXTRA_SECRETS+=("WHATSAPP_PHONE_NUMBER_ID=$WHATSAPP_PHONE_NUMBER_ID")
+          [ -n "$ADMIN_WHATSAPP_NUMBER" ] && EXTRA_SECRETS+=("ADMIN_WHATSAPP_NUMBER=$ADMIN_WHATSAPP_NUMBER")
+          [ -n "$TERMII_API_KEY" ] && EXTRA_SECRETS+=("TERMII_API_KEY=$TERMII_API_KEY")
+          [ -n "$TERMII_SENDER_ID" ] && EXTRA_SECRETS+=("TERMII_SENDER_ID=$TERMII_SENDER_ID")
+          if [ "${#EXTRA_SECRETS[@]}" -gt 0 ]; then
+            supabase secrets set --project-ref "$PROJECT_REF" "${EXTRA_SECRETS[@]}"
+          fi
+
+          supabase functions deploy paystack-init --project-ref "$PROJECT_REF" --no-verify-jwt
+          supabase functions deploy paystack-verify --project-ref "$PROJECT_REF" --no-verify-jwt
+          supabase functions deploy paystack-webhook --project-ref "$PROJECT_REF" --no-verify-jwt
+          supabase functions deploy paystack-subaccount --project-ref "$PROJECT_REF" --no-verify-jwt

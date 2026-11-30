@@ -1227,7 +1227,7 @@ class FeatureUpgradeVerificationTest {
     }
 
     @Test
-    fun security_longPressHomeOdiyaLogoOpensAdminControlRoom_andPublicSignupNeverGrantsAdmin() = runBlocking {
+    fun security_longPressHomeOdiyaLogoDoesNotOpenAdminControlRoom_andPublicSignupNeverGrantsAdmin() = runBlocking {
         viewModel.navigateToHome()
         pumpLooper(2)
 
@@ -1242,7 +1242,8 @@ class FeatureUpgradeVerificationTest {
         composeRule.onNodeWithTag("home_brand_logo_box").performTouchInput { longClick() }
         composeRule.waitForIdle()
 
-        assertEquals(AppScreen.ADMIN_CONTROL_ROOM, viewModel.currentScreen.value)
+        assertEquals(AppScreen.HOME, viewModel.currentScreen.value)
+        assertFalse(viewModel.isAdminUnlocked.value)
 
         // Public customer signup containing "admin" must NEVER set isAdmin = true
         var signupOk = false
@@ -1279,6 +1280,50 @@ class FeatureUpgradeVerificationTest {
         assertTrue(adminSignInOk)
         assertTrue(viewModel.isAdminUnlocked.value)
         assertEquals(AppScreen.ADMIN_CONTROL_ROOM, viewModel.currentScreen.value)
+    }
+
+    @Test
+    fun security_newAdminEntryPointsInAuthScreenOpenLockedAdminControlRoom() {
+        runBlocking {
+            viewModel.lockAdmin()
+            viewModel.openCustomerAccountShortcut()
+            pumpLooper(2)
+        }
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                AuthScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Long-press on "ODIYA App Version" card opens locked Admin Control Room
+        composeRule.onNodeWithTag("auth_installed_version_badge")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        assertEquals(AppScreen.ADMIN_CONTROL_ROOM, viewModel.currentScreen.value)
+        assertFalse(viewModel.isAdminUnlocked.value)
+
+        // 2. "Admin Control Room" vault button in Sign-In tab opens locked Admin Control Room
+        runBlocking {
+            viewModel.navigateTo(AppScreen.AUTH)
+            pumpLooper(2)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("account_menu_welcome").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("auth_admin_vault_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(AppScreen.ADMIN_CONTROL_ROOM, viewModel.currentScreen.value)
+        assertFalse(viewModel.isAdminUnlocked.value)
     }
 
     @Test

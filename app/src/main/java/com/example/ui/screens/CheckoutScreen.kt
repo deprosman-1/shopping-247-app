@@ -108,6 +108,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -3555,6 +3556,19 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             modifier = Modifier.testTag("checkout_paystack_card")
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = PaystackTeal.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = "TIER 1 • INSTANT AUTOMATED CHECKOUT (CARDS • USSD • TRANSFER)",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = PaystackTeal,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
                 Text(
                     text = "Pay with Card, Bank Transfer, USSD, or OPay on Paystack. Tap Verify Payment for instant auto-confirmation — or attach your Paystack receipt image/PDF below or in Section 3 to submit order & receipt together.",
                     fontSize = 11.5.sp,
@@ -3772,6 +3786,131 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         }
                     }
                 }
+                val isPaystackErrorOrCancelled = !paystackUiState.isVerifiedPaid &&
+                    !paystackUiState.isLoading &&
+                    paystackUiState.statusMessage.isNotBlank() &&
+                    (paystackUiState.statusMessage.contains("fail", ignoreCase = true) ||
+                        paystackUiState.statusMessage.contains("cancel", ignoreCase = true) ||
+                        paystackUiState.statusMessage.contains("error", ignoreCase = true) ||
+                        paystackUiState.statusMessage.contains("missing", ignoreCase = true) ||
+                        paystackUiState.statusMessage.contains("not configured", ignoreCase = true) ||
+                        paystackUiState.statusMessage.contains("unable", ignoreCase = true) ||
+                        paystackUiState.statusMessage.contains("not yet", ignoreCase = true))
+
+                if (isPaystackErrorOrCancelled) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AccentGold.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("paystack_fallback_transfer_card")
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Cart & Delivery Saved — Need an Instant Alternative?",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = AccentGold
+                            )
+                            Text(
+                                text = "Switch directly to OPay or Moniepoint Instant Transfer without re-entering your cart or address:",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onSelectPaymentMethod(PaymentMethod.OPAY)
+                                        onOpenDirectPortal(PaymentMethod.OPAY)
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                ) {
+                                    Text("Use OPay", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OPayGreen)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onSelectPaymentMethod(PaymentMethod.MONIEPOINT)
+                                        onOpenDirectPortal(PaymentMethod.MONIEPOINT)
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                ) {
+                                    Text("Use Moniepoint", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MoniepointBlue)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // TIER 2 TRANSFER HOLD TIMER (30:00 countdown + quick "I Have Sent the Money" receipt jump)
+        var transferHoldSecondsLeft by remember { mutableIntStateOf(30 * 60) }
+        LaunchedEffect(Unit) {
+            while (transferHoldSecondsLeft > 0) {
+                kotlinx.coroutines.delay(1000L)
+                transferHoldSecondsLeft -= 1
+            }
+        }
+        val holdMinutes = transferHoldSecondsLeft / 60
+        val holdSeconds = transferHoldSecondsLeft % 60
+        val transferScope = rememberCoroutineScope()
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            border = BorderStroke(1.dp, OPayGreen.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("tier2_transfer_countdown_banner")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "TIER 2 • DIRECT WALLET TRANSFER & POD",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = OPayGreen
+                    )
+                    Text(
+                        text = String.format(Locale.US, "Order rate & stock held for %02d:%02d", holdMinutes, holdSeconds),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        transferScope.launch {
+                            receiptBoxBringIntoViewRequester.bringIntoView()
+                        }
+                        if (paystackUiState.reference.isNotBlank() && selectedPaymentMethod == PaymentMethod.PAYSTACK) {
+                            viewModel.verifyPaystackPayment(
+                                reference = paystackUiState.reference,
+                                orderId = paystackUiState.orderId.ifBlank { null }
+                            ) { _, msg ->
+                                Toast.makeText(paystackContext, msg, Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            Toast.makeText(
+                                paystackContext,
+                                "Great! Attach or auto-paste your transfer receipt below and tap Submit Order.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("i_have_sent_money_button")
+                ) {
+                    Text("I Have Sent the Money", fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                }
             }
         }
 
@@ -3924,24 +4063,57 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             PosTransferDetailsBox(storeProfile = storeProfile)
         }
 
+        Spacer(modifier = Modifier.height(8.dp))
+
+        PaymentOptionCard(
+            title = "Payment on Delivery (POD)",
+            subtitle = "Pay cash or transfer with dispatch rider on doorstep arrival",
+            brandColor = SuccessGreen,
+            icon = Icons.Default.LocalShipping,
+            isSelected = selectedPaymentMethod == PaymentMethod.CASH_ON_DELIVERY,
+            onSelect = { onSelectPaymentMethod(PaymentMethod.CASH_ON_DELIVERY) },
+            modifier = Modifier.testTag("checkout_pod_card")
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Doorstep Cash / Rider Transfer Verification",
+                        fontWeight = FontWeight.Bold,
+                        color = SuccessGreen,
+                        fontSize = 12.5.sp
+                    )
+                    Text(
+                        text = "No upfront bank receipt required. Pay cash or transfer directly to our dispatch rider upon inspection of your package.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(20.dp))
 
         // 3. UPLOAD PAYMENT RECEIPT SLIP / SCREENSHOT
         val isPosTransferSelected = selectedPaymentMethod == PaymentMethod.POS_TRANSFER
+        val isPodSelected = selectedPaymentMethod == PaymentMethod.CASH_ON_DELIVERY
         Text(
-            text = if (isPosTransferSelected) {
-                "3. Upload Payment Receipt (Optional for POS Machine)"
-            } else {
-                "3. Upload Payment Receipt (OPay / Moniepoint / PalmPay)"
+            text = when {
+                isPosTransferSelected -> "3. Upload Payment Receipt (Optional for POS Machine)"
+                isPodSelected -> "3. Payment Receipt (Not Required for Payment on Delivery)"
+                else -> "3. Upload Payment Receipt (OPay / Moniepoint / PalmPay)"
             },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = if (isPosTransferSelected) {
-                "POS receipt upload is optional — submit directly or upload your merchant bank receipt from your phone Inbox or Gallery below, then click Submit Order and Payment Receipt."
-            } else {
-                "Tap Share -> ODIYA logo inside OPay, Moniepoint, or PalmPay to auto-paste your receipt here automatically, or upload from Phone Gallery / Inbox below."
+            text = when {
+                isPosTransferSelected -> "POS receipt upload is optional — submit directly or upload your merchant bank receipt from your phone Inbox or Gallery below, then click Submit Order and Payment Receipt."
+                isPodSelected -> "Payment on Delivery selected — tap Submit Order and Payment Receipt below to place your order immediately."
+                else -> "Tap Share -> ODIYA logo inside OPay, Moniepoint, or PalmPay to auto-paste your receipt here automatically, or upload from Phone Gallery / Inbox below."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant

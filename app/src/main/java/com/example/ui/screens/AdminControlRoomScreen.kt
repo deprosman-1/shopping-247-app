@@ -12398,6 +12398,57 @@ private fun AdminSecuritySettingsTab(
                         modifier = Modifier.fillMaxWidth().testTag("admin_paystack_edge_url_input")
                     )
 
+                    val resolvedWebhookBase = remember(paystackEdgeUrlInput, viewModel.supabaseConfigState.collectAsState().value.url) {
+                        val customBase = paystackEdgeUrlInput.trim().trimEnd('/')
+                        val sbBase = viewModel.repository.supabaseSync.cleanUrl(
+                            viewModel.supabaseConfigState.value.url
+                        ).trimEnd('/')
+                        when {
+                            customBase.isNotBlank() -> "$customBase/paystack-webhook"
+                            sbBase.isNotBlank() -> "$sbBase/functions/v1/paystack-webhook"
+                            else -> "https://YOUR_PROJECT_REF.supabase.co/functions/v1/paystack-webhook"
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = PaystackTeal.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth().testTag("admin_paystack_webhook_helper")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Paystack Dashboard Webhook URL",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = PaystackTeal
+                                )
+                                Text(
+                                    text = resolvedWebhookBase,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cb.setPrimaryClip(ClipData.newPlainText("Paystack Webhook URL", resolvedWebhookBase))
+                                    Toast.makeText(context, "Copied Paystack Webhook URL!", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.height(48.dp).testTag("admin_copy_webhook_url_button")
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy Webhook URL", modifier = Modifier.size(16.dp), tint = PaystackTeal)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Copy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaystackTeal)
+                            }
+                        }
+                    }
+
                     Button(
                         onClick = {
                             viewModel.updateStoreProfile(

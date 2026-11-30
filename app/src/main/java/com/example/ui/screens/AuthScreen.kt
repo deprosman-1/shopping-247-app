@@ -3,8 +3,10 @@ package com.example.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
@@ -576,13 +579,18 @@ fun AuthScreen(
                         }
 
                         val installedVersionInfo = remember(viewModel) { viewModel.getInstalledAppVersion() }
+                        @OptIn(ExperimentalFoundationApi::class)
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { showQrDialog = true }
+                                .clip(RoundedCornerShape(12.dp))
+                                .combinedClickable(
+                                    onClick = { showQrDialog = true },
+                                    onLongClick = { viewModel.openAdminControlRoom() }
+                                )
                                 .testTag("auth_installed_version_badge")
                         ) {
                             Row(
@@ -635,11 +643,11 @@ fun AuthScreen(
                                 OutlinedTextField(
                                     value = signInPhone,
                                     onValueChange = { signInPhone = it },
-                                    label = { Text("Phone Number") },
-                                    placeholder = { Text("e.g. +234 800 000 0000") },
+                                    label = { Text("Phone Number or Admin ID") },
+                                    placeholder = { Text("e.g. +234 800 000 0000 or odiya-admin") },
                                     leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
                                     singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                                     modifier = Modifier.fillMaxWidth().testTag("auth_signin_phone_input")
                                 )
                                 OutlinedTextField(
@@ -677,16 +685,31 @@ fun AuthScreen(
                                 }
 
                                 var showForgotPassDialog by remember { mutableStateOf(false) }
-                                TextButton(
-                                    onClick = { showForgotPassDialog = true },
-                                    modifier = Modifier
-                                        .align(Alignment.End)
-                                        .height(48.dp)
-                                        .testTag("auth_forgot_password_button")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(15.dp), tint = AccentGold)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Forgot / Change Password?", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = AccentGold)
+                                    TextButton(
+                                        onClick = { viewModel.openAdminControlRoom() },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("auth_admin_vault_button")
+                                    ) {
+                                        Icon(Icons.Default.AdminPanelSettings, contentDescription = "Admin Control Room", modifier = Modifier.size(16.dp), tint = CyberCyan)
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Admin Control Room", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = CyberCyan)
+                                    }
+                                    TextButton(
+                                        onClick = { showForgotPassDialog = true },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("auth_forgot_password_button")
+                                    ) {
+                                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(15.dp), tint = AccentGold)
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Forgot / Change Password?", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = AccentGold)
+                                    }
                                 }
 
                                 if (showForgotPassDialog) {

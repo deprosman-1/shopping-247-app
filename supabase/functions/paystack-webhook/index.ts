@@ -21,6 +21,71 @@ function timingSafeEqual(a: string, b: string): boolean {
   return mismatch === 0;
 }
 
+function normalizeNgPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("234") && digits.length >= 13) return digits;
+  if (digits.startsWith("0") && digits.length === 11) return "234" + digits.slice(1);
+  return digits.length >= 10 ? digits : "";
+}
+
+async function sendWhatsAppMessage(toPhone: string, message: string): Promise<boolean> {
+  const token = Deno.env.get("WHATSAPP_ACCESS_TOKEN")?.trim();
+  const phoneId = Deno.env.get("WHATSAPP_PHONE_NUMBER_ID")?.trim();
+  const normalized = normalizeNgPhone(toPhone);
+  if (!token || !phoneId || !normalized) return false;
+  try {
+    const res = await fetch(`https://graph.facebook.com/v20.0/${phoneId}/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        to: normalized,
+        type: "text",
+        text: { body: message },
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function sendTermiiSmsFallback(toPhone: string, message: string): Promise<boolean> {
+  const apiKey = Deno.env.get("TERMII_API_KEY")?.trim();
+  const senderId = Deno.env.get("TERMII_SENDER_ID")?.trim() || "ODIYA";
+  const normalized = normalizeNgPhone(toPhone);
+  if (!apiKey || !normalized) return false;
+  try {
+    const res = await fetch("https://api.ng.termii.com/api/sms/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        to: normalized,
+        from: senderId,
+        sms: message,
+        type: "plain",
+        channel: "generic",
+        api_key: apiKey,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function notifyWithWhatsAppAndSmsFallback(toPhone: string, message: string) {
+  if (!toPhone) return;
+  const waSent = await sendWhatsAppMessage(toPhone, message);
+  if (!waSent) {
+    await sendTermiiSmsFallback(toPhone, message);
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
@@ -128,9 +193,26 @@ Deno.serve(async (req: Request) => {
       const nowMs = Date.now();
       const { data: existingOrder } = await supabase
         .from("orders")
-        .select("status_updates_json")
+        .select("status_updates_json, total_amount, payment_status, status, customer_name, customer_phone, stock_decremented")
         .eq("order_id", orderId)
         .maybeSingle();
+
+      const expectedTotal = Number(existingOrder?.total_amount ?? 0);
+      if (expectedTotal > 0 && amountNaira + 1 < expectedTotal) {
+        return new Response(
+          JSON.stringify({
+            received: true,
+            warning: "paid_amount_less_than_order_total",
+            paid_naira: amountNaira,
+            expected_naira: expectedTotal,
+            order_id: orderId,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
+      const alreadyPaid = String(existingOrder?.payment_status ?? "").toLowerCase() === "paid" &&
+        String(existingOrder?.status ?? "").toUpperCase() === "CONFIRMED";
 
       const existingUpdates = String(existingOrder?.status_updates_json ?? "").trim();
       const splitTag = partnerNetKobo > 0
@@ -142,15 +224,74 @@ Deno.serve(async (req: Request) => {
         ? (existingUpdates.includes(reference) ? existingUpdates : `${existingUpdates};${newEntry}`)
         : newEntry;
 
-      await supabase
+      const fullUpdate = {
+        status: "CONFIRMED",
+        payment_reference: reference,
+        verification_note: note,
+        status_updates_json: nextUpdates,
+        payment_tier: "paystack",
+        payment_provider: "paystack",
+        payment_status: "paid",
+      };
+      const { error: orderUpdateErr } = await supabase
         .from("orders")
-        .update({
-          status: "CONFIRMED",
-          payment_reference: reference,
-          verification_note: note,
-          status_updates_json: nextUpdates,
-        })
+        .update(fullUpdate)
         .eq("order_id", orderId);
+
+      if (orderUpdateErr) {
+        // Fallback for older DB schema before payment_tier/payment_status columns are applied
+        await supabase
+          .from("orders")
+          .update({
+            status: "CONFIRMED",
+            payment_reference: reference,
+            verification_note: note,
+            status_updates_json: nextUpdates,
+          })
+          .eq("order_id", orderId);
+      }
+
+      // Atomically decrement product stock once for this order
+      try {
+        await supabase.rpc("decrement_stock_for_paid_order", {
+          p_order_id: orderId,
+          p_reference: reference,
+        });
+      } catch (stockErr) {
+        console.warn("Non-fatal stock decrement RPC notice:", stockErr);
+      }
+
+      if (!alreadyPaid) {
+        const custName = String(existingOrder?.customer_name ?? data?.metadata?.customer_name ?? "Customer");
+        const custPhone = String(existingOrder?.customer_phone ?? data?.metadata?.customer_phone ?? "");
+        const adminPhone = Deno.env.get("ADMIN_WHATSAPP_NUMBER")?.trim() || "";
+        const formattedAmt = `₦${Math.round(amountNaira).toLocaleString("en-NG")}`;
+
+        await Promise.all([
+          notifyWithWhatsAppAndSmsFallback(
+            custPhone,
+            `ODIYA: Hi ${custName}, your payment of ${formattedAmt} for Order ${orderId} (Ref: ${reference}) is confirmed! Your items are being prepared for dispatch.`,
+          ),
+          adminPhone
+            ? notifyWithWhatsAppAndSmsFallback(
+              adminPhone,
+              `ODIYA ADMIN ALERT: Order ${orderId} PAID ${formattedAmt} via Paystack (${channel}) by ${custName} (${custPhone}). Ref: ${reference}.`,
+            )
+            : Promise.resolve(),
+        ]);
+      }
+    } else if (eventName === "charge.failed" && orderId && purpose !== "PARTNER_HOSTING_FEE") {
+      try {
+        await supabase
+          .from("orders")
+          .update({
+            payment_status: "failed",
+            verification_note: `Paystack payment attempt failed (${channel}) • Ref ${reference}. Customer may retry or use OPay/Moniepoint Transfer.`,
+          })
+          .eq("order_id", orderId);
+      } catch {
+        // Non-fatal on older schemas
+      }
     }
 
     return new Response(JSON.stringify({ received: true, event: eventName, reference, order_id: orderId }), {

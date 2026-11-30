@@ -1,7 +1,7 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2",
+  "versionCode": 4,
+  "versionName": "2.1",
   "minSupportedVersion": 1,
-  "releaseNotes": "Live switchable Audio & Video Call Desk with Admin, instant real-time update alerts, and live Store Cloud sync.",
+  "releaseNotes": "v2.1 (Build 4): Full Checkout CTA, color-variant image & price switching, Two-Tier Paystack & Instant Wallet checkout, dedicated Account Admin Control Room entry, and updated app link & QR code.",
   "updateUrl": "https://github.com/deprosman-1/shopping-247-app/releases/download/v1.0-latest/247-shopping.apk"
 }

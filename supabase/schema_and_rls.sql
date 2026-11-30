@@ -111,7 +111,29 @@ ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS partner_id TEXT DEFAULT '';
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS partner_name TEXT DEFAULT '';
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS partner_commission_amount NUMERIC DEFAULT 0;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS partner_net_payout NUMERIC DEFAULT 0;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_tier TEXT DEFAULT 'local_transfer';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_provider TEXT DEFAULT '';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_status TEXT DEFAULT 'pending';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS order_items_json TEXT DEFAULT '';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS stock_decremented BOOLEAN DEFAULT FALSE;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS created_at BIGINT;
+
+-- 1A-2. STRUCTURED ORDER LINE ITEMS (Linked to Orders & Products)
+CREATE TABLE IF NOT EXISTS public.order_items (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL REFERENCES public.orders(order_id) ON DELETE CASCADE,
+    product_id TEXT NOT NULL,
+    product_title TEXT DEFAULT '',
+    selected_brand TEXT DEFAULT '',
+    selected_size TEXT DEFAULT 'Standard',
+    selected_color TEXT DEFAULT 'Default',
+    quantity INT NOT NULL DEFAULT 1,
+    unit_price NUMERIC NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON public.order_items(order_id);
+CREATE INDEX IF NOT EXISTS idx_order_items_product_id ON public.order_items(product_id);
+CREATE INDEX IF NOT EXISTS idx_orders_payment_reference ON public.orders(payment_reference);
 
 -- 1B. CUSTOMER PRE-ORDERS & SPECIAL BRAND REQUESTS TABLE (Admin <-> Customer Live Sync)
 CREATE TABLE IF NOT EXISTS public.pre_orders (
@@ -239,6 +261,7 @@ GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.products TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.customers TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.orders TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.order_items TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.pre_orders TO anon, authenticated;
 GRANT SELECT ON TABLE public.paystack_transactions TO anon, authenticated;
 GRANT INSERT, SELECT ON TABLE public.app_security_telemetry TO anon, authenticated;
@@ -254,6 +277,9 @@ CREATE POLICY "Public Read & Sync Access on products" ON public.products
 ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Public Read & Sync Access on customers" ON public.customers;
 DROP POLICY IF EXISTS "Customers Read & Upsert without client delete" ON public.customers;
+DROP POLICY IF EXISTS "Customers Read Access" ON public.customers;
+DROP POLICY IF EXISTS "Customers Insert Access" ON public.customers;
+DROP POLICY IF EXISTS "Customers Update Access" ON public.customers;
 CREATE POLICY "Customers Read Access" ON public.customers
     FOR SELECT TO anon, authenticated USING (true);
 CREATE POLICY "Customers Insert Access" ON public.customers
@@ -272,6 +298,17 @@ CREATE POLICY "Orders Read Access" ON public.orders
 CREATE POLICY "Orders Insert Access" ON public.orders
     FOR INSERT TO anon, authenticated WITH CHECK (true);
 CREATE POLICY "Orders Update Access" ON public.orders
+    FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
+
+ALTER TABLE public.order_items ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "OrderItems Read Access" ON public.order_items;
+DROP POLICY IF EXISTS "OrderItems Insert Access" ON public.order_items;
+DROP POLICY IF EXISTS "OrderItems Update Access" ON public.order_items;
+CREATE POLICY "OrderItems Read Access" ON public.order_items
+    FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "OrderItems Insert Access" ON public.order_items
+    FOR INSERT TO anon, authenticated WITH CHECK (true);
+CREATE POLICY "OrderItems Update Access" ON public.order_items
     FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
 
 -- Pre-Orders: Customers submit requests; Admin responds/quotes; no anonymous DELETE
@@ -296,12 +333,15 @@ CREATE POLICY "Paystack Ledger Read Only for Clients" ON public.paystack_transac
 -- Security Telemetry: Append-only + read
 ALTER TABLE public.app_security_telemetry ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Public Insert & Read on app_security_telemetry" ON public.app_security_telemetry;
+DROP POLICY IF EXISTS "Telemetry Read & Insert" ON public.app_security_telemetry;
+DROP POLICY IF EXISTS "Telemetry Insert Only" ON public.app_security_telemetry;
 CREATE POLICY "Telemetry Read & Insert" ON public.app_security_telemetry
     FOR SELECT TO anon, authenticated USING (true);
 CREATE POLICY "Telemetry Insert Only" ON public.app_security_telemetry
     FOR INSERT TO anon, authenticated WITH CHECK (true);
 
 ALTER TABLE public.store_profile ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "StoreProfile Read & Sync Access" ON public.store_profile;
 DROP POLICY IF EXISTS "StoreProfile Read & Upsert" ON public.store_profile;
 CREATE POLICY "StoreProfile Read & Upsert" ON public.store_profile
     FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
@@ -358,5 +398,82 @@ CREATE POLICY "Public Insert on customer-avatars" ON storage.objects FOR INSERT 
 DROP POLICY IF EXISTS "Public Update on customer-avatars" ON storage.objects;
 CREATE POLICY "Public Update on customer-avatars" ON storage.objects FOR UPDATE USING (bucket_id = 'customer-avatars');
 
--- 5. FORCE POSTGREST SCHEMA CACHE RELOAD
+-- 5. ATOMIC & IDEMPOTENT STOCK DECREMENT RPC (RUNS ONLY WHEN ORDER IS PAID/CONFIRMED)
+CREATE OR REPLACE FUNCTION public.decrement_stock_for_paid_order(
+    p_order_id TEXT,
+    p_reference TEXT DEFAULT ''
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_order RECORD;
+    v_item RECORD;
+    v_json_item JSONB;
+    v_qty INT;
+    v_prod_id TEXT;
+    v_decremented_count INT := 0;
+BEGIN
+    SELECT * INTO v_order
+    FROM public.orders
+    WHERE order_id = p_order_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('ok', false, 'reason', 'order_not_found');
+    END IF;
+
+    IF COALESCE(v_order.stock_decremented, FALSE) THEN
+        RETURN jsonb_build_object('ok', true, 'already_decremented', true, 'order_id', p_order_id);
+    END IF;
+
+    FOR v_item IN
+        SELECT product_id, GREATEST(1, COALESCE(quantity, 1)) AS qty
+        FROM public.order_items
+        WHERE order_id = p_order_id
+    LOOP
+        UPDATE public.products
+        SET stock_quantity = GREATEST(0, COALESCE(stock_quantity, 0) - v_item.qty)
+        WHERE id = v_item.product_id;
+        v_decremented_count := v_decremented_count + 1;
+    END LOOP;
+
+    IF v_decremented_count = 0 AND COALESCE(v_order.order_items_json, '') <> '' THEN
+        BEGIN
+            FOR v_json_item IN SELECT * FROM jsonb_array_elements(v_order.order_items_json::jsonb)
+            LOOP
+                v_prod_id := COALESCE(v_json_item->>'product_id', v_json_item->>'productId', '');
+                v_qty := GREATEST(1, COALESCE((v_json_item->>'quantity')::INT, 1));
+                IF v_prod_id <> '' THEN
+                    UPDATE public.products
+                    SET stock_quantity = GREATEST(0, COALESCE(stock_quantity, 0) - v_qty)
+                    WHERE id = v_prod_id;
+                    v_decremented_count := v_decremented_count + 1;
+                END IF;
+            END LOOP;
+        EXCEPTION WHEN OTHERS THEN
+            NULL;
+        END;
+    END IF;
+
+    UPDATE public.orders
+    SET stock_decremented = TRUE,
+        payment_status = 'paid',
+        status = CASE WHEN status IN ('PENDING_VERIFICATION', 'PENDING', '') THEN 'CONFIRMED' ELSE status END,
+        payment_reference = CASE WHEN COALESCE(p_reference, '') <> '' THEN p_reference ELSE payment_reference END
+    WHERE order_id = p_order_id;
+
+    RETURN jsonb_build_object(
+        'ok', true,
+        'already_decremented', false,
+        'order_id', p_order_id,
+        'items_updated', v_decremented_count
+    );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.decrement_stock_for_paid_order(TEXT, TEXT) TO anon, authenticated, service_role;
+
+-- 6. FORCE POSTGREST SCHEMA CACHE RELOAD
 NOTIFY pgrst, 'reload schema';

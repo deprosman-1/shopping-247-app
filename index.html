@@ -342,14 +342,14 @@
     </div>
 
     <div class="hero">
-      <div class="pill">✅ ODIYA • ANDROID &amp; IPHONE LIVE STOREFRONT</div>
+      <div class="pill">✅ ODIYA • ANDROID &amp; IPHONE LIVE STOREFRONT • v2.1 (Build 4)</div>
       <h1>ODIYA</h1>
       <div class="sub">Shop Live Catalog, Pay Securely via Paystack, Submit Pre-Orders &amp; Track Delivery on Any Phone</div>
 
       <div class="actions" id="platformActions">
         <a id="openAppBtn" href="#" class="btn btn-cyan">⚡ Open ODIYA Android App</a>
         <button id="copySyncBtn" class="btn btn-green" onclick="copySyncLink()">📋 Copy Store Sync Link</button>
-        <a id="downloadApkBtn" href="#" class="btn btn-gold">⬇️ Download Android APK</a>
+        <a id="downloadApkBtn" href="#" class="btn btn-gold">⬇️ Download Android APK (v2.1 • Build 4)</a>
         <button id="installWebBtn" class="btn btn-dark" onclick="installWebApp()">📱 Add to Home Screen</button>
       </div>
 
@@ -583,6 +583,8 @@
     const EMBEDDED_SB_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpjZ2RqY3p4aGFpd3ZzenZldmJnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0OTE0MDEsImV4cCI6MjExMDA2NzQwMX0.P0npszSiVsxZcEGti0GLDNOzeLO990VwJa-p1V6cWuY";
     const ANDROID_PACKAGE = "com.aistudio.deprosboutique.kqwmxp";
     const APK_DOWNLOAD_URL = "https://github.com/deprosman-1/shopping-247-app/releases/download/v1.0-latest/247-shopping.apk";
+    const APP_VERSION_NAME = "2.1";
+    const APP_VERSION_CODE = 4;
 
     const params = new URLSearchParams(window.location.search);
     const sbUrl = (params.get("sb_url") || EMBEDDED_SB_URL || "").trim().replace(/\/+$/, "");
@@ -612,22 +614,25 @@
       apkBtn.style.display = "flex";
     }
 
+    const verQuery = "ver=" + encodeURIComponent(APP_VERSION_NAME) + "&build=" + APP_VERSION_CODE;
     const customSchemeLink = (sbUrl && sbKey)
-      ? ("depros://connect?sb_url=" + encodeURIComponent(sbUrl) + "&sb_key=" + encodeURIComponent(sbKey))
-      : "depros://open";
+      ? ("depros://connect?sb_url=" + encodeURIComponent(sbUrl) + "&sb_key=" + encodeURIComponent(sbKey) + "&" + verQuery)
+      : ("depros://open?" + verQuery);
 
     let webFallbackUrl = "";
     try {
       const fb = new URL(window.location.href);
       fb.searchParams.delete("open_app");
       fb.searchParams.set("web", "1");
+      fb.searchParams.set("ver", APP_VERSION_NAME);
+      fb.searchParams.set("build", String(APP_VERSION_CODE));
       webFallbackUrl = fb.toString();
     } catch (_) {}
     const fbSuffix = webFallbackUrl ? (";S.browser_fallback_url=" + encodeURIComponent(webFallbackUrl)) : "";
 
     const androidIntentLink = (sbUrl && sbKey)
-      ? ("intent://connect?sb_url=" + encodeURIComponent(sbUrl) + "&sb_key=" + encodeURIComponent(sbKey) + "#Intent;scheme=depros;package=" + ANDROID_PACKAGE + fbSuffix + ";end")
-      : ("intent://open#Intent;scheme=depros;package=" + ANDROID_PACKAGE + fbSuffix + ";end");
+      ? ("intent://connect?sb_url=" + encodeURIComponent(sbUrl) + "&sb_key=" + encodeURIComponent(sbKey) + "&" + verQuery + "#Intent;scheme=depros;package=" + ANDROID_PACKAGE + fbSuffix + ";end")
+      : ("intent://open?" + verQuery + "#Intent;scheme=depros;package=" + ANDROID_PACKAGE + fbSuffix + ";end");
 
     openBtn.href = (isChromeAndroid || isWebView) ? androidIntentLink : customSchemeLink;
 

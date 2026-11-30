@@ -107,14 +107,38 @@ Deno.serve(async (req: Request) => {
         const splitTag = partnerNetKobo > 0
           ? ` • Split: ODIYA ₦${Math.round(odiyaShareKobo / 100).toLocaleString("en-NG")} / Partner ₦${Math.round(partnerNetKobo / 100).toLocaleString("en-NG")}`
           : "";
-        await supabase
+        const verifyNote = `Paystack verified (${channel}) • Ref ${reference}${splitTag}`;
+        const { error: updateErr } = await supabase
           .from("orders")
           .update({
             status: "CONFIRMED",
             payment_reference: reference,
-            verification_note: `Paystack verified (${channel}) • Ref ${reference}${splitTag}`,
+            verification_note: verifyNote,
+            payment_tier: "paystack",
+            payment_provider: "paystack",
+            payment_status: "paid",
           })
           .eq("order_id", orderId);
+
+        if (updateErr) {
+          await supabase
+            .from("orders")
+            .update({
+              status: "CONFIRMED",
+              payment_reference: reference,
+              verification_note: verifyNote,
+            })
+            .eq("order_id", orderId);
+        }
+
+        try {
+          await supabase.rpc("decrement_stock_for_paid_order", {
+            p_order_id: orderId,
+            p_reference: reference,
+          });
+        } catch (stockErr) {
+          console.warn("Non-fatal stock decrement RPC notice:", stockErr);
+        }
       }
     }
 
