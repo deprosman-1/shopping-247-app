@@ -1,0 +1,16 @@
+# Supabase CLI configuration for ODIYA Edge Functions deployment
+
+[api]
+enabled = true
+
+[functions.paystack-init]
+verify_jwt = false
+
+[functions.paystack-verify]
+verify_jwt = false
+
+[functions.paystack-webhook]
+verify_jwt = false
+
+[functions.paystack-subaccount]
+verify_jwt = false
