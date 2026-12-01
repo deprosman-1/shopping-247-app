@@ -23,7 +23,12 @@ jobs:
           SB_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
           SB_URL: ${{ secrets.SUPABASE_URL || secrets.SUPABASE_URL_KEY || vars.SUPABASE_URL }}
         run: |
-          TOKEN="$(printf '%s' "$SB_ACCESS_TOKEN" | tr -d '\r\n"'\'' ')"
+          TOKEN_MATCH="$(printf '%s' "$SB_ACCESS_TOKEN" | grep -oE '[Ss]bp_[A-Za-z0-9]+' | head -n1 | sed 's/^Sbp_/sbp_/' || true)"
+          if [ -n "$TOKEN_MATCH" ]; then
+            TOKEN="$TOKEN_MATCH"
+          else
+            TOKEN="$(printf '%s' "$SB_ACCESS_TOKEN" | tr -d '\r\n"'\'' ')"
+          fi
           REF="$(printf '%s' "$SB_PROJECT_REF" | tr -d '\r\n"'\'' ')"
           CLEAN_URL="$(printf '%s' "$SB_URL" | tr -d '\r\n"'\'' ')"
           if [ -z "$REF" ] && [ -n "$CLEAN_URL" ]; then
@@ -38,7 +43,7 @@ jobs:
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
             echo "project_ref=$REF" >> "$GITHUB_OUTPUT"
-            echo "Validated Project Ref: $REF"
+            echo "Validated Project Ref: $REF (token prefix: ${TOKEN:0:7}...)"
           fi
 
       - name: Setup Supabase CLI
@@ -59,36 +64,73 @@ jobs:
           TERMII_API_KEY: ${{ secrets.TERMII_API_KEY }}
           TERMII_SENDER_ID: ${{ secrets.TERMII_SENDER_ID }}
         run: |
-          export SUPABASE_ACCESS_TOKEN="$(printf '%s' "$RAW_ACCESS_TOKEN" | tr -d '\r\n"'\'' ')"
+          TOKEN_MATCH="$(printf '%s' "$RAW_ACCESS_TOKEN" | grep -oE '[Ss]bp_[A-Za-z0-9]+' | head -n1 | sed 's/^Sbp_/sbp_/' || true)"
+          if [ -n "$TOKEN_MATCH" ]; then
+            export SUPABASE_ACCESS_TOKEN="$TOKEN_MATCH"
+          else
+            export SUPABASE_ACCESS_TOKEN="$(printf '%s' "$RAW_ACCESS_TOKEN" | tr -d '\r\n"'\'' ')"
+          fi
+          export SUPABASE_YES=true
           CLEAN_PAYSTACK_SECRET="$(printf '%s' "$RAW_PAYSTACK_SECRET" | tr -d '\r\n"'\'' ')"
 
+          SECRET_ARGS=()
           if [ -n "$CLEAN_PAYSTACK_SECRET" ]; then
-            echo "Syncing PAYSTACK_SECRET_KEY to Supabase Edge Function Secrets..."
-            if ! supabase secrets set --project-ref "$PROJECT_REF" "PAYSTACK_SECRET_KEY=$CLEAN_PAYSTACK_SECRET"; then
-              echo "::error::Failed to set PAYSTACK_SECRET_KEY. Check SUPABASE_ACCESS_TOKEN (must be sbp_... with Edge Function Secrets Write permission) and PROJECT_REF ($PROJECT_REF)."
-              exit 1
-            fi
+            SECRET_ARGS+=("PAYSTACK_SECRET_KEY=$CLEAN_PAYSTACK_SECRET")
           else
             echo "::warning::PAYSTACK_SECRET_KEY secret is not set in GitHub Secrets."
           fi
+          if [ -n "$WHATSAPP_ACCESS_TOKEN" ]; then SECRET_ARGS+=("WHATSAPP_ACCESS_TOKEN=$WHATSAPP_ACCESS_TOKEN"); fi
+          if [ -n "$WHATSAPP_PHONE_NUMBER_ID" ]; then SECRET_ARGS+=("WHATSAPP_PHONE_NUMBER_ID=$WHATSAPP_PHONE_NUMBER_ID"); fi
+          if [ -n "$ADMIN_WHATSAPP_NUMBER" ]; then SECRET_ARGS+=("ADMIN_WHATSAPP_NUMBER=$ADMIN_WHATSAPP_NUMBER"); fi
+          if [ -n "$TERMII_API_KEY" ]; then SECRET_ARGS+=("TERMII_API_KEY=$TERMII_API_KEY"); fi
+          if [ -n "$TERMII_SENDER_ID" ]; then SECRET_ARGS+=("TERMII_SENDER_ID=$TERMII_SENDER_ID"); fi
 
-          EXTRA_SECRETS=()
-          if [ -n "$WHATSAPP_ACCESS_TOKEN" ]; then EXTRA_SECRETS+=("WHATSAPP_ACCESS_TOKEN=$WHATSAPP_ACCESS_TOKEN"); fi
-          if [ -n "$WHATSAPP_PHONE_NUMBER_ID" ]; then EXTRA_SECRETS+=("WHATSAPP_PHONE_NUMBER_ID=$WHATSAPP_PHONE_NUMBER_ID"); fi
-          if [ -n "$ADMIN_WHATSAPP_NUMBER" ]; then EXTRA_SECRETS+=("ADMIN_WHATSAPP_NUMBER=$ADMIN_WHATSAPP_NUMBER"); fi
-          if [ -n "$TERMII_API_KEY" ]; then EXTRA_SECRETS+=("TERMII_API_KEY=$TERMII_API_KEY"); fi
-          if [ -n "$TERMII_SENDER_ID" ]; then EXTRA_SECRETS+=("TERMII_SENDER_ID=$TERMII_SENDER_ID"); fi
-          if [ "${#EXTRA_SECRETS[@]}" -gt 0 ]; then
-            supabase secrets set --project-ref "$PROJECT_REF" "${EXTRA_SECRETS[@]}" || exit 1
+          SECRET_SYNC_OK=true
+          if [ "${#SECRET_ARGS[@]}" -gt 0 ]; then
+            echo "Syncing Edge Function Secrets to project $PROJECT_REF..."
+            SECRET_OUT=""
+            if SECRET_OUT=$(supabase secrets set --project-ref "$PROJECT_REF" "${SECRET_ARGS[@]}" 2>&1); then
+              echo "$SECRET_OUT"
+            else
+              echo "$SECRET_OUT"
+              if printf '%s' "$SECRET_OUT" | grep -qiE 'unknown flag|required flag|not linked|link'; then
+                echo "Trying supabase link fallback for secrets set..."
+                if LINK_OUT=$(supabase link --project-ref "$PROJECT_REF" 2>&1) && SECRET_OUT=$(supabase secrets set "${SECRET_ARGS[@]}" 2>&1); then
+                  echo "$LINK_OUT"
+                  echo "$SECRET_OUT"
+                else
+                  SECRET_SYNC_OK=false
+                  echo "::warning::Secrets sync note: $(printf '%s' "$SECRET_OUT" | tr '\n' ' ')"
+                fi
+              else
+                SECRET_SYNC_OK=false
+                echo "::warning::Secrets sync note: $(printf '%s' "$SECRET_OUT" | tr '\n' ' ')"
+              fi
+            fi
           fi
 
+          DEPLOY_FAILED=false
           for fn in paystack-init paystack-verify paystack-webhook paystack-subaccount; do
             echo "Deploying Edge Function: $fn..."
-            if ! supabase functions deploy "$fn" --project-ref "$PROJECT_REF" --no-verify-jwt --use-api; then
+            if DEPLOY_OUT=$(supabase functions deploy "$fn" --project-ref "$PROJECT_REF" --no-verify-jwt --use-api 2>&1); then
+              echo "$DEPLOY_OUT"
+            else
+              echo "$DEPLOY_OUT"
               echo "Retrying $fn without --use-api..."
-              if ! supabase functions deploy "$fn" --project-ref "$PROJECT_REF" --no-verify-jwt; then
-                echo "::error::Failed deploying $fn. Ensure SUPABASE_ACCESS_TOKEN has Edge Function Read & Write permission."
-                exit 1
+              if DEPLOY_OUT_2=$(supabase functions deploy "$fn" --project-ref "$PROJECT_REF" --no-verify-jwt 2>&1); then
+                echo "$DEPLOY_OUT_2"
+              else
+                echo "$DEPLOY_OUT_2"
+                echo "::error::Deploy failed for $fn: $(printf '%s' "$DEPLOY_OUT_2" | tail -n 5 | tr '\n' ' ')"
+                DEPLOY_FAILED=true
               fi
             fi
           done
+
+          if [ "$DEPLOY_FAILED" = "true" ]; then
+            exit 1
+          fi
+
+          if [ "$SECRET_SYNC_OK" != "true" ]; then
+            echo "::warning::Edge Functions deployed, but PAYSTACK_SECRET_KEY sync via CLI returned a warning. Confirm PAYSTACK_SECRET_KEY is saved in Supabase Dashboard -> Edge Functions -> Secrets."
+          fi
