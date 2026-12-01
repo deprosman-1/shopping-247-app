@@ -80,6 +80,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -685,6 +686,7 @@ private fun AdminPartnerAgreementsSection(
                                         modifier = Modifier
                                             .size(54.dp)
                                             .clip(RoundedCornerShape(8.dp))
+                                            .clipToBounds()
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
@@ -1105,6 +1107,7 @@ private fun AdminPartnerStagingBatchSection(
                             modifier = Modifier
                                 .size(66.dp)
                                 .clip(RoundedCornerShape(10.dp))
+                                .clipToBounds()
                                 .background(Color.Black.copy(alpha = 0.1f))
                                 .clickable { if (sub.imageUrl.isNotBlank()) zoomingImageUrl = sub.imageUrl }
                         )

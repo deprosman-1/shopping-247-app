@@ -109,8 +109,8 @@ data class PaystackSubaccountResult(
  */
 class PaystackGatewayService {
     companion object {
-        val ALLOWED_PAYSTACK_CHANNELS = listOf("card", "bank", "ussd", "qr", "mobile_money", "bank_transfer", "eft")
-        val DEFAULT_PAYSTACK_CHANNELS = listOf("card", "bank", "ussd", "qr", "mobile_money", "bank_transfer")
+        val ALLOWED_PAYSTACK_CHANNELS = listOf("card", "bank", "bank_transfer", "ussd", "qr", "payattitude", "mobile_money", "eft")
+        val DEFAULT_PAYSTACK_CHANNELS = listOf("card", "bank", "bank_transfer", "ussd", "qr", "payattitude")
 
         val SUPPORTED_NIGERIAN_SETTLEMENT_BANKS = listOf(
             PaystackBankOption("OPay Digital Services (OPay)", "999992"),
@@ -129,12 +129,45 @@ class PaystackGatewayService {
             PaystackBankOption("Polaris Bank", "076"),
             PaystackBankOption("Union Bank of Nigeria", "032")
         )
+
+        fun sanitizeAndroidCallbackUrl(rawUrl: String?): String {
+            val trimmed = rawUrl?.trim().orEmpty()
+            if (trimmed.isBlank()) return "depros://paystack-callback"
+            val lower = trimmed.lowercase()
+            val pointsToSupabase = lower.contains(".supabase.co") ||
+                lower.contains(".supabase.in") ||
+                lower.contains("supabase.com/dashboard")
+            if (pointsToSupabase) return "depros://paystack-callback"
+            if (lower.startsWith("depros://") || lower.startsWith("deprosboutique://")) {
+                return trimmed
+            }
+            if (lower.startsWith("https://")) {
+                return trimmed
+            }
+            return "depros://paystack-callback"
+        }
+
+        fun formatOdiyaCustomerEmail(
+            customerPhone: String,
+            referenceOrFallback: String = ""
+        ): String {
+            val rawDigits = customerPhone.filter { it.isDigit() }
+            val normalizedDigits = when {
+                rawDigits.startsWith("234") && rawDigits.length == 13 -> "0" + rawDigits.drop(3)
+                rawDigits.length > 11 -> rawDigits.takeLast(11)
+                else -> rawDigits
+            }
+            val token = normalizedDigits.ifBlank {
+                referenceOrFallback.filter { it.isLetterOrDigit() }.take(10).lowercase().ifBlank { "guest" }
+            }
+            return "customer.$token@odiya.store"
+        }
     }
 
     fun resolvePaystackChannels(
         channelMode: com.example.data.model.PaystackPaymentChannelMode = com.example.data.model.PaystackPaymentChannelMode.ALL_CHANNELS,
         cardPaymentEnabled: Boolean = true,
-        preferredChannelsCsv: String = "card,bank,ussd,qr,mobile_money,bank_transfer"
+        preferredChannelsCsv: String = "card,bank,bank_transfer,ussd,qr,payattitude"
     ): List<String> {
         val configured = preferredChannelsCsv
             .split(",")
@@ -145,15 +178,15 @@ class PaystackGatewayService {
 
         val requested = when (channelMode) {
             com.example.data.model.PaystackPaymentChannelMode.CARD_ONLY ->
-                if (cardPaymentEnabled) listOf("card") else configured.filterNot { it == "card" }
+                if (cardPaymentEnabled) listOf("card") else listOf("bank", "bank_transfer", "ussd")
             com.example.data.model.PaystackPaymentChannelMode.CARD_AND_TRANSFER ->
                 if (cardPaymentEnabled) listOf("card", "bank_transfer", "bank") else listOf("bank_transfer", "bank")
             com.example.data.model.PaystackPaymentChannelMode.ALL_CHANNELS -> {
-                val base = (listOf("card") + configured).distinct()
+                val base = (listOf("card", "bank", "bank_transfer", "ussd", "qr") + configured).distinct()
                 if (cardPaymentEnabled) base else base.filterNot { it == "card" }
             }
         }
-        return requested.ifEmpty { listOf("bank_transfer", "bank", "ussd") }
+        return requested.ifEmpty { listOf("bank", "bank_transfer", "ussd") }
     }
 
     fun calculatePaystackSplitPlan(
@@ -271,12 +304,15 @@ class PaystackGatewayService {
     }
 
     fun buildCustomerReceiptEmail(customerPhone: String, supportEmail: String, reference: String): String {
+        val phoneDigits = customerPhone.filter { it.isDigit() }
+        if (phoneDigits.isNotBlank()) {
+            return formatOdiyaCustomerEmail(customerPhone, reference)
+        }
         val cleanSupport = supportEmail.trim()
         if (cleanSupport.contains("@") && cleanSupport.contains(".")) {
             return cleanSupport
         }
-        val digits = customerPhone.filter { it.isDigit() }.takeLast(11).ifBlank { reference.take(10).lowercase() }
-        return "customer.$digits@odiya.store"
+        return formatOdiyaCustomerEmail("", reference)
     }
 
     suspend fun initializeTransaction(
@@ -328,6 +364,7 @@ class PaystackGatewayService {
             else -> "STANDARD"
         }
 
+        val sanitizedCallback = sanitizeAndroidCallbackUrl(callbackUrl)
         val payload = JSONObject().apply {
             put("order_id", orderId)
             put("reference", ref)
@@ -335,8 +372,10 @@ class PaystackGatewayService {
             put("amount_naira", amountNaira)
             put("currency", "NGN")
             put("email", safeEmail)
-            put("callback_url", callbackUrl.ifBlank { "depros://paystack-callback" })
-            put("channels", JSONArray(resolvedChannels))
+            put("callback_url", sanitizedCallback)
+            if (channelMode != com.example.data.model.PaystackPaymentChannelMode.ALL_CHANNELS || !cardPaymentEnabled) {
+                put("channels", JSONArray(resolvedChannels))
+            }
             put("payment_mode", channelMode.name)
             put("purpose", resolvedPurpose)
             put("split_mode", resolvedSplitMode)
@@ -401,6 +440,7 @@ class PaystackGatewayService {
                 }
                 put("customer_name", AppDefenseManager.sanitizeTextInput(customerName, 80))
                 put("customer_phone", AppDefenseManager.sanitizeTextInput(customerPhone, 32))
+                put("customer_email", safeEmail)
                 put("store_brand", "Odiya")
             })
         }
@@ -475,92 +515,111 @@ class PaystackGatewayService {
             return@withContext PaystackVerifyResult(false, reference = cleanRef, message = "Supabase connection required to verify Paystack payment.")
         }
 
-        // 1. Primary verification via live Paystack Verify Edge Function
-        try {
-            val verifyUrl = "$edgeBase/paystack-verify"
-            if (AppDefenseManager.isTrustedHttpsUrl(verifyUrl)) {
-                val payload = JSONObject().put("reference", cleanRef).toString()
-                val req = Request.Builder()
-                    .url(verifyUrl)
-                    .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                    .header("apikey", supabaseAnonKey.trim())
-                    .header("Content-Type", "application/json")
-                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
+        // 1. Poll live Paystack Verify Edge Function + Webhook Ledger (Transfer/USSD/OPay are async and can briefly stay 'pending' or 'ongoing')
+        var lastObservedStatus = ""
+        var lastObservedChannel = "paystack"
+        val maxAttempts = 3
+        for (attempt in 1..maxAttempts) {
+            try {
+                val verifyUrl = "$edgeBase/paystack-verify"
+                if (AppDefenseManager.isTrustedHttpsUrl(verifyUrl)) {
+                    val payload = JSONObject().put("reference", cleanRef).toString()
+                    val req = Request.Builder()
+                        .url(verifyUrl)
+                        .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
+                        .header("apikey", supabaseAnonKey.trim())
+                        .header("Content-Type", "application/json")
+                        .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                        .build()
 
-                client.newCall(req).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
-                    if (resp.isSuccessful && raw.isNotBlank()) {
-                        val json = JSONObject(raw)
-                        val dataObj = json.optJSONObject("data") ?: json
-                        val status = dataObj.optString("status", "").lowercase()
-                        val amountKobo = dataObj.optDouble("amount", 0.0)
-                        val channel = dataObj.optString("channel", "paystack")
-                        if (status == "success") {
-                            return@withContext PaystackVerifyResult(
-                                success = true,
-                                status = "success",
-                                amountNaira = amountKobo / 100.0,
-                                reference = cleanRef,
-                                channel = channel,
-                                message = "Paystack payment verified ($channel)!"
-                            )
-                        }
-                        if (status.isNotBlank()) {
-                            return@withContext PaystackVerifyResult(
-                                success = false,
-                                status = status,
-                                reference = cleanRef,
-                                channel = channel,
-                                message = "Paystack reports status '$status' for $cleanRef."
-                            )
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
-
-        // 2. Fallback check against paystack_transactions table updated by paystack-webhook
-        try {
-            val tableUrl = "$cleanSb/rest/v1/paystack_transactions?reference=eq.$cleanRef&select=reference,status,amount_naira,channel&limit=1"
-            if (AppDefenseManager.isTrustedHttpsUrl(tableUrl)) {
-                val req = Request.Builder()
-                    .url(tableUrl)
-                    .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                    .header("apikey", supabaseAnonKey.trim())
-                    .get()
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val arr = JSONArray(resp.body?.string().orEmpty().ifBlank { "[]" })
-                        if (arr.length() > 0) {
-                            val row = arr.getJSONObject(0)
-                            val st = row.optString("status").lowercase()
-                            val amt = row.optDouble("amount_naira", 0.0)
-                            val ch = row.optString("channel", "paystack")
-                            if (st == "success") {
+                    client.newCall(req).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (resp.isSuccessful && raw.isNotBlank()) {
+                            val json = JSONObject(raw)
+                            val dataObj = json.optJSONObject("data") ?: json
+                            val status = dataObj.optString("status", "").lowercase()
+                            val amountKobo = dataObj.optDouble("amount", 0.0)
+                            val channel = dataObj.optString("channel", "paystack")
+                            if (status == "success") {
                                 return@withContext PaystackVerifyResult(
                                     success = true,
                                     status = "success",
-                                    amountNaira = amt,
+                                    amountNaira = amountKobo / 100.0,
                                     reference = cleanRef,
-                                    channel = ch,
-                                    message = "Verified via Paystack Webhook Ledger ($ch)."
+                                    channel = channel,
+                                    message = "Paystack payment verified ($channel)!"
                                 )
+                            }
+                            if (status.isNotBlank()) {
+                                lastObservedStatus = status
+                                lastObservedChannel = channel
                             }
                         }
                     }
                 }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
+
+            // 2. Fallback check against paystack_transactions table updated by paystack-webhook
+            try {
+                val tableUrl = "$cleanSb/rest/v1/paystack_transactions?reference=eq.$cleanRef&select=reference,status,amount_naira,channel&limit=1"
+                if (AppDefenseManager.isTrustedHttpsUrl(tableUrl)) {
+                    val req = Request.Builder()
+                        .url(tableUrl)
+                        .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
+                        .header("apikey", supabaseAnonKey.trim())
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val arr = JSONArray(resp.body?.string().orEmpty().ifBlank { "[]" })
+                            if (arr.length() > 0) {
+                                val row = arr.getJSONObject(0)
+                                val st = row.optString("status").lowercase()
+                                val amt = row.optDouble("amount_naira", 0.0)
+                                val ch = row.optString("channel", "paystack")
+                                if (st == "success") {
+                                    return@withContext PaystackVerifyResult(
+                                        success = true,
+                                        status = "success",
+                                        amountNaira = amt,
+                                        reference = cleanRef,
+                                        channel = ch,
+                                        message = "Verified via Paystack Webhook Ledger ($ch)."
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
+            val shouldRetry = lastObservedStatus in setOf("pending", "ongoing", "processing", "queued", "")
+            if (attempt < maxAttempts && shouldRetry) {
+                kotlinx.coroutines.delay(2000L)
+            } else {
+                break
+            }
+        }
+
+        val hintMessage = when (lastObservedStatus) {
+            "ongoing", "pending", "processing", "queued" ->
+                "Paystack is awaiting Bank Transfer / USSD / OPay confirmation ($cleanRef, status: $lastObservedStatus). Re-open Portal and tap Confirm/Sent inside Paystack, or tap Verify Payment again shortly."
+            "abandoned" ->
+                "Payment inside Paystack was not completed yet ($cleanRef, status: abandoned). Tap Re-Open Portal, select Card, OPay (under Bank), Transfer, or USSD, complete confirmation inside Paystack, then verify."
+            "" ->
+                "Payment not yet confirmed credited on Paystack ($cleanRef). Complete checkout inside Paystack then tap Verify Payment."
+            else ->
+                "Paystack reports status '$lastObservedStatus' for $cleanRef ($lastObservedChannel)."
         }
 
         PaystackVerifyResult(
             success = false,
-            status = "pending",
+            status = lastObservedStatus.ifBlank { "pending" },
             reference = cleanRef,
-            message = "Payment not yet confirmed credited on Paystack ($cleanRef). Complete checkout in browser then tap Verify."
+            channel = lastObservedChannel,
+            message = hintMessage
         )
     }
 

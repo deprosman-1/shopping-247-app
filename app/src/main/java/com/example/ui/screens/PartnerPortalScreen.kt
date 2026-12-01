@@ -92,6 +92,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -148,6 +149,7 @@ fun PartnerPortalScreen(
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = MOU Form, 1 = Upload Products, 2 = Partner Offline Sale Login
     var selectedPartnerId by rememberSaveable { mutableStateOf("") }
     var loggedInPartnerId by rememberSaveable { mutableStateOf("") }
+    var activePartnerPaystackPortal by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val activePartner = remember(partners, selectedPartnerId) {
         partners.find { it.id == selectedPartnerId } ?: partners.firstOrNull()
@@ -701,6 +703,7 @@ fun PartnerPortalScreen(
                                                     .fillMaxWidth()
                                                     .height(150.dp)
                                                     .clip(RoundedCornerShape(10.dp))
+                                                    .clipToBounds()
                                                     .testTag("partner_mou_picked_image_preview")
                                             )
                                         }
@@ -1379,6 +1382,7 @@ fun PartnerPortalScreen(
                                                             .fillMaxWidth()
                                                             .height(170.dp)
                                                             .clip(RoundedCornerShape(10.dp))
+                                                            .clipToBounds()
                                                     )
                                                     Spacer(modifier = Modifier.height(8.dp))
                                                 }
@@ -1480,6 +1484,7 @@ fun PartnerPortalScreen(
                                                 modifier = Modifier
                                                     .size(56.dp)
                                                     .clip(RoundedCornerShape(10.dp))
+                                                    .clipToBounds()
                                                     .background(Color.Black.copy(alpha = 0.1f))
                                             )
                                             Spacer(modifier = Modifier.width(10.dp))
@@ -1695,7 +1700,7 @@ fun PartnerPortalScreen(
                                                 amountOverrideNaira = dueHostingToPay,
                                                 onReadyToOpenUrl = { url, ref ->
                                                     Toast.makeText(context, "Opening Paystack Hosting Checkout ($ref)...", Toast.LENGTH_LONG).show()
-                                                    com.example.util.WebPortalExporter.openExternalUrl(context, url)
+                                                    activePartnerPaystackPortal = url to ref
                                                 },
                                                 onFailure = { err ->
                                                     Toast.makeText(context, err, Toast.LENGTH_LONG).show()
@@ -1877,6 +1882,7 @@ fun PartnerPortalScreen(
                                                 modifier = Modifier
                                                     .size(56.dp)
                                                     .clip(RoundedCornerShape(10.dp))
+                                                    .clipToBounds()
                                                     .background(Color.Black.copy(alpha = 0.08f))
                                             )
                                             Spacer(modifier = Modifier.width(10.dp))
@@ -1967,5 +1973,23 @@ fun PartnerPortalScreen(
                 }
             }
         }
+    }
+
+    activePartnerPaystackPortal?.let { (authUrl, ref) ->
+        PaystackPortalWebViewDialog(
+            authUrl = authUrl,
+            reference = ref,
+            onDismissReturnToCheckout = { activePartnerPaystackPortal = null },
+            onCallbackDetectedAndVerify = { detectedRef ->
+                activePartnerPaystackPortal = null
+                viewModel.verifyPaystackPayment(detectedRef.ifBlank { ref }) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            },
+            onOpenInBrowserFallback = { fallbackUrl ->
+                activePartnerPaystackPortal = null
+                com.example.util.WebPortalExporter.openExternalUrl(context, fallbackUrl)
+            }
+        )
     }
 }

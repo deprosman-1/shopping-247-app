@@ -318,9 +318,12 @@ class MainActivity : ComponentActivity() {
                 data.path?.contains("paystack-callback", ignoreCase = true) == true
             val paystackRef = data.getQueryParameter("reference")?.trim()
                 ?.takeIf { it.isNotBlank() }
-                ?: data.getQueryParameter("trxref")?.trim()
-            if (isPaystackCallback && !paystackRef.isNullOrBlank()) {
-                pendingPaystackReference.value = paystackRef
+                ?: data.getQueryParameter("trxref")?.trim()?.takeIf { it.isNotBlank() }
+                ?: data.getQueryParameter("paystack_ref")?.trim()?.takeIf { it.isNotBlank() }
+            if (isPaystackCallback || !paystackRef.isNullOrBlank()) {
+                if (!paystackRef.isNullOrBlank()) {
+                    pendingPaystackReference.value = paystackRef
+                }
                 return
             }
 
@@ -446,6 +449,9 @@ fun DeprosApp(
             showFullScreenBrandSplash = false
             val refToVerify = incomingPaystackRef
             pendingPaystackReference?.value = null
+            if (!refToVerify.startsWith("PSKHOST-", ignoreCase = true)) {
+                viewModel.navigateTo(AppScreen.CHECKOUT)
+            }
             viewModel.verifyPaystackPayment(reference = refToVerify) { _, msg ->
                 android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
             }

@@ -77,31 +77,37 @@ Deno.serve(async (req: Request) => {
       const hostingFeeKobo = Math.round(Number(txData.metadata?.hosting_fee_kobo ?? 0));
       const partnerNetKobo = Math.round(Number(txData.metadata?.partner_net_kobo ?? 0));
 
-      await supabase.from("paystack_transactions").upsert(
-        {
-          reference,
-          order_id: orderId || reference,
-          customer_phone: String(txData.metadata?.customer_phone ?? ""),
-          customer_name: String(txData.metadata?.customer_name ?? ""),
-          amount_kobo: amountKobo,
-          amount_naira: amountKobo / 100,
-          currency: String(txData.currency ?? "NGN"),
-          channel,
-          status: txStatus || "pending",
-          split_mode: splitMode,
-          partner_id: partnerId,
-          partner_name: partnerName,
-          subaccount_code: subaccountCode,
-          split_code: splitCode,
-          odiya_share_kobo: odiyaShareKobo,
-          odiya_commission_kobo: odiyaCommissionKobo,
-          hosting_fee_kobo: hostingFeeKobo,
-          partner_net_kobo: partnerNetKobo,
-          paid_at: txData.paid_at ?? (txStatus === "success" ? new Date().toISOString() : null),
-          verified_by: "paystack_verify_edge",
-        },
+      const txCustomerEmail = String(txData.metadata?.customer_email ?? txData.customer?.email ?? "");
+      const txPaymentMode = String(txData.metadata?.payment_mode ?? "ALL_CHANNELS");
+      const baseVerifyRow = {
+        reference,
+        order_id: orderId || reference,
+        customer_phone: String(txData.metadata?.customer_phone ?? ""),
+        customer_name: String(txData.metadata?.customer_name ?? ""),
+        amount_kobo: amountKobo,
+        amount_naira: amountKobo / 100,
+        currency: String(txData.currency ?? "NGN"),
+        channel,
+        status: txStatus || "pending",
+        split_mode: splitMode,
+        partner_id: partnerId,
+        partner_name: partnerName,
+        subaccount_code: subaccountCode,
+        split_code: splitCode,
+        odiya_share_kobo: odiyaShareKobo,
+        odiya_commission_kobo: odiyaCommissionKobo,
+        hosting_fee_kobo: hostingFeeKobo,
+        partner_net_kobo: partnerNetKobo,
+        paid_at: txData.paid_at ?? (txStatus === "success" ? new Date().toISOString() : null),
+        verified_by: "paystack_verify_edge",
+      };
+      const { error: verifyUpsertErr } = await supabase.from("paystack_transactions").upsert(
+        { ...baseVerifyRow, customer_email: txCustomerEmail, payment_mode: txPaymentMode },
         { onConflict: "reference" },
       );
+      if (verifyUpsertErr) {
+        await supabase.from("paystack_transactions").upsert(baseVerifyRow, { onConflict: "reference" });
+      }
 
       if (txStatus === "success" && orderId && purpose !== "PARTNER_HOSTING_FEE") {
         const splitTag = partnerNetKobo > 0

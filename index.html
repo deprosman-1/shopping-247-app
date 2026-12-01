@@ -398,6 +398,10 @@
             <div id="webSplitBanner" style="display:none;margin-top:6px;font-size:11.5px;color:#FDE68A;font-weight:700;"></div>
           </div>
 
+          <div class="status-note" id="officialPaymentAccountsNote" style="margin-bottom:12px;">
+            <strong>Official Payment Accounts:</strong> Pay directly via <strong>Paystack Gateway</strong> (Debit/Credit Cards: Mastercard, Verve, Visa; Bank Transfer; USSD; OPay) or transfer using <strong>OPay</strong>, <strong>Moniepoint</strong>, or <strong>PalmPay</strong>. All Paystack card details are encrypted via Paystack PCI-DSS Level 1 HTTPS/TLS and are never stored on this storefront.
+          </div>
+
           <div class="field-grid">
             <div>
               <label class="label" for="coName">Full Name *</label>
@@ -408,15 +412,23 @@
               <input class="input" id="coPhone" type="tel" placeholder="e.g. 08012345678" />
             </div>
             <div>
-              <label class="label" for="coEmail">Email Address (for Receipt) *</label>
-              <input class="input" id="coEmail" type="email" placeholder="customer@example.com" />
+              <label class="label" for="coEmail">Customer Email (Optional — auto: customer.phone@odiya.store)</label>
+              <input class="input" id="coEmail" type="email" placeholder="Auto: customer.070...@odiya.store" />
             </div>
             <div>
               <label class="label" for="coPayment">Payment Method *</label>
               <select class="select" id="coPayment" onchange="toggleTransferHint()">
-                <option value="PAYSTACK">Paystack (Card / Bank / Transfer / USSD)</option>
+                <option value="PAYSTACK">Paystack (Cards: Mastercard / Verve / Visa • Transfer • USSD)</option>
                 <option value="OPAY">OPay Wallet Transfer</option>
                 <option value="MONIEPOINT">Moniepoint Bank Transfer</option>
+              </select>
+            </div>
+            <div id="paystackModeRow">
+              <label class="label" for="coPaystackMode">Paystack Channel Mode</label>
+              <select class="select" id="coPaystackMode">
+                <option value="ALL_CHANNELS">All Channels (Card + Bank + Transfer + USSD + OPay)</option>
+                <option value="CARD_ONLY">Debit / Credit Card Only (Mastercard / Verve / Visa)</option>
+                <option value="CARD_AND_TRANSFER">Card + Bank Transfer Only</option>
               </select>
             </div>
           </div>
@@ -537,7 +549,7 @@
       </div>
     </section>
 
-    <div class="foot">© ODIYA • Real-Time Cross-Platform Storefront (Android &amp; iOS Web)</div>
+    <div class="foot">© ODIYA • Real-Time Cross-Platform Storefront (Android &amp; iOS Web) • Privacy Policy: Paystack Cards (Mastercard, Verve, Visa) processed via PCI-DSS TLS; card details are never stored.</div>
   </div>
 
   <!-- PRODUCT DETAIL MODAL -->
@@ -1079,7 +1091,10 @@
 
     function toggleTransferHint() {
       const m = document.getElementById("coPayment").value;
-      document.getElementById("transferSenderRow").style.display = (m === "PAYSTACK") ? "none" : "block";
+      const isPaystack = (m === "PAYSTACK");
+      document.getElementById("transferSenderRow").style.display = isPaystack ? "none" : "block";
+      const psModeRow = document.getElementById("paystackModeRow");
+      if (psModeRow) psModeRow.style.display = isPaystack ? "block" : "none";
     }
 
     function renderCart() {
@@ -1141,13 +1156,19 @@
       }
       const name = document.getElementById("coName").value.trim();
       const phone = document.getElementById("coPhone").value.trim();
-      const email = document.getElementById("coEmail").value.trim();
+      const rawPhoneDigits = phone.replace(/\D/g, "");
+      const normPhoneDigits = (rawPhoneDigits.startsWith("234") && rawPhoneDigits.length === 13)
+        ? ("0" + rawPhoneDigits.slice(3))
+        : (rawPhoneDigits.slice(-11) || ("web" + Date.now().toString().slice(-6)));
+      const autoOdiyaEmail = "customer." + normPhoneDigits + "@odiya.store";
+      const typedEmail = document.getElementById("coEmail").value.trim();
+      const email = (typedEmail && typedEmail.indexOf("@") !== -1) ? typedEmail : autoOdiyaEmail;
       const address = document.getElementById("coAddress").value.trim();
       const method = document.getElementById("coPayment").value;
       const sender = document.getElementById("coSender").value.trim();
 
-      if (!name || !phone || !address || !email || email.indexOf("@") === -1) {
-        showGlobalAlert("Please enter your full name, phone number, valid email address, and delivery address.", false);
+      if (!name || !phone || !address) {
+        showGlobalAlert("Please enter your full name, phone number, and delivery address.", false);
         return;
       }
 
@@ -1214,7 +1235,20 @@
 
         if (method === "PAYSTACK") {
           btn.innerText = "🔒 Redirecting to Paystack...";
-          const cleanBase = window.location.href.split("?")[0];
+          const rawHref = window.location.href.split("?")[0].split("#")[0];
+          const lowerHref = rawHref.toLowerCase();
+          const unsafeRedirectHost = !lowerHref.startsWith("https://") ||
+            lowerHref.indexOf(".supabase.co") !== -1 ||
+            lowerHref.indexOf(".supabase.in") !== -1 ||
+            lowerHref.indexOf("supabase.com/dashboard") !== -1;
+          const cleanBase = unsafeRedirectHost ? "https://deprosman-1.github.io/shopping-247-app/" : rawHref;
+          const modeEl = document.getElementById("coPaystackMode");
+          const psMode = modeEl ? modeEl.value : "ALL_CHANNELS";
+          const psChannels = psMode === "CARD_ONLY"
+            ? ["card"]
+            : (psMode === "CARD_AND_TRANSFER"
+                ? ["card", "bank", "bank_transfer"]
+                : ["card", "bank", "bank_transfer", "ussd", "qr", "payattitude"]);
           const splitPlan = computeWebPaystackSplit();
           const primaryAlloc = splitPlan.activeAllocations[0] || splitPlan.allocations[0] || null;
           const psBody = {
@@ -1224,6 +1258,9 @@
             amount_naira: total,
             currency: "NGN",
             email: email,
+            payment_mode: psMode,
+            enabled_channels: psChannels,
+            card_usage_enabled: true,
             callback_url: cleanBase + "?paystack_ref=" + encodeURIComponent(ref) + "&order_id=" + encodeURIComponent(orderId),
             purpose: "ORDER_CHECKOUT",
             split_mode: splitPlan.splitMode,
@@ -1232,15 +1269,23 @@
               order_id: orderId,
               purpose: "ORDER_CHECKOUT",
               split_mode: splitPlan.splitMode,
+              payment_mode: psMode,
+              enabled_channels: psChannels.join(","),
+              card_usage_enabled: true,
+              accepted_card_brands: "Mastercard, Verve, Visa",
               odiya_share_kobo: splitPlan.odiyaShareKobo,
               odiya_commission_kobo: splitPlan.odiyaCommissionKobo,
               hosting_fee_kobo: splitPlan.hostingFeeKobo,
               partner_net_kobo: splitPlan.partnerNetKobo,
               customer_name: name,
               customer_phone: phone,
+              customer_email: email,
               platform: "web_ios_safari"
             }
           };
+          if (psMode !== "ALL_CHANNELS") {
+            psBody.channels = psChannels;
+          }
           if (primaryAlloc) {
             psBody.partner_id = primaryAlloc.partner_id;
             psBody.partner_name = primaryAlloc.partner_name;

@@ -159,6 +159,9 @@ import com.example.util.ProductImageHelper
 import com.example.util.WhatsAppHelper
 import com.example.util.WordInvoiceExporter
 import android.content.Intent
+import android.os.Message
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -173,6 +176,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.PaystackPaymentChannelMode
 import com.example.ui.theme.MoniepointBlue
 import com.example.ui.theme.OPayGreen
 import com.example.ui.theme.PalmPayPurple
@@ -261,7 +265,26 @@ fun CheckoutScreen(
     var isPlacingOrder by remember { mutableStateOf(false) }
     var showNoReceiptDialog by remember { mutableStateOf(false) }
     var activeDirectPortalMethod by remember { mutableStateOf<PaymentMethod?>(null) }
+    var activePaystackPortalSession by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var selectedPaystackChannelMode by rememberSaveable { mutableStateOf(PaystackPaymentChannelMode.ALL_CHANNELS) }
     var pendingScrollToReceiptBox by remember { mutableStateOf(false) }
+    var placedOrderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var placedOrderSnapshot by remember { mutableStateOf<Order?>(null) }
+
+    LaunchedEffect(
+        topPaystackUiState.isVerifiedPaid,
+        topPaystackUiState.orderId,
+        topPaystackUiState.purpose
+    ) {
+        if (topPaystackUiState.purpose == "ORDER_CHECKOUT" &&
+            topPaystackUiState.isVerifiedPaid &&
+            topPaystackUiState.orderId.isNotBlank()
+        ) {
+            activePaystackPortalSession = null
+            placedOrderId = topPaystackUiState.orderId
+            currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+        }
+    }
 
     LaunchedEffect(pendingSharedReceipt) {
         val shared = pendingSharedReceipt ?: return@LaunchedEffect
@@ -270,7 +293,12 @@ fun CheckoutScreen(
             if (shared.receiptUri.isNotBlank()) {
                 receiptImageUriString = shared.receiptUri
             }
-            shared.detectedPaymentMethod?.let { selectedPaymentMethod = it }
+            shared.detectedPaymentMethod?.let { method ->
+                selectedPaymentMethod = method
+                if (method != PaymentMethod.PAYSTACK) {
+                    viewModel.dismissPaystackPendingState()
+                }
+            }
             if (shared.extractedReference.isNotBlank()) {
                 paymentReference = shared.extractedReference
             }
@@ -281,7 +309,7 @@ fun CheckoutScreen(
                 com.example.util.MerchantPaymentOverlayManager.clearOverlay(context)
                 activeDirectPortalMethod = null
             }
-            if (currentStep == CheckoutStep.SELECT_DELIVERY_CONDITION) {
+            if (currentStep != CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL) {
                 currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
             }
             pendingScrollToReceiptBox = true
@@ -305,8 +333,6 @@ fun CheckoutScreen(
     }
     val appliedLoyaltyPoints = if (redeemLoyaltyPoints) maxRedeemablePts else 0
     val loyaltyDiscountAmount = appliedLoyaltyPoints * 50.0
-    var placedOrderId by rememberSaveable { mutableStateOf<String?>(null) }
-    var placedOrderSnapshot by remember { mutableStateOf<Order?>(null) }
     val allOrders by viewModel.allOrders.collectAsState()
     val loyaltyOfferConfig by viewModel.adminLoyaltyOfferConfig.collectAsState()
     var claimSpecialLoyaltyOffer by rememberSaveable { mutableStateOf(false) }
@@ -525,7 +551,12 @@ fun CheckoutScreen(
                                 viewModel.persistDeliveryInfoLocally(deliveryAddress = it)
                             },
                             selectedPaymentMethod = selectedPaymentMethod,
-                            onSelectPaymentMethod = { selectedPaymentMethod = it },
+                            onSelectPaymentMethod = { method ->
+                                selectedPaymentMethod = method
+                                if (method != PaymentMethod.PAYSTACK) {
+                                    viewModel.dismissPaystackPendingState()
+                                }
+                            },
                             senderName = senderName,
                             onSenderNameChange = {
                                 senderName = it
@@ -626,7 +657,7 @@ fun CheckoutScreen(
                                 isPlacingOrder = true
                                 viewModel.placeOrder(
                                     customerName = fullName,
-                                    customerEmail = "",
+                                    customerEmail = com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail(phone),
                                     customerPhone = phone,
                                     deliveryAddress = address,
                                     paymentMethod = selectedPaymentMethod,
@@ -741,8 +772,16 @@ fun CheckoutScreen(
                             },
                             storeProfile = storeProfile,
                             partnerFolder = activePartnerFolder,
+                            selectedPaystackChannelMode = selectedPaystackChannelMode,
+                            onSelectPaystackChannelMode = { selectedPaystackChannelMode = it },
+                            onLaunchPaystackPortal = { authUrl, ref ->
+                                activePaystackPortalSession = authUrl to ref
+                            },
                             onOpenDirectPortal = { portalMethod ->
                                 selectedPaymentMethod = portalMethod
+                                if (portalMethod != PaymentMethod.PAYSTACK) {
+                                    viewModel.dismissPaystackPendingState()
+                                }
                                 activeDirectPortalMethod = portalMethod
                                 val payableNow = appliedCheckoutBargainPrice ?: (total - couponDiscountAmount - combinedLoyaltyDiscountAmount).coerceAtLeast(0.0)
                                 val acctNum = when (portalMethod) {
@@ -896,6 +935,10 @@ fun CheckoutScreen(
                     if (ok) {
                         com.example.util.MerchantPaymentOverlayManager.clearOverlay(context)
                         activeDirectPortalMethod = null
+                        if (currentStep != CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL) {
+                            currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
+                        }
+                        pendingScrollToReceiptBox = true
                     }
                 }
             },
@@ -919,6 +962,10 @@ fun CheckoutScreen(
                     if (ok) {
                         com.example.util.MerchantPaymentOverlayManager.clearOverlay(context)
                         activeDirectPortalMethod = null
+                        if (currentStep != CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL) {
+                            currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
+                        }
+                        pendingScrollToReceiptBox = true
                     }
                 }
             },
@@ -1055,6 +1102,33 @@ fun CheckoutScreen(
                         Toast.makeText(context, "Portal error: $err", Toast.LENGTH_LONG).show()
                     }
                 )
+            }
+        )
+    }
+
+    activePaystackPortalSession?.let { (portalAuthUrl, portalReference) ->
+        PaystackPortalWebViewDialog(
+            authUrl = portalAuthUrl,
+            reference = portalReference,
+            onDismissReturnToCheckout = {
+                activePaystackPortalSession = null
+            },
+            onCallbackDetectedAndVerify = { detectedRef ->
+                activePaystackPortalSession = null
+                viewModel.verifyPaystackPayment(
+                    reference = detectedRef.ifBlank { portalReference },
+                    orderId = topPaystackUiState.orderId.ifBlank { null }
+                ) { ok, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    if (ok && topPaystackUiState.orderId.isNotBlank()) {
+                        placedOrderId = topPaystackUiState.orderId
+                        currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                    }
+                }
+            },
+            onOpenInBrowserFallback = { fallbackUrl ->
+                activePaystackPortalSession = null
+                com.example.util.WebPortalExporter.openExternalUrl(context, fallbackUrl)
             }
         )
     }
@@ -2881,6 +2955,9 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
     onQuickPickAddress: (SavedAddress) -> Unit = {},
     storeProfile: StoreProfileConfig = StoreProfileConfig(),
     partnerFolder: PartnerOrganization? = null,
+    selectedPaystackChannelMode: PaystackPaymentChannelMode = PaystackPaymentChannelMode.ALL_CHANNELS,
+    onSelectPaystackChannelMode: (PaystackPaymentChannelMode) -> Unit = {},
+    onLaunchPaystackPortal: (authUrl: String, reference: String) -> Unit = { _, _ -> },
     onOpenDirectPortal: (PaymentMethod) -> Unit = {},
     viewModel: MainViewModel
 ) {
@@ -2892,7 +2969,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
     val receiptBoxBringIntoViewRequester = remember { BringIntoViewRequester() }
     LaunchedEffect(scrollToReceiptTrigger, receiptImageUri) {
         if (scrollToReceiptTrigger && receiptImageUri != null) {
-            delay(150L)
+            delay(250L)
             runCatching { receiptBoxBringIntoViewRequester.bringIntoView() }
             onReceiptScrolledIntoView()
         }
@@ -3612,13 +3689,13 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "CHOOSE YOUR EXISTING MERCHANT BANK APP",
+                    text = "OFFICIAL PAYMENT ACCOUNT CHANNELS (PAYSTACK, OPAY, MONIEPOINT & PALMPAY)",
                     fontWeight = FontWeight.Black,
                     fontSize = 11.5.sp,
                     color = CyberCyan
                 )
                 Text(
-                    text = "Please choose the payment merchant you want or already have an account with and have the app installed on your phone (OPay, Moniepoint, or PalmPay) for easy one-click payment. ODIYA account details and payable amount in figures will appear embedded automatically; Google Play download is only for customers who do not have an existing account yet.",
+                    text = "Pay seamlessly through the official Paystack payment gateway (Debit/Credit Cards: ${storeProfile.paystackAcceptedCardBrands}, Bank Transfer, USSD, or OPay) or transfer directly to your existing merchant bank app (OPay, Moniepoint, or PalmPay). ODIYA account details and payable amount in figures appear automatically; Google Play download is only for customers without an existing banking app.",
                     style = MaterialTheme.typography.bodySmall,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp,
@@ -3706,10 +3783,43 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                     )
                 }
                 Text(
-                    text = "Pay with Card, Bank Transfer, USSD, or OPay on Paystack. Tap Verify Payment for instant auto-confirmation — or attach your Paystack receipt image/PDF below or in Section 3 to submit order & receipt together.",
+                    text = "Pay with Debit/Credit Card (${storeProfile.paystackAcceptedCardBrands}), Bank Transfer, USSD, or OPay on Paystack. Tap Verify Payment for instant auto-confirmation — or attach your Paystack receipt image/PDF below or in Section 3 to submit order & receipt together.",
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                val availablePaystackModes = if (storeProfile.paystackCardPaymentEnabled) {
+                    PaystackPaymentChannelMode.entries
+                } else {
+                    listOf(PaystackPaymentChannelMode.ALL_CHANNELS)
+                }
+                if (storeProfile.paystackCardPaymentEnabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Paystack Payment Mode (${storeProfile.paystackAcceptedCardBrands})",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PaystackTeal
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            availablePaystackModes.forEach { mode ->
+                                FilterChip(
+                                    selected = selectedPaystackChannelMode == mode,
+                                    onClick = {
+                                        onSelectPaymentMethod(PaymentMethod.PAYSTACK)
+                                        onSelectPaystackChannelMode(mode)
+                                    },
+                                    label = { Text(mode.shortTitle, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) },
+                                    modifier = Modifier.testTag("paystack_channel_chip_${mode.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
                 if (paystackSplitPlan.hasPartnerItems) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -3781,9 +3891,10 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                             specialLoyaltyOfferClaimed = specialLoyaltyDiscountAmount > 0.0,
                             specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
                             receiptImageUrl = receiptImageUri?.toString().orEmpty(),
+                            paymentChannelMode = selectedPaystackChannelMode,
                             onReadyToOpenUrl = { authUrl, _, ref ->
-                                Toast.makeText(paystackContext, "Opening Paystack Checkout ($ref)...", Toast.LENGTH_LONG).show()
-                                com.example.util.WebPortalExporter.openExternalUrl(paystackContext, authUrl)
+                                Toast.makeText(paystackContext, "Opening Paystack Portal ($ref)...", Toast.LENGTH_LONG).show()
+                                onLaunchPaystackPortal(authUrl, ref)
                             },
                             onFailure = { errMsg ->
                                 Toast.makeText(paystackContext, errMsg, Toast.LENGTH_LONG).show()
@@ -3805,7 +3916,11 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Pay via Paystack Gateway (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})",
+                            text = if (selectedPaystackChannelMode == PaystackPaymentChannelMode.CARD_ONLY) {
+                                "Pay by Card via Paystack (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})"
+                            } else {
+                                "Pay via Paystack Gateway (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})"
+                            },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Black
                         )
@@ -3855,7 +3970,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                 if (paystackUiState.authorizationUrl.isNotBlank()) {
                                     Button(
                                         onClick = {
-                                            com.example.util.WebPortalExporter.openExternalUrl(paystackContext, paystackUiState.authorizationUrl)
+                                            onLaunchPaystackPortal(paystackUiState.authorizationUrl, paystackUiState.reference)
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = PaystackNavy, contentColor = Color.White),
                                         modifier = Modifier.weight(1f).height(48.dp)
@@ -4240,7 +4355,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             text = when {
                 isPosTransferSelected -> "3. Upload Payment Receipt (Optional for POS Machine)"
                 isPodSelected -> "3. Payment Receipt (Not Required for Payment on Delivery)"
-                else -> "3. Upload Payment Receipt (OPay / Moniepoint / PalmPay)"
+                else -> "3. Upload Payment Receipt (Paystack / OPay / Moniepoint / PalmPay)"
             },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
@@ -4249,7 +4364,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             text = when {
                 isPosTransferSelected -> "POS receipt upload is optional — submit directly or upload your merchant bank receipt from your phone Inbox or Gallery below, then click Submit Order and Payment Receipt."
                 isPodSelected -> "Payment on Delivery selected — tap Submit Order and Payment Receipt below to place your order immediately."
-                else -> "Tap Share -> ODIYA logo inside OPay, Moniepoint, or PalmPay to auto-paste your receipt here automatically, or upload from Phone Gallery / Inbox below."
+                else -> "Tap Share -> ODIYA logo inside Paystack, OPay, Moniepoint, or PalmPay (or click Send Receipt as PDF/Word in the portal) to auto-paste your receipt here automatically, or upload from Phone Gallery / Inbox below."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -5265,3 +5380,334 @@ private fun DirectPortalCheckoutDialog(
         }
     }
 }
+
+private fun extractInterceptedPaystackCallbackRef(rawUrl: String, fallbackReference: String): String? {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isBlank()) return null
+    val lower = trimmed.lowercase(Locale.US)
+    if (lower == "about:blank" || lower.startsWith("javascript:")) return null
+
+    val isPaystackClose = lower.contains("paystack.co/close") || lower.contains("paystack.com/close")
+    val isPaystackHost = (lower.contains("paystack.com") || lower.contains("paystack.co")) && !isPaystackClose
+    val isAppScheme = lower.startsWith("depros://") || lower.startsWith("deprosboutique://")
+    val isSupabaseHost = lower.contains(".supabase.co") ||
+        lower.contains(".supabase.in") ||
+        lower.contains("supabase.com/dashboard")
+    val hasRefParam = lower.contains("reference=") ||
+        lower.contains("trxref=") ||
+        lower.contains("paystack_ref=")
+
+    if (!isAppScheme && !isSupabaseHost && !isPaystackClose && (isPaystackHost || !hasRefParam)) {
+        return null
+    }
+
+    val extracted = runCatching {
+        val parsed = Uri.parse(trimmed)
+        parsed.getQueryParameter("reference")
+            ?: parsed.getQueryParameter("trxref")
+            ?: parsed.getQueryParameter("paystack_ref")
+    }.getOrNull()?.trim().orEmpty()
+
+    return extracted.ifBlank { fallbackReference.trim().ifBlank { "CALLBACK" } }
+}
+
+private fun launchPaystackExternalIntentIfNeeded(view: WebView?, url: String?): Boolean {
+    val raw = url?.trim().orEmpty()
+    if (raw.isBlank()) return false
+    val lower = raw.lowercase(Locale.US)
+    if (lower.startsWith("http://") || lower.startsWith("https://") || lower == "about:blank" || lower.startsWith("javascript:")) {
+        return false
+    }
+    val ctx = view?.context ?: return true
+    try {
+        if (lower.startsWith("intent://")) {
+            val parsedIntent = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME)
+            parsedIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val fallback = parsedIntent.getStringExtra("browser_fallback_url")
+            if (parsedIntent.resolveActivity(ctx.packageManager) != null) {
+                ctx.startActivity(parsedIntent)
+            } else if (!fallback.isNullOrBlank()) {
+                view.loadUrl(fallback)
+            } else {
+                Toast.makeText(ctx, "No supported bank/wallet app found for this link; tap Verify or use Bank/Transfer inside Paystack.", Toast.LENGTH_LONG).show()
+            }
+            return true
+        }
+        val actionIntent = Intent(Intent.ACTION_VIEW, Uri.parse(raw)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(actionIntent)
+    } catch (_: Throwable) {
+        if (lower.startsWith("tel:")) {
+            Toast.makeText(ctx, "Copy the USSD code on screen and dial it on your phone, then tap Verify.", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(ctx, "Continue inside Paystack portal or open in Browser to authorize.", Toast.LENGTH_SHORT).show()
+        }
+    }
+    return true
+}
+
+@Composable
+internal fun PaystackPortalWebViewDialog(
+    authUrl: String,
+    reference: String,
+    onDismissReturnToCheckout: () -> Unit,
+    onCallbackDetectedAndVerify: (String) -> Unit,
+    onOpenInBrowserFallback: (String) -> Unit
+) {
+    var pageLoading by remember(authUrl) { mutableStateOf(true) }
+    var webViewUnavailable by remember(authUrl) { mutableStateOf(false) }
+    var handledCallback by remember(authUrl, reference) { mutableStateOf(false) }
+
+    fun handlePotentialCallback(view: WebView?, url: String?): Boolean {
+        val detected = extractInterceptedPaystackCallbackRef(url.orEmpty(), reference)
+        if (detected != null) {
+            view?.stopLoading()
+            if (!handledCallback) {
+                handledCallback = true
+                onCallbackDetectedAndVerify(detected)
+            }
+            return true
+        }
+        return launchPaystackExternalIntentIfNeeded(view, url)
+    }
+
+    Dialog(
+        onDismissRequest = onDismissReturnToCheckout,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.96f)
+                .fillMaxHeight(0.90f)
+                .testTag("paystack_portal_dialog")
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Surface(
+                    color = PaystackNavy,
+                    contentColor = Color.White,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, tint = PaystackTeal, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Paystack Secure Portal",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 13.5.sp,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Cards (MC/Verve/Visa) • OPay • Transfer • USSD • Ref $reference",
+                                    fontSize = 10.sp,
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { onOpenInBrowserFallback(authUrl) },
+                            modifier = Modifier.testTag("paystack_portal_browser_fallback_button")
+                        ) {
+                            Text("Browser", color = PaystackTeal, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(
+                            onClick = onDismissReturnToCheckout,
+                            modifier = Modifier.testTag("paystack_portal_close_button")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Return to Checkout", tint = Color.White)
+                        }
+                    }
+                }
+
+                if (pageLoading && !webViewUnavailable) {
+                    LinearProgressIndicator(
+                        color = PaystackTeal,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(Color.White)
+                ) {
+                    if (webViewUnavailable) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Paystack WebView is unavailable on this device.",
+                                fontWeight = FontWeight.Bold,
+                                color = PaystackNavy,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Button(
+                                onClick = { onOpenInBrowserFallback(authUrl) },
+                                colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy)
+                            ) {
+                                Text("Open Paystack in Browser", fontWeight = FontWeight.Black)
+                            }
+                        }
+                    } else {
+                        AndroidView(
+                            factory = { ctx ->
+                                try {
+                                    WebView(ctx).apply {
+                                        settings.javaScriptEnabled = true
+                                        settings.domStorageEnabled = true
+                                        settings.javaScriptCanOpenWindowsAutomatically = true
+                                        settings.setSupportMultipleWindows(true)
+                                        settings.loadWithOverviewMode = true
+                                        settings.useWideViewPort = true
+                                        runCatching {
+                                            CookieManager.getInstance().setAcceptCookie(true)
+                                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                        }
+                                        webChromeClient = object : WebChromeClient() {
+                                            override fun onCreateWindow(
+                                                view: WebView?,
+                                                isDialog: Boolean,
+                                                isUserGesture: Boolean,
+                                                resultMsg: Message?
+                                            ): Boolean {
+                                                val parentWebView = view ?: return false
+                                                val popupWebView = WebView(parentWebView.context)
+                                                popupWebView.webViewClient = object : WebViewClient() {
+                                                    override fun shouldOverrideUrlLoading(
+                                                        pView: WebView?,
+                                                        request: WebResourceRequest?
+                                                    ): Boolean {
+                                                        val targetUrl = request?.url?.toString().orEmpty()
+                                                        if (targetUrl.isNotBlank()) {
+                                                            if (!handlePotentialCallback(parentWebView, targetUrl)) {
+                                                                parentWebView.loadUrl(targetUrl)
+                                                            }
+                                                        }
+                                                        return true
+                                                    }
+                                                }
+                                                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                                transport.webView = popupWebView
+                                                resultMsg.sendToTarget()
+                                                return true
+                                            }
+                                        }
+                                        webViewClient = object : WebViewClient() {
+                                            override fun shouldOverrideUrlLoading(
+                                                view: WebView?,
+                                                request: WebResourceRequest?
+                                            ): Boolean {
+                                                val target = request?.url?.toString().orEmpty()
+                                                return handlePotentialCallback(view, target)
+                                            }
+
+                                            @Deprecated("Deprecated in Java")
+                                            override fun shouldOverrideUrlLoading(
+                                                view: WebView?,
+                                                url: String?
+                                            ): Boolean {
+                                                return handlePotentialCallback(view, url)
+                                            }
+
+                                            override fun onPageStarted(
+                                                view: WebView?,
+                                                url: String?,
+                                                favicon: android.graphics.Bitmap?
+                                            ) {
+                                                pageLoading = true
+                                                handlePotentialCallback(view, url)
+                                            }
+
+                                            override fun doUpdateVisitedHistory(
+                                                view: WebView?,
+                                                url: String?,
+                                                isReload: Boolean
+                                            ) {
+                                                handlePotentialCallback(view, url)
+                                            }
+
+                                            override fun onPageFinished(view: WebView?, url: String?) {
+                                                pageLoading = false
+                                                handlePotentialCallback(view, url)
+                                            }
+                                        }
+                                        loadUrl(authUrl)
+                                    }
+                                } catch (_: Throwable) {
+                                    webViewUnavailable = true
+                                    pageLoading = false
+                                    android.view.View(ctx)
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("paystack_portal_webview")
+                        )
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismissReturnToCheckout,
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .height(48.dp)
+                                .testTag("paystack_portal_return_checkout_button")
+                        ) {
+                            Text("Return to Checkout", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = {
+                                if (!handledCallback) {
+                                    handledCallback = true
+                                    onCallbackDetectedAndVerify(reference)
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(48.dp)
+                                .testTag("paystack_portal_verify_and_return_button")
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("I Have Paid — Verify Now", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

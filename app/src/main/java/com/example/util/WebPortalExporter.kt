@@ -936,6 +936,10 @@ object WebPortalExporter {
             <div id="webSplitBanner" style="display:none;margin-top:6px;font-size:11.5px;color:#FDE68A;font-weight:700;"></div>
           </div>
 
+          <div class="status-note" id="officialPaymentAccountsNote" style="margin-bottom:12px;">
+            <strong>Official Payment Accounts:</strong> Pay directly via <strong>Paystack Gateway</strong> (Debit/Credit Cards: Mastercard, Verve, Visa; Bank Transfer; USSD; OPay) or transfer using <strong>OPay</strong>, <strong>Moniepoint</strong>, or <strong>PalmPay</strong>. All Paystack card details are encrypted via Paystack PCI-DSS Level 1 HTTPS/TLS and are never stored on this storefront.
+          </div>
+
           <div class="field-grid">
             <div>
               <label class="label" for="coName">Full Name *</label>
@@ -948,9 +952,17 @@ object WebPortalExporter {
             <div>
               <label class="label" for="coPayment">Payment Method *</label>
               <select class="select" id="coPayment" onchange="toggleTransferHint()">
-                <option value="PAYSTACK">Paystack (Card / Bank / Transfer / USSD)</option>
+                <option value="PAYSTACK">Paystack (Cards: Mastercard / Verve / Visa • Transfer • USSD)</option>
                 <option value="OPAY">OPay Wallet Transfer</option>
                 <option value="MONIEPOINT">Moniepoint Bank Transfer</option>
+              </select>
+            </div>
+            <div id="paystackModeRow">
+              <label class="label" for="coPaystackMode">Paystack Channel Mode</label>
+              <select class="select" id="coPaystackMode">
+                <option value="ALL_CHANNELS">All Channels (Card + Bank + Transfer + USSD + OPay)</option>
+                <option value="CARD_ONLY">Debit / Credit Card Only (Mastercard / Verve / Visa)</option>
+                <option value="CARD_AND_TRANSFER">Card + Bank Transfer Only</option>
               </select>
             </div>
           </div>
@@ -1069,7 +1081,7 @@ object WebPortalExporter {
       </div>
     </section>
 
-    <div class="foot">© $safeHtmlName • $safeHtmlContact</div>
+    <div class="foot">© $safeHtmlName • $safeHtmlContact • Privacy Policy: Paystack Cards (Mastercard, Verve, Visa) processed via PCI-DSS TLS; card details are never stored.</div>
   </div>
 
   <div id="productModal" class="modal-backdrop" onclick="if(event.target===this) closeProductModal()">
@@ -1791,7 +1803,10 @@ object WebPortalExporter {
 
     function toggleTransferHint() {
       const m = document.getElementById("coPayment").value;
-      document.getElementById("transferSenderRow").style.display = (m === "PAYSTACK") ? "none" : "block";
+      const isPaystack = (m === "PAYSTACK");
+      document.getElementById("transferSenderRow").style.display = isPaystack ? "none" : "block";
+      const psModeRow = document.getElementById("paystackModeRow");
+      if (psModeRow) psModeRow.style.display = isPaystack ? "block" : "none";
     }
 
     function renderCart() {
@@ -1965,8 +1980,11 @@ object WebPortalExporter {
       const total = cart.reduce(function(s, i) { return s + Number(i.unitPrice) * Number(i.qty); }, 0);
       const itemsSummary = cart.map(function(i) { return i.qty + "x " + i.title + " (" + i.brand + ", " + i.size + ", " + i.color + ")"; }).join("; ");
       const orderId = "ORD-WEB-" + Date.now().toString().slice(-8);
-      const custId = "web-" + phone.replace(/\D/g, "").slice(-10);
-      const phoneDigits = phone.replace(/\D/g, "").slice(-11) || orderId.slice(-10).toLowerCase();
+      const rawPhoneDigits = phone.replace(/\D/g, "");
+      const phoneDigits = (rawPhoneDigits.startsWith("234") && rawPhoneDigits.length === 13)
+        ? ("0" + rawPhoneDigits.slice(3))
+        : (rawPhoneDigits.slice(-11) || orderId.slice(-10).toLowerCase());
+      const custId = "web-" + phoneDigits.slice(-10);
       const paystackReceiptEmail = "customer." + phoneDigits + "@odiya.store";
       const ref = method === "PAYSTACK"
         ? ("PSKODY-" + orderId.slice(-7) + "-" + Math.random().toString(36).slice(2, 8).toUpperCase())
@@ -1989,7 +2007,7 @@ object WebPortalExporter {
           body: JSON.stringify({
             id: custId,
             full_name: name,
-            email: "",
+            email: paystackReceiptEmail,
             phone_number: phone,
             delivery_address: address,
             created_at: Date.now()
@@ -2000,7 +2018,7 @@ object WebPortalExporter {
           order_id: orderId,
           customer_id: custId,
           customer_name: name,
-          customer_email: "",
+          customer_email: paystackReceiptEmail,
           customer_phone: phone,
           delivery_address: address,
           items_summary: itemsSummary,
@@ -2025,7 +2043,20 @@ object WebPortalExporter {
 
         if (method === "PAYSTACK") {
           btn.innerText = "🔒 Redirecting to Paystack...";
-          const cleanBase = window.location.href.split("?")[0];
+          const rawHref = window.location.href.split("?")[0].split("#")[0];
+          const lowerHref = rawHref.toLowerCase();
+          const unsafeRedirectHost = !lowerHref.startsWith("https://") ||
+            lowerHref.indexOf(".supabase.co") !== -1 ||
+            lowerHref.indexOf(".supabase.in") !== -1 ||
+            lowerHref.indexOf("supabase.com/dashboard") !== -1;
+          const cleanBase = unsafeRedirectHost ? ${JSONObject.quote(DEFAULT_LIVE_PORTAL_URL)} : rawHref;
+          const modeEl = document.getElementById("coPaystackMode");
+          const psMode = modeEl ? modeEl.value : "ALL_CHANNELS";
+          const psChannels = psMode === "CARD_ONLY"
+            ? ["card"]
+            : (psMode === "CARD_AND_TRANSFER"
+                ? ["card", "bank", "bank_transfer"]
+                : ["card", "bank", "bank_transfer", "ussd", "qr", "payattitude"]);
           const splitPlan = computeWebPaystackSplit();
           const primaryAlloc = splitPlan.activeAllocations[0] || splitPlan.allocations[0] || null;
           const psBody = {
@@ -2035,6 +2066,9 @@ object WebPortalExporter {
             amount_naira: total,
             currency: "NGN",
             email: paystackReceiptEmail,
+            payment_mode: psMode,
+            enabled_channels: psChannels,
+            card_usage_enabled: true,
             callback_url: cleanBase + "?paystack_ref=" + encodeURIComponent(ref) + "&order_id=" + encodeURIComponent(orderId),
             purpose: "ORDER_CHECKOUT",
             split_mode: splitPlan.splitMode,
@@ -2043,15 +2077,23 @@ object WebPortalExporter {
               order_id: orderId,
               purpose: "ORDER_CHECKOUT",
               split_mode: splitPlan.splitMode,
+              payment_mode: psMode,
+              enabled_channels: psChannels.join(","),
+              card_usage_enabled: true,
+              accepted_card_brands: "Mastercard, Verve, Visa",
               odiya_share_kobo: splitPlan.odiyaShareKobo,
               odiya_commission_kobo: splitPlan.odiyaCommissionKobo,
               hosting_fee_kobo: splitPlan.hostingFeeKobo,
               partner_net_kobo: splitPlan.partnerNetKobo,
               customer_name: name,
               customer_phone: phone,
+              customer_email: paystackReceiptEmail,
               platform: "web_ios_safari"
             }
           };
+          if (psMode !== "ALL_CHANNELS") {
+            psBody.channels = psChannels;
+          }
           if (primaryAlloc) {
             psBody.partner_id = primaryAlloc.partner_id;
             psBody.partner_name = primaryAlloc.partner_name;

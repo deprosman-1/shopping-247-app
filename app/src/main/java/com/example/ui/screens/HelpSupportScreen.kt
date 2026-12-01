@@ -518,7 +518,7 @@ fun HelpSupportScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = "Payments via Paystack are processed over strict HTTPS/TLS directly through Paystack's PCI-DSS checkout; card numbers and PINs are never stored by this app. Photos are selected solely via the Android Photo Picker without broad storage access.",
+                                text = "Card & Gateway Payments via Paystack: ${storeProfile.storeName} incorporates Debit and Credit Card usage (${storeProfile.paystackAcceptedCardBrands}), Bank Transfer, USSD, and OPay through Paystack. All card details, CVVs, PINs, OTPs, and 3D-Secure verifications are entered directly inside Paystack's PCI-DSS Level 1 encrypted HTTPS/TLS portal and processed exclusively by Paystack — this app never captures, logs, views, or stores card numbers, CVVs, or PINs. Only non-sensitive Paystack transaction references and payment status are stored to verify your order. Photos are selected solely via the Android Photo Picker without broad storage access.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

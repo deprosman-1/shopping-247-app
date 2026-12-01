@@ -1347,7 +1347,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val matched = orders.filter { ord ->
                 (customer.id.isNotBlank() && ord.customerId == customer.id) ||
                     (custPhoneTail.length >= 7 && ord.customerPhone.filter { it.isDigit() }.takeLast(10) == custPhoneTail) ||
-                    (custEmail.isNotBlank() && !custEmail.endsWith("@247shopping.local") && !custEmail.endsWith("@ozich.local") && !custEmail.endsWith("@odiya.local") && ord.customerEmail.trim().lowercase() == custEmail)
+                    (custEmail.isNotBlank() && !custEmail.endsWith("@247shopping.local") && !custEmail.endsWith("@ozich.local") && !custEmail.endsWith("@odiya.local") && custEmail != "customer.guest@odiya.store" && ord.customerEmail.trim().lowercase() == custEmail)
             }
             matched.ifEmpty { orders }
         }
@@ -1657,9 +1657,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .takeUnless { it.contains("YOUR_PAYSTACK", ignoreCase = true) }
                     .orEmpty()
             },
-            paystackCallbackUrl = adminPrefs.getString("store_paystack_callback_url", "depros://paystack-callback")
-                ?.ifBlank { "depros://paystack-callback" } ?: "depros://paystack-callback",
+            paystackCallbackUrl = com.example.data.remote.PaystackGatewayService.sanitizeAndroidCallbackUrl(
+                adminPrefs.getString("store_paystack_callback_url", "depros://paystack-callback")
+            ),
             paystackEdgeFunctionBaseUrl = adminPrefs.getString("store_paystack_edge_url", "") ?: "",
+            paystackCardPaymentEnabled = adminPrefs.getBoolean("store_paystack_card_enabled", true),
+            paystackAcceptedCardBrands = adminPrefs.getString("store_paystack_accepted_card_brands", "Mastercard, Verve, Visa")
+                ?.ifBlank { "Mastercard, Verve, Visa" } ?: "Mastercard, Verve, Visa",
+            paystackPreferredChannels = adminPrefs.getString("store_paystack_preferred_channels", "card,bank,bank_transfer,ussd,qr,payattitude")
+                ?.ifBlank { "card,bank,bank_transfer,ussd,qr,payattitude" } ?: "card,bank,bank_transfer,ussd,qr,payattitude",
             updatedAt = adminPrefs.getLong("store_profile_updated_at", 0L)
         )
     )
@@ -1702,6 +1708,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putLong("store_maintenance_started_at", clean.maintenanceStartedAt)
             .putString("store_paystack_callback_url", clean.paystackCallbackUrl)
             .putString("store_paystack_edge_url", clean.paystackEdgeFunctionBaseUrl)
+            .putBoolean("store_paystack_card_enabled", clean.paystackCardPaymentEnabled)
+            .putString("store_paystack_accepted_card_brands", clean.paystackAcceptedCardBrands)
+            .putString("store_paystack_preferred_channels", clean.paystackPreferredChannels)
             .putLong("store_profile_updated_at", clean.updatedAt)
             .remove("store_paystack_public_key")
         if (pendingPush != null) {
@@ -1722,7 +1731,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateStoreProfile(config: StoreProfileConfig, syncToCloud: Boolean = true) {
         val cleanPaystackPublic = com.example.util.AppDefenseManager.sanitizeTextInput(config.paystackPublicKey, 120)
-        val cleanPaystackCallback = config.paystackCallbackUrl.trim().ifBlank { "depros://paystack-callback" }
+        val cleanPaystackCallback = com.example.data.remote.PaystackGatewayService.sanitizeAndroidCallbackUrl(
+            config.paystackCallbackUrl
+        )
         val cleanPaystackEdgeUrl = config.paystackEdgeFunctionBaseUrl.trim().trimEnd('/')
         val effectiveUpdatedAt = if (syncToCloud) {
             System.currentTimeMillis()
@@ -1756,6 +1767,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             paystackPublicKey = cleanPaystackPublic,
             paystackCallbackUrl = cleanPaystackCallback,
             paystackEdgeFunctionBaseUrl = cleanPaystackEdgeUrl,
+            paystackCardPaymentEnabled = config.paystackCardPaymentEnabled,
+            paystackAcceptedCardBrands = config.paystackAcceptedCardBrands.trim().ifBlank { "Mastercard, Verve, Visa" },
+            paystackPreferredChannels = config.paystackPreferredChannels.trim().ifBlank { "card,bank,bank_transfer,ussd,qr,payattitude" },
             updatedAt = effectiveUpdatedAt
         )
         persistStoreProfileLocally(clean, pendingPush = if (syncToCloud) true else null)
@@ -1783,7 +1797,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     opayAccountName = synced.opayAccountName.trim().ifBlank { "ODIYA" },
                     moniepointAccountName = synced.moniepointAccountName.trim().ifBlank { "ODIYA" },
                     palmpayAccountName = synced.palmpayAccountName.trim().ifBlank { "ODIYA" },
-                    paystackCallbackUrl = synced.paystackCallbackUrl.trim().ifBlank { "depros://paystack-callback" }
+                    paystackCallbackUrl = com.example.data.remote.PaystackGatewayService.sanitizeAndroidCallbackUrl(
+                        synced.paystackCallbackUrl
+                    ),
+                    paystackAcceptedCardBrands = synced.paystackAcceptedCardBrands.trim().ifBlank { "Mastercard, Verve, Visa" },
+                    paystackPreferredChannels = synced.paystackPreferredChannels.trim().ifBlank { "card,bank,bank_transfer,ussd,qr,payattitude" }
                 )
                 persistStoreProfileLocally(clean, pendingPush = false)
                 if (!preferLocal) {
@@ -3765,6 +3783,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         specialLoyaltyOfferClaimed: Boolean = false,
         specialLoyaltyPriorOrderIds: List<String> = emptyList(),
         receiptImageUrl: String = "",
+        paymentChannelMode: com.example.data.model.PaystackPaymentChannelMode = com.example.data.model.PaystackPaymentChannelMode.ALL_CHANNELS,
         onReadyToOpenUrl: (authorizationUrl: String, order: Order, reference: String) -> Unit,
         onFailure: (String) -> Unit
     ) {
@@ -3775,6 +3794,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val safeCoupon = couponDiscountAmount.coerceIn(0.0, subtotal)
         val safeLoyalty = loyaltyDiscountAmount.coerceIn(0.0, (subtotal - safeCoupon).coerceAtLeast(0.0))
         val expectedTotal = customBargainTotal ?: ((subtotal - safeCoupon - safeLoyalty).coerceAtLeast(0.0) + deliveryFeeAmount)
+        val resolvedChannels = paystackGateway.resolvePaystackChannels(
+            channelMode = paymentChannelMode,
+            cardPaymentEnabled = profile.paystackCardPaymentEnabled,
+            preferredChannelsCsv = profile.paystackPreferredChannels
+        )
+        val modeTag = if (paymentChannelMode == com.example.data.model.PaystackPaymentChannelMode.CARD_ONLY && profile.paystackCardPaymentEnabled) {
+            "Card: ${profile.paystackAcceptedCardBrands}"
+        } else {
+            paymentChannelMode.shortTitle
+        }
         val splitPlan = calculateCartPaystackSplitPlan(
             deliveryFeeAmount = deliveryFeeAmount,
             couponDiscountAmount = safeCoupon,
@@ -3784,27 +3813,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val primaryAlloc = splitPlan.allocations.firstOrNull()
         val previewRef = paystackGateway.generatePaystackReference("ORD${System.currentTimeMillis().toString().takeLast(5)}")
         val splitLabel = if (splitPlan.hasActiveSubaccountSplit) {
-            "Paystack Split (${profile.storeName} ↔ ${splitPlan.allocations.filter { it.subaccountCode.startsWith("ACCT_") }.joinToString(", ") { it.partnerName }})"
+            "Paystack Split [$modeTag] (${profile.storeName} ↔ ${splitPlan.allocations.filter { it.subaccountCode.startsWith("ACCT_") }.joinToString(", ") { it.partnerName }})"
         } else {
-            "Paystack Merchant Gateway (${profile.storeName})"
+            "Paystack Gateway [$modeTag] (${profile.storeName})"
         }
 
         _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState(
             isLoading = true,
             reference = previewRef,
             statusMessage = if (splitPlan.hasActiveSubaccountSplit) {
-                "Preparing Paystack Auto-Split settlement (ODIYA + Partner Subaccount)..."
+                "Preparing Paystack Auto-Split ($modeTag)..."
             } else {
-                "Connecting securely to Paystack Checkout..."
+                "Connecting securely to Paystack Checkout ($modeTag)..."
             },
             purpose = "ORDER_CHECKOUT",
             partnerId = primaryAlloc?.partnerId ?: "",
-            hostingOffsetAppliedNaira = splitPlan.hostingOffsetNaira
+            hostingOffsetAppliedNaira = splitPlan.hostingOffsetNaira,
+            paymentChannelMode = paymentChannelMode.name,
+            activeChannels = resolvedChannels
         )
 
         placeOrder(
             customerName = customerName,
-            customerEmail = profile.supportEmail,
+            customerEmail = com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail(
+                customerPhone = customerPhone,
+                referenceOrFallback = previewRef
+            ),
             customerPhone = customerPhone,
             deliveryAddress = deliveryAddress,
             paymentMethod = PaymentMethod.PAYSTACK,
@@ -3840,7 +3874,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         purpose = "ORDER_CHECKOUT",
                         partnerId = primaryAlloc?.partnerId ?: "",
                         partnerName = primaryAlloc?.partnerName ?: "",
-                        hostingFeeNaira = splitPlan.hostingOffsetNaira
+                        hostingFeeNaira = splitPlan.hostingOffsetNaira,
+                        channelMode = paymentChannelMode,
+                        cardPaymentEnabled = profile.paystackCardPaymentEnabled,
+                        preferredChannelsCsv = profile.paystackPreferredChannels,
+                        acceptedCardBrands = profile.paystackAcceptedCardBrands
                     )
                     if (initRes.success && initRes.authorizationUrl.isNotBlank()) {
                         val splitNote = if (splitPlan.hasActiveSubaccountSplit) {
@@ -3851,10 +3889,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             orderId = createdOrder.orderId,
                             reference = initRes.reference,
                             authorizationUrl = initRes.authorizationUrl,
-                            statusMessage = "Paystack session ready (${initRes.reference})$splitNote. Complete payment then tap Verify Payment.",
+                            statusMessage = "Paystack session ready (${initRes.reference} • $modeTag)$splitNote. Complete payment then tap Verify Payment.",
                             purpose = "ORDER_CHECKOUT",
                             partnerId = primaryAlloc?.partnerId ?: "",
-                            hostingOffsetAppliedNaira = splitPlan.hostingOffsetNaira
+                            hostingOffsetAppliedNaira = splitPlan.hostingOffsetNaira,
+                            paymentChannelMode = paymentChannelMode.name,
+                            activeChannels = resolvedChannels
                         )
                         onReadyToOpenUrl(initRes.authorizationUrl, createdOrder, initRes.reference)
                     } else {
@@ -3866,7 +3906,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             statusMessage = initRes.message,
                             purpose = "ORDER_CHECKOUT",
                             partnerId = primaryAlloc?.partnerId ?: "",
-                            hostingOffsetAppliedNaira = splitPlan.hostingOffsetNaira
+                            hostingOffsetAppliedNaira = splitPlan.hostingOffsetNaira,
+                            paymentChannelMode = paymentChannelMode.name,
+                            activeChannels = resolvedChannels
                         )
                         onFailure(initRes.message)
                     }
@@ -4779,7 +4821,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (parsedText.detectedPaymentMethod != null || parsedText.extractedSender.isNotBlank()) {
                 persistDeliveryInfoLocally(senderName = parsedText.extractedSender)
             }
-            val activePaystackOrderId = _paystackCheckoutState.value.orderId
+            val isExplicitNonPaystack = parsedText.detectedPaymentMethod != null &&
+                parsedText.detectedPaymentMethod != PaymentMethod.PAYSTACK
+            if (isExplicitNonPaystack && _paystackCheckoutState.value.orderId.isNotBlank()) {
+                dismissPaystackPendingState()
+            }
+            val activePaystackOrderId = if (isExplicitNonPaystack) "" else _paystackCheckoutState.value.orderId
             val methodTag = pending.detectedPaymentMethod?.title ?: pending.sourceAppLabel
             // On cold start from Share -> ODIYA, Room cart items may take ~100-400ms to emit; wait briefly before deciding navigation.
             if (_cartItems.value.isEmpty() && activePaystackOrderId.isBlank()) {
@@ -4787,7 +4834,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _cartItems.first { it.isNotEmpty() }
                 }
             }
-            if (activePaystackOrderId.isNotBlank() && savedFileUri != null && _cartItems.value.isEmpty()) {
+            if (!isExplicitNonPaystack && activePaystackOrderId.isNotBlank() && savedFileUri != null && _cartItems.value.isEmpty()) {
                 attachReceiptToPaystackOrder(
                     orderId = activePaystackOrderId,
                     receiptImageUrl = savedFileUri.toString(),
@@ -4796,7 +4843,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 navigateTo(AppScreen.CHECKOUT)
                 onFeedback("✅ $methodTag receipt attached directly to Paystack Order $activePaystackOrderId!")
-            } else if (_cartItems.value.isNotEmpty() || activePaystackOrderId.isNotBlank()) {
+            } else if (_cartItems.value.isNotEmpty() || savedFileUri != null || pending.extractedReference.isNotBlank() || activePaystackOrderId.isNotBlank()) {
                 navigateTo(AppScreen.CHECKOUT)
                 onFeedback("✅ $methodTag receipt automatically pasted into Checkout!")
             } else {
@@ -4844,8 +4891,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (pending.extractedSender.isNotBlank()) {
                 persistDeliveryInfoLocally(senderName = pending.extractedSender)
             }
-            val activePaystackOrderId = _paystackCheckoutState.value.orderId
-            if (activePaystackOrderId.isNotBlank() && _cartItems.value.isEmpty()) {
+            val isExplicitNonPaystack = effectiveMethod != null && effectiveMethod != PaymentMethod.PAYSTACK
+            if (isExplicitNonPaystack && _paystackCheckoutState.value.orderId.isNotBlank()) {
+                dismissPaystackPendingState()
+            }
+            val activePaystackOrderId = if (isExplicitNonPaystack) "" else _paystackCheckoutState.value.orderId
+            if (!isExplicitNonPaystack && activePaystackOrderId.isNotBlank() && _cartItems.value.isEmpty()) {
                 attachReceiptToPaystackOrder(
                     orderId = activePaystackOrderId,
                     receiptImageUrl = pending.receiptUri,
@@ -4885,8 +4936,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val profile = _storeProfile.value
             val currentItems = _cartItems.value
-            val activePaystackOrder = _paystackCheckoutState.value.orderId.takeIf { it.isNotBlank() }?.let { id ->
-                allOrders.value.find { it.orderId == id }
+            val isPaystackPayment = paymentMethod == PaymentMethod.PAYSTACK
+            if (!isPaystackPayment && _paystackCheckoutState.value.orderId.isNotBlank()) {
+                dismissPaystackPendingState()
+            }
+            val activePaystackOrder = if (isPaystackPayment) {
+                _paystackCheckoutState.value.orderId.takeIf { it.isNotBlank() }?.let { id ->
+                    allOrders.value.find { it.orderId == id }
+                }
+            } else {
+                null
             }
             val effectiveRef = paymentReference.trim().ifBlank {
                 "REF-${System.currentTimeMillis().toString().takeLast(7)}"
@@ -4991,13 +5050,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _pendingSharedReceipt.value = pending
             persistDeliveryInfoLocally(senderName = effectiveSender)
 
-            if (activePaystackOrder != null && currentItems.isEmpty()) {
+            if (isPaystackPayment && activePaystackOrder != null && currentItems.isEmpty()) {
                 attachReceiptToPaystackOrder(
                     orderId = activePaystackOrder.orderId,
                     receiptImageUrl = pending.receiptUri,
                     senderName = effectiveSender,
                     paymentReference = effectiveRef
                 )
+            } else if (_currentScreen.value != AppScreen.CHECKOUT) {
+                navigateTo(AppScreen.CHECKOUT)
             }
 
             onResult?.invoke(
@@ -5106,7 +5167,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (pending.extractedSender.isNotBlank()) {
                 persistDeliveryInfoLocally(senderName = pending.extractedSender)
             }
-            if (activePaystackOrderId.isNotBlank() && pending.receiptUri.isNotBlank() && _cartItems.value.isEmpty()) {
+            val isExplicitNonPaystack = pending.detectedPaymentMethod != null &&
+                pending.detectedPaymentMethod != PaymentMethod.PAYSTACK
+            if (isExplicitNonPaystack && activePaystackOrderId.isNotBlank()) {
+                dismissPaystackPendingState()
+            }
+            if (!isExplicitNonPaystack && activePaystackOrderId.isNotBlank() && pending.receiptUri.isNotBlank() && _cartItems.value.isEmpty()) {
                 attachReceiptToPaystackOrder(
                     orderId = activePaystackOrderId,
                     receiptImageUrl = pending.receiptUri,

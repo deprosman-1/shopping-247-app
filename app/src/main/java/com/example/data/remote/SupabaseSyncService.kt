@@ -1250,6 +1250,8 @@ class SupabaseSyncService(
             ALTER TABLE public.paystack_transactions ADD COLUMN IF NOT EXISTS hosting_fee_kobo BIGINT DEFAULT 0;
             ALTER TABLE public.paystack_transactions ADD COLUMN IF NOT EXISTS partner_net_kobo BIGINT DEFAULT 0;
             ALTER TABLE public.paystack_transactions ADD COLUMN IF NOT EXISTS split_breakdown_json TEXT DEFAULT '';
+            ALTER TABLE public.paystack_transactions ADD COLUMN IF NOT EXISTS customer_email TEXT DEFAULT '';
+            ALTER TABLE public.paystack_transactions ADD COLUMN IF NOT EXISTS payment_mode TEXT DEFAULT 'ALL_CHANNELS';
 
             CREATE TABLE IF NOT EXISTS public.app_security_telemetry (
                 id TEXT PRIMARY KEY,
@@ -1295,13 +1297,28 @@ class SupabaseSyncService(
                 paystack_edge_function_base_url TEXT DEFAULT '',
                 paystack_card_payment_enabled BOOLEAN DEFAULT TRUE,
                 paystack_accepted_card_brands TEXT DEFAULT 'Mastercard, Verve, Visa',
-                paystack_preferred_channels TEXT DEFAULT 'card,bank,ussd,qr,mobile_money,bank_transfer',
+                paystack_preferred_channels TEXT DEFAULT 'card,bank,bank_transfer,ussd,qr,payattitude',
                 updated_at BIGINT DEFAULT 0
             );
 
             ALTER TABLE public.store_profile ADD COLUMN IF NOT EXISTS paystack_card_payment_enabled BOOLEAN DEFAULT TRUE;
             ALTER TABLE public.store_profile ADD COLUMN IF NOT EXISTS paystack_accepted_card_brands TEXT DEFAULT 'Mastercard, Verve, Visa';
-            ALTER TABLE public.store_profile ADD COLUMN IF NOT EXISTS paystack_preferred_channels TEXT DEFAULT 'card,bank,ussd,qr,mobile_money,bank_transfer';
+            ALTER TABLE public.store_profile ADD COLUMN IF NOT EXISTS paystack_preferred_channels TEXT DEFAULT 'card,bank,bank_transfer,ussd,qr,payattitude';
+
+            UPDATE public.store_profile
+            SET paystack_card_payment_enabled = COALESCE(paystack_card_payment_enabled, TRUE),
+                paystack_accepted_card_brands = COALESCE(NULLIF(paystack_accepted_card_brands, ''), 'Mastercard, Verve, Visa'),
+                paystack_preferred_channels = 'card,bank,bank_transfer,ussd,qr,payattitude',
+                paystack_callback_url = CASE
+                    WHEN paystack_callback_url IS NULL
+                      OR trim(paystack_callback_url) = ''
+                      OR lower(paystack_callback_url) LIKE '%.supabase.co%'
+                      OR lower(paystack_callback_url) LIKE '%.supabase.in%'
+                      OR lower(paystack_callback_url) LIKE '%supabase.com/dashboard%'
+                    THEN 'depros://paystack-callback'
+                    ELSE paystack_callback_url
+                END
+            WHERE id = 'main_store';
 
             CREATE TABLE IF NOT EXISTS public.forwarded_receipts (
                 id TEXT PRIMARY KEY,
@@ -1937,7 +1954,8 @@ class SupabaseSyncService(
             if (cleanEmail.isNotBlank() &&
                 !cleanEmail.endsWith("@247shopping.local", ignoreCase = true) &&
                 !cleanEmail.endsWith("@ozich.local", ignoreCase = true) &&
-                !cleanEmail.endsWith("@odiya.local", ignoreCase = true)
+                !cleanEmail.endsWith("@odiya.local", ignoreCase = true) &&
+                cleanEmail != "customer.guest@odiya.store"
             ) {
                 clauses.add("customer_email.ilike.${java.net.URLEncoder.encode(cleanEmail, "UTF-8")}")
             }
@@ -3083,7 +3101,9 @@ class SupabaseSyncService(
             maintenanceMessage = rawStr("maintenance_message", "maintenanceMessage"),
             maintenanceStartedAt = obj.optLong(if (isSnakeCase) "maintenance_started_at" else "maintenanceStartedAt", 0L),
             paystackPublicKey = remotePublicKey.ifBlank { fallback.paystackPublicKey },
-            paystackCallbackUrl = str("paystack_callback_url", "paystackCallbackUrl", fallback.paystackCallbackUrl.ifBlank { "depros://paystack-callback" }),
+            paystackCallbackUrl = PaystackGatewayService.sanitizeAndroidCallbackUrl(
+                str("paystack_callback_url", "paystackCallbackUrl", fallback.paystackCallbackUrl.ifBlank { "depros://paystack-callback" })
+            ),
             paystackEdgeFunctionBaseUrl = rawStr("paystack_edge_function_base_url", "paystackEdgeFunctionBaseUrl"),
             paystackCardPaymentEnabled = obj.optBoolean(
                 if (isSnakeCase) "paystack_card_payment_enabled" else "paystackCardPaymentEnabled",
@@ -3097,7 +3117,7 @@ class SupabaseSyncService(
             paystackPreferredChannels = str(
                 "paystack_preferred_channels",
                 "paystackPreferredChannels",
-                fallback.paystackPreferredChannels.ifBlank { "card,bank,ussd,qr,mobile_money,bank_transfer" }
+                fallback.paystackPreferredChannels.ifBlank { "card,bank,bank_transfer,ussd,qr,payattitude" }
             ),
             updatedAt = obj.optLong(if (isSnakeCase) "updated_at" else "updatedAt", 0L)
         )

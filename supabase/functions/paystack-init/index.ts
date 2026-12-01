@@ -37,9 +37,26 @@ Deno.serve(async (req: Request) => {
     const body = await req.json();
     const orderId = String(body.order_id ?? body.metadata?.order_id ?? "").trim();
     const reference = String(body.reference ?? "").trim();
-    const email = String(body.email ?? "").trim();
-    const callbackUrl = String(body.callback_url ?? "depros://paystack-callback").trim();
     const metadata = typeof body.metadata === "object" && body.metadata !== null ? body.metadata : {};
+    const rawEmail = String(body.email ?? "").trim();
+    const rawPhoneDigits = String(metadata.customer_phone ?? body.customer_phone ?? "").replace(/\D/g, "");
+    const normalizedPhoneDigits =
+      rawPhoneDigits.startsWith("234") && rawPhoneDigits.length === 13
+        ? "0" + rawPhoneDigits.slice(3)
+        : rawPhoneDigits.slice(-11);
+    const fallbackToken =
+      normalizedPhoneDigits ||
+      (reference || orderId || "guest").replace(/[^A-Za-z0-9]/g, "").slice(0, 10).toLowerCase() ||
+      "guest";
+    const email = rawEmail && rawEmail.includes("@") ? rawEmail : `customer.${fallbackToken}@odiya.store`;
+    const rawCallbackUrl = String(body.callback_url ?? "depros://paystack-callback").trim();
+    const callbackLower = rawCallbackUrl.toLowerCase();
+    const callbackPointsToSupabase =
+      callbackLower.includes(".supabase.co") ||
+      callbackLower.includes(".supabase.in") ||
+      callbackLower.includes("supabase.com/dashboard");
+    const callbackUrl =
+      !rawCallbackUrl || callbackPointsToSupabase ? "depros://paystack-callback" : rawCallbackUrl;
 
     const amountKobo = Math.round(Number(body.amount ?? 0));
     if (!Number.isFinite(amountKobo) || amountKobo < 100) {
@@ -89,25 +106,33 @@ Deno.serve(async (req: Request) => {
       "bank",
       "ussd",
       "qr",
-      "mobile_money",
       "bank_transfer",
+      "payattitude",
+      "mobile_money",
       "eft",
     ]);
-    const DEFAULT_CHANNELS = ["card", "bank", "ussd", "qr", "mobile_money", "bank_transfer"];
+    const DEFAULT_CHANNELS = ["card", "bank", "bank_transfer", "ussd", "qr", "payattitude"];
+    const paymentMode = String(body.payment_mode ?? metadata.payment_mode ?? "ALL_CHANNELS").trim().toUpperCase();
+    const cardUsageRequested = body.card_usage_enabled !== false && metadata.card_usage_enabled !== false;
     const rawChannels = Array.isArray(body.channels)
       ? body.channels
       : (Array.isArray(metadata.enabled_channels) ? metadata.enabled_channels : []);
     const sanitizedChannels = rawChannels
       .map((c: unknown) => String(c ?? "").trim().toLowerCase())
       .filter((c: string) => ALLOWED_CHANNELS.has(c));
-    const channels = Array.from(new Set(sanitizedChannels.length > 0 ? sanitizedChannels : DEFAULT_CHANNELS));
-    const paymentMode = String(body.payment_mode ?? metadata.payment_mode ?? "ALL_CHANNELS").trim().toUpperCase();
+    const baseChannels = sanitizedChannels.length > 0 ? sanitizedChannels : DEFAULT_CHANNELS;
+    // Guarantee Nigeria bank (OPay), bank_transfer, and ussd remain available whenever not in CARD_ONLY mode
+    const mergedChannels = paymentMode === "CARD_ONLY"
+      ? (cardUsageRequested ? ["card"] : ["bank", "bank_transfer", "ussd"])
+      : Array.from(new Set([...baseChannels, "bank", "bank_transfer", "ussd"]));
+    const channels = cardUsageRequested ? mergedChannels : mergedChannels.filter((c: string) => c !== "card");
 
     const initPayload: Record<string, unknown> = {
       amount: amountKobo,
       email,
       currency: "NGN",
-      channels,
+      // Omit restrictive `channels` on ALL_CHANNELS when cards are enabled so Paystack shows ALL dashboard-enabled channels (OPay, Bank, Transfer, USSD, Card, QR, Payattitude)
+      ...(paymentMode === "ALL_CHANNELS" && cardUsageRequested ? {} : { channels }),
       ...(reference ? { reference } : {}),
       callback_url: callbackUrl,
     };
@@ -208,6 +233,7 @@ Deno.serve(async (req: Request) => {
       odiya_commission_kobo: odiyaCommissionKobo,
       hosting_fee_kobo: hostingFeeKobo,
       partner_net_kobo: resolvedPartnerNetKobo,
+      customer_email: email,
       store_brand: "Odiya",
     };
 
@@ -230,31 +256,35 @@ Deno.serve(async (req: Request) => {
         const supabase = createClient(supabaseUrl, serviceRoleKey);
         const resolvedRef = paystackJson.data?.reference || reference;
         if (resolvedRef) {
-          await supabase.from("paystack_transactions").upsert(
-            {
-              reference: resolvedRef,
-              order_id: orderId || resolvedRef,
-              customer_phone: String(metadata.customer_phone ?? ""),
-              customer_name: String(metadata.customer_name ?? ""),
-              amount_kobo: amountKobo,
-              amount_naira: amountKobo / 100,
-              currency: "NGN",
-              status: "initialized",
-              authorization_url: String(paystackJson.data?.authorization_url ?? ""),
-              split_mode: resolvedSplitMode,
-              partner_id: partnerId,
-              partner_name: partnerName,
-              subaccount_code: resolvedSubaccount,
-              split_code: resolvedSplitCode,
-              odiya_share_kobo: resolvedOdiyaShareKobo,
-              odiya_commission_kobo: odiyaCommissionKobo,
-              hosting_fee_kobo: hostingFeeKobo,
-              partner_net_kobo: resolvedPartnerNetKobo,
-              split_breakdown_json: splitBreakdownJson,
-              verified_by: "paystack_init_edge",
-            },
+          const baseTxRow = {
+            reference: resolvedRef,
+            order_id: orderId || resolvedRef,
+            customer_phone: String(metadata.customer_phone ?? ""),
+            customer_name: String(metadata.customer_name ?? ""),
+            amount_kobo: amountKobo,
+            amount_naira: amountKobo / 100,
+            currency: "NGN",
+            status: "initialized",
+            authorization_url: String(paystackJson.data?.authorization_url ?? ""),
+            split_mode: resolvedSplitMode,
+            partner_id: partnerId,
+            partner_name: partnerName,
+            subaccount_code: resolvedSubaccount,
+            split_code: resolvedSplitCode,
+            odiya_share_kobo: resolvedOdiyaShareKobo,
+            odiya_commission_kobo: odiyaCommissionKobo,
+            hosting_fee_kobo: hostingFeeKobo,
+            partner_net_kobo: resolvedPartnerNetKobo,
+            split_breakdown_json: splitBreakdownJson,
+            verified_by: "paystack_init_edge",
+          };
+          const { error: upsertErr } = await supabase.from("paystack_transactions").upsert(
+            { ...baseTxRow, customer_email: email, payment_mode: paymentMode },
             { onConflict: "reference" },
           );
+          if (upsertErr) {
+            await supabase.from("paystack_transactions").upsert(baseTxRow, { onConflict: "reference" });
+          }
         }
       } catch (dbErr) {
         console.warn("Non-fatal paystack_transactions pre-log error:", dbErr);

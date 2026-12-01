@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -137,6 +138,8 @@ fun Product3DCard(
                     }
                 )
             }
+            .clip(RoundedCornerShape(20.dp))
+            .clipToBounds()
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
@@ -144,20 +147,21 @@ fun Product3DCard(
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // 3D Image Container with Badges
+        Column(modifier = Modifier.fillMaxWidth().clipToBounds()) {
+            // 3D Image Container with Badges — clipped strictly to prevent 1.05x/dragged layer spillover
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1.1f)
                     .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .clipToBounds()
+                    .background(Color.White)
                     .then(
                         if (isExpired || isShortDated) Modifier.border(
                             BorderStroke(2.5.dp, Color(0xFFDC2626)),
                             RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
                         ) else Modifier
                     )
-                    .background(Color.White)
             ) {
                 // Product Image with 3D offset
                 val pinnedImageRequest = ProductImageHelper.rememberImageRequest(
@@ -172,6 +176,7 @@ fun Product3DCard(
                     filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                     modifier = Modifier
                         .fillMaxSize()
+                        .clipToBounds()
                         .graphicsLayer {
                             scaleX = 1.05f
                             scaleY = 1.05f

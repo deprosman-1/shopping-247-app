@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -110,6 +111,7 @@ fun VariantPriceMatrixEditor(
     variantPrices: List<ProductVariantPrice>,
     onVariantPricesChanged: (List<ProductVariantPrice>) -> Unit,
     onSyncVariantCatalogOptions: (addedBrand: String, addedSize: String, addedColor: ProductColor) -> Unit = { _, _, _ -> },
+    resetKey: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -150,6 +152,15 @@ fun VariantPriceMatrixEditor(
         }
     }
 
+    LaunchedEffect(resetKey) {
+        if (resetKey > 0) {
+            entryBrand = ""
+            entrySize = ""
+            entryAmount = ""
+            entryColorName = selectedColors.firstOrNull()?.name ?: "Black"
+            entryImageUrl = ""
+        }
+    }
     LaunchedEffect(primaryBrand) {
         if (entryBrand.isBlank() && primaryBrand.isNotBlank()) {
             entryBrand = primaryBrand.trim()
@@ -560,6 +571,7 @@ fun VariantPriceMatrixEditor(
                                         modifier = Modifier
                                             .size(26.dp)
                                             .clip(RoundedCornerShape(6.dp))
+                                            .clipToBounds()
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))

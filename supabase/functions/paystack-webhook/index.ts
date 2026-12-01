@@ -163,31 +163,37 @@ Deno.serve(async (req: Request) => {
       orderId = String(existingTx?.order_id ?? "");
     }
 
-    await supabase.from("paystack_transactions").upsert(
-      {
-        reference,
-        order_id: orderId || reference,
-        customer_phone: String(data?.metadata?.customer_phone ?? data?.customer?.phone ?? ""),
-        customer_name: String(data?.metadata?.customer_name ?? ""),
-        amount_kobo: amountKobo,
-        amount_naira: amountNaira,
-        currency: String(data?.currency ?? "NGN"),
-        channel,
-        status: eventName === "charge.success" ? "success" : status,
-        split_mode: splitMode,
-        partner_id: partnerId,
-        partner_name: partnerName,
-        subaccount_code: subaccountCode,
-        split_code: splitCode,
-        odiya_share_kobo: odiyaShareKobo,
-        odiya_commission_kobo: odiyaCommissionKobo,
-        hosting_fee_kobo: hostingFeeKobo,
-        partner_net_kobo: partnerNetKobo,
-        paid_at: data?.paid_at ?? new Date().toISOString(),
-        verified_by: "paystack_webhook",
-      },
+    const txCustomerEmail = String(data?.metadata?.customer_email ?? data?.customer?.email ?? "");
+    const txPaymentMode = String(data?.metadata?.payment_mode ?? "ALL_CHANNELS");
+    const baseWebhookRow = {
+      reference,
+      order_id: orderId || reference,
+      customer_phone: String(data?.metadata?.customer_phone ?? data?.customer?.phone ?? ""),
+      customer_name: String(data?.metadata?.customer_name ?? ""),
+      amount_kobo: amountKobo,
+      amount_naira: amountNaira,
+      currency: String(data?.currency ?? "NGN"),
+      channel,
+      status: eventName === "charge.success" ? "success" : status,
+      split_mode: splitMode,
+      partner_id: partnerId,
+      partner_name: partnerName,
+      subaccount_code: subaccountCode,
+      split_code: splitCode,
+      odiya_share_kobo: odiyaShareKobo,
+      odiya_commission_kobo: odiyaCommissionKobo,
+      hosting_fee_kobo: hostingFeeKobo,
+      partner_net_kobo: partnerNetKobo,
+      paid_at: data?.paid_at ?? new Date().toISOString(),
+      verified_by: "paystack_webhook",
+    };
+    const { error: webhookUpsertErr } = await supabase.from("paystack_transactions").upsert(
+      { ...baseWebhookRow, customer_email: txCustomerEmail, payment_mode: txPaymentMode },
       { onConflict: "reference" },
     );
+    if (webhookUpsertErr) {
+      await supabase.from("paystack_transactions").upsert(baseWebhookRow, { onConflict: "reference" });
+    }
 
     if (eventName === "charge.success" && orderId && purpose !== "PARTNER_HOSTING_FEE") {
       const nowMs = Date.now();

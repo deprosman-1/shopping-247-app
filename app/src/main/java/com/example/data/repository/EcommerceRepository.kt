@@ -571,7 +571,10 @@ class EcommerceRepository(
                         id = finalOrder.customerId,
                         fullName = finalOrder.customerName.ifBlank { "Valued Customer" },
                         email = finalOrder.customerEmail.ifBlank {
-                            "cust_${finalOrder.customerPhone.filter { it.isDigit() }.ifBlank { finalOrder.customerId.take(6) }}@odiya.local"
+                            com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail(
+                                customerPhone = finalOrder.customerPhone,
+                                referenceOrFallback = finalOrder.customerId
+                            )
                         },
                         phoneNumber = finalOrder.customerPhone,
                         deliveryAddress = finalOrder.deliveryAddress
@@ -807,12 +810,12 @@ class EcommerceRepository(
         val phoneKey = normalizePhoneKey(customerPhone)
         val cleanEmail = customerEmail.trim().lowercase()
         val hasCustomerIdentity = customerId.isNotBlank() || phoneKey.isNotBlank() ||
-            (cleanEmail.isNotBlank() && !cleanEmail.endsWith("@247shopping.local") && !cleanEmail.endsWith("@ozich.local") && !cleanEmail.endsWith("@odiya.local"))
+            (cleanEmail.isNotBlank() && !cleanEmail.endsWith("@247shopping.local") && !cleanEmail.endsWith("@ozich.local") && !cleanEmail.endsWith("@odiya.local") && cleanEmail != "customer.guest@odiya.store")
         if (!hasCustomerIdentity) return localOrders
         return localOrders.filter { ord ->
             (customerId.isNotBlank() && ord.customerId == customerId) ||
                 (phoneKey.isNotBlank() && normalizePhoneKey(ord.customerPhone) == phoneKey) ||
-                (cleanEmail.isNotBlank() && !cleanEmail.endsWith("@247shopping.local") && !cleanEmail.endsWith("@ozich.local") && !cleanEmail.endsWith("@odiya.local") && ord.customerEmail.trim().lowercase() == cleanEmail)
+                (cleanEmail.isNotBlank() && !cleanEmail.endsWith("@247shopping.local") && !cleanEmail.endsWith("@ozich.local") && !cleanEmail.endsWith("@odiya.local") && cleanEmail != "customer.guest@odiya.store" && ord.customerEmail.trim().lowercase() == cleanEmail)
         }
     }
 
@@ -1175,7 +1178,10 @@ class EcommerceRepository(
                 if (!matchesExisting && (ord.customerName.isNotBlank() || ord.customerPhone.isNotBlank())) {
                     val synthId = ord.customerId.ifBlank { "cust-${ord.orderId}" }
                     val synthEmail = ord.customerEmail.ifBlank {
-                        "cust_${ord.customerPhone.filter { it.isDigit() }.ifBlank { synthId.take(6) }}@odiya.local"
+                        com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail(
+                            customerPhone = ord.customerPhone,
+                            referenceOrFallback = synthId
+                        )
                     }
                     val synthEntity = CustomerEntity(
                         id = synthId,
@@ -1252,7 +1258,12 @@ class EcommerceRepository(
             if (existing != null) {
                 return@withContext Result.failure(Exception("An account with this phone number already exists. Please use Sign In instead."))
             }
-            val effectiveEmail = email.ifBlank { "cust_${cleanPhone.filter { it.isDigit() }.ifBlank { UUID.randomUUID().toString().take(6) }}@odiya.local" }
+            val effectiveEmail = email.ifBlank {
+                com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail(
+                    customerPhone = cleanPhone,
+                    referenceOrFallback = UUID.randomUUID().toString()
+                )
+            }
             val hashedPassword = SecurityUtils.hashPassword(password)
             val customer = Customer(
                 id = UUID.randomUUID().toString(),

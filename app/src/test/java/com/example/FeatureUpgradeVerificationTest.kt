@@ -1792,4 +1792,201 @@ class FeatureUpgradeVerificationTest {
         composeRule.onNodeWithText("Merchant Payment Receipt Automatically Pasted", substring = true)
             .assertIsDisplayed()
     }
+
+    @Test
+    fun paystackCardConfiguration_andCallbackSanitization_blocksSupabaseRedirect() {
+        assertEquals(
+            "depros://paystack-callback",
+            com.example.data.remote.PaystackGatewayService.sanitizeAndroidCallbackUrl(
+                "https://xyzcompany.supabase.co/functions/v1/paystack-webhook"
+            )
+        )
+        assertEquals(
+            "depros://paystack-callback",
+            com.example.data.remote.PaystackGatewayService.sanitizeAndroidCallbackUrl(
+                "https://supabase.com/dashboard/project/abc"
+            )
+        )
+        assertEquals(
+            "depros://paystack-callback",
+            com.example.data.remote.PaystackGatewayService.sanitizeAndroidCallbackUrl("")
+        )
+        assertEquals(
+            "depros://paystack-callback",
+            com.example.data.remote.PaystackGatewayService.sanitizeAndroidCallbackUrl("depros://paystack-callback")
+        )
+
+        val cardOnlyChannels = viewModel.paystackGateway.resolvePaystackChannels(
+            channelMode = com.example.data.model.PaystackPaymentChannelMode.CARD_ONLY,
+            cardPaymentEnabled = true,
+            preferredChannelsCsv = "card,bank,ussd,bank_transfer"
+        )
+        assertEquals(listOf("card"), cardOnlyChannels)
+
+        val cardAndTransferChannels = viewModel.paystackGateway.resolvePaystackChannels(
+            channelMode = com.example.data.model.PaystackPaymentChannelMode.CARD_AND_TRANSFER,
+            cardPaymentEnabled = true,
+            preferredChannelsCsv = "card,bank,ussd,bank_transfer"
+        )
+        assertEquals(listOf("card", "bank_transfer", "bank"), cardAndTransferChannels)
+
+        val allChannels = viewModel.paystackGateway.resolvePaystackChannels(
+            channelMode = com.example.data.model.PaystackPaymentChannelMode.ALL_CHANNELS,
+            cardPaymentEnabled = true,
+            preferredChannelsCsv = "bank,ussd"
+        )
+        assertTrue(allChannels.containsAll(listOf("card", "bank", "bank_transfer", "ussd", "qr")))
+        val sqlSchema = com.example.data.remote.SupabaseSyncService().generateSupabaseSqlSchema()
+        assertTrue(sqlSchema.contains("card,bank,bank_transfer,ussd,qr,payattitude"))
+        assertTrue(sqlSchema.contains("customer_email TEXT DEFAULT ''"))
+        assertTrue(sqlSchema.contains("payment_mode TEXT DEFAULT 'ALL_CHANNELS'"))
+
+        viewModel.updateStoreProfile(
+            viewModel.storeProfile.value.copy(
+                paystackCallbackUrl = "https://demo.supabase.co/auth/v1/callback",
+                paystackCardPaymentEnabled = true,
+                paystackAcceptedCardBrands = "Mastercard, Verve, Visa"
+            ),
+            syncToCloud = false
+        )
+        assertEquals("depros://paystack-callback", viewModel.storeProfile.value.paystackCallbackUrl)
+        assertTrue(viewModel.storeProfile.value.paystackCardPaymentEnabled)
+        assertEquals("Mastercard, Verve, Visa", viewModel.storeProfile.value.paystackAcceptedCardBrands)
+
+        assertEquals(
+            "customer.07012345678@odiya.store",
+            com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail("07012345678")
+        )
+        assertEquals(
+            "customer.07012345678@odiya.store",
+            com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail("+234 701 234 5678")
+        )
+        assertEquals(
+            "customer.07012345678@odiya.store",
+            viewModel.paystackGateway.buildCustomerReceiptEmail(
+                customerPhone = "07012345678",
+                supportEmail = "orders@odiya.store",
+                reference = "PSKODY-123"
+            )
+        )
+    }
+
+    @Test
+    fun opayMoniepointPalmpay_pdfAndWordReceipts_autoPasteIntoCheckoutEvenAfterPriorPaystackOrder() {
+        runBlocking {
+            val sampleProduct = viewModel.allProducts.value.first()
+            viewModel.addToCart(sampleProduct) { _, _ -> }
+            viewModel.saveCustomerDeliveryInfo("Chidi Okeke", "08033445566", "22 Allen Avenue, Ikeja, Lagos")
+            pumpLooper(5)
+
+            // Seed a prior Paystack order + active paystackCheckoutState before the customer switches to OPay/Moniepoint/PalmPay
+            viewModel.initiatePaystackCheckout(
+                customerName = "Chidi Okeke",
+                customerPhone = "08033445566",
+                deliveryAddress = "22 Allen Avenue, Ikeja, Lagos",
+                senderName = "Chidi Okeke",
+                deliveryConditionTitle = "Standard Delivery",
+                deliveryFeeAmount = 2500.0,
+                paymentChannelMode = com.example.data.model.PaystackPaymentChannelMode.CARD_ONLY,
+                onReadyToOpenUrl = { _, _, _ -> },
+                onFailure = {}
+            )
+            pumpLooper(6)
+        }
+
+        // Verify all 3 merchant banks (PalmPay PDF, Moniepoint Word, OPay PDF) paste cleanly into Checkout upload box even when paystackCheckoutState had an order
+        val combinations = listOf(
+            Triple(PaymentMethod.PALMPAY, "PDF", "${PaymentMethod.PALMPAY.title} (PDF)"),
+            Triple(PaymentMethod.PALMPAY, "WORD", "${PaymentMethod.PALMPAY.title} (WORD)"),
+            Triple(PaymentMethod.MONIEPOINT, "PDF", "${PaymentMethod.MONIEPOINT.title} (PDF)"),
+            Triple(PaymentMethod.OPAY, "WORD", "${PaymentMethod.OPAY.title} (WORD)")
+        )
+
+        runBlocking {
+            combinations.forEachIndexed { idx, (method, fmt, expectedLabel) ->
+                var callbackOk = false
+                viewModel.generateAndAttachMerchantPortalReceipt(
+                    context = app,
+                    format = fmt,
+                    paymentMethod = method,
+                    accountNumber = "9012345678",
+                    accountName = "ODIYA STORE",
+                    customerName = "Chidi Okeke",
+                    customerPhone = "08033445566",
+                    deliveryAddress = "22 Allen Avenue, Ikeja, Lagos",
+                    payableAmount = 25000.0,
+                    senderName = "Chidi Okeke",
+                    paymentReference = "MCH-${method.name}-$idx"
+                ) { ok, _ -> callbackOk = ok }
+                repeat(30) {
+                    if (callbackOk && viewModel.pendingSharedReceipt.value?.sourceAppLabel == expectedLabel) return@repeat
+                    pumpLooper(4)
+                }
+                assertTrue("Expected $expectedLabel callback success", callbackOk)
+                assertEquals(expectedLabel, viewModel.pendingSharedReceipt.value?.sourceAppLabel)
+                assertEquals(method, viewModel.pendingSharedReceipt.value?.detectedPaymentMethod)
+                assertEquals("", viewModel.paystackCheckoutState.value.orderId)
+                assertTrue(viewModel.pendingSharedReceipt.value?.receiptUri?.startsWith("file://") == true)
+            }
+        }
+    }
+
+    @Test
+    fun checkoutAndHelpSupport_displayOfficialPaymentAccountsPaystackAndCardPrivacyPolicy() {
+        runBlocking {
+            val sampleProduct = viewModel.allProducts.value.first()
+            viewModel.addToCart(sampleProduct) { _, _ -> }
+            viewModel.saveCustomerDeliveryInfo("Amaka Obi", "08011223344", "5 Adeola Odeku, Lagos")
+            pumpLooper(5)
+        }
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                com.example.ui.screens.CheckoutScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Proceed with Delivery", substring = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("checkout_merchant_instruction_card")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("PAYSTACK, OPAY, MONIEPOINT & PALMPAY", substring = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_paystack_card")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("paystack_channel_chip_card_only")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Pay by Card via Paystack", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun helpSupport_privacyPolicyDisclosesPaystackCardUsage() {
+        composeRule.setContent {
+            MyApplicationTheme {
+                HelpSupportScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Privacy & Terms", substring = true).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Card & Gateway Payments via Paystack", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Mastercard, Verve, Visa", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
 }
+

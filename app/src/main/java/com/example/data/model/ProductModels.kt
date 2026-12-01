@@ -440,10 +440,10 @@ enum class PaystackPaymentChannelMode(
     val summary: String
 ) {
     ALL_CHANNELS(
-        label = "All Paystack Channels (Card • Transfer • USSD)",
+        label = "All Paystack Channels (Card • OPay/Bank • Transfer • USSD)",
         shortTitle = "All Paystack Modes",
-        channels = listOf("card", "bank", "ussd", "qr", "mobile_money", "bank_transfer"),
-        summary = "Debit/Credit Cards (Mastercard, Verve, Visa), Bank Transfer, USSD & OPay"
+        channels = listOf("card", "bank", "bank_transfer", "ussd", "qr", "payattitude"),
+        summary = "Debit/Credit Cards (Mastercard, Verve, Visa), Pay with OPay / Bank, Transfer, USSD & QR"
     ),
     CARD_ONLY(
         label = "Debit / Credit Card via Paystack",
@@ -452,10 +452,10 @@ enum class PaystackPaymentChannelMode(
         summary = "Direct Mastercard, Verve & Visa payment secured by Paystack 3D-Secure"
     ),
     CARD_AND_TRANSFER(
-        label = "Card + Instant Bank Transfer",
-        shortTitle = "Card + Bank Transfer",
+        label = "Card + Bank / OPay + Transfer",
+        shortTitle = "Card + Transfer/OPay",
         channels = listOf("card", "bank_transfer", "bank"),
-        summary = "Debit/Credit Cards (Mastercard, Verve, Visa) and Instant Bank Transfer"
+        summary = "Debit/Credit Cards (Mastercard, Verve, Visa), Bank Transfer and OPay / Bank"
     )
 }
 
@@ -490,7 +490,7 @@ data class StoreProfileConfig(
     val paystackEdgeFunctionBaseUrl: String = "",
     val paystackCardPaymentEnabled: Boolean = true,
     val paystackAcceptedCardBrands: String = "Mastercard, Verve, Visa",
-    val paystackPreferredChannels: String = "card,bank,ussd,qr,mobile_money,bank_transfer",
+    val paystackPreferredChannels: String = "card,bank,bank_transfer,ussd,qr,payattitude",
     val updatedAt: Long = 0L
 )
 

@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -467,10 +469,12 @@ fun QuickEditProductDialog(
                                     title = title
                                 ),
                                 contentDescription = "Uploaded Image Preview",
+                                contentScale = ContentScale.Crop,
                                 filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                                 modifier = Modifier
                                     .size(60.dp)
                                     .clip(RoundedCornerShape(8.dp))
+                                    .clipToBounds()
                                     .background(Color.White)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
@@ -520,7 +524,12 @@ fun QuickEditProductDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             galleryUrls.forEach { gUrl ->
-                                Box(modifier = Modifier.size(64.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clipToBounds()
+                                ) {
                                     AsyncImage(
                                         model = ProductImageHelper.buildImageRequest(
                                             context = context,
@@ -529,9 +538,11 @@ fun QuickEditProductDialog(
                                             title = title
                                         ),
                                         contentDescription = "Extra gallery photo",
+                                        contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .clip(RoundedCornerShape(8.dp))
+                                            .clipToBounds()
                                             .background(Color.White)
                                     )
                                     IconButton(

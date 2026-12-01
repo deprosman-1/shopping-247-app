@@ -159,6 +159,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -166,6 +167,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
@@ -2911,6 +2913,7 @@ private fun ProductManagementTab(
     var variantPrices by remember { mutableStateOf<List<com.example.data.model.ProductVariantPrice>>(emptyList()) }
     var model3dType by remember { mutableStateOf("SNEAKER") }
     var description by remember { mutableStateOf("") }
+    var formResetNonce by remember { mutableIntStateOf(0) }
 
     var adminSearchQuery by remember { mutableStateOf("") }
     var activeAdminSubView by remember { mutableStateOf(requestedSubView) } // "CATALOG", "ALERTS", "ADD_FORM"
@@ -2957,27 +2960,30 @@ private fun ProductManagementTab(
         galleryUrls = emptyList()
         variantPrices = emptyList()
         description = ""
+        formResetNonce += 1
     }
 
     if (quickEditProduct != null) {
-        QuickEditProductDialog(
-            product = quickEditProduct!!,
-            onDismiss = { quickEditProduct = null },
-            onSave = { updated ->
-                viewModel.saveProductFromAdminWithStatus(updated) { syncedToCloud, cloudErr ->
-                    val msg = when {
-                        syncedToCloud && cloudErr.isNullOrBlank() ->
-                            "✅ Saved & uploaded photo for '${updated.title}' to Supabase Cloud!"
-                        syncedToCloud && !cloudErr.isNullOrBlank() ->
-                            "⚠️ Synced '${updated.title}' text, but $cloudErr"
-                        else ->
-                            "⚠️ Saved '${updated.title}' locally (${cloudErr ?: "Link Supabase to sync"})"
+        key(quickEditProduct!!.id) {
+            QuickEditProductDialog(
+                product = quickEditProduct!!,
+                onDismiss = { quickEditProduct = null },
+                onSave = { updated ->
+                    viewModel.saveProductFromAdminWithStatus(updated) { syncedToCloud, cloudErr ->
+                        val msg = when {
+                            syncedToCloud && cloudErr.isNullOrBlank() ->
+                                "✅ Saved & uploaded photo for '${updated.title}' to Supabase Cloud!"
+                            syncedToCloud && !cloudErr.isNullOrBlank() ->
+                                "⚠️ Synced '${updated.title}' text, but $cloudErr"
+                            else ->
+                                "⚠️ Saved '${updated.title}' locally (${cloudErr ?: "Link Supabase to sync"})"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     }
-                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    quickEditProduct = null
                 }
-                quickEditProduct = null
-            }
-        )
+            )
+        }
     }
 
     LazyColumn(
@@ -3414,6 +3420,7 @@ private fun ProductManagementTab(
                         selectedColors = selectedColors,
                         basePriceText = basePrice,
                         variantPrices = variantPrices,
+                        resetKey = formResetNonce,
                         onVariantPricesChanged = { variantPrices = it },
                         onSyncVariantCatalogOptions = { addedBrand, addedSize, addedColor ->
                             if (brand.isBlank()) brand = addedBrand
@@ -3862,9 +3869,11 @@ private fun ProductManagementTab(
                                     title = title
                                 ),
                                 contentDescription = "Uploaded Image Preview",
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(64.dp)
                                     .clip(RoundedCornerShape(8.dp))
+                                    .clipToBounds()
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
@@ -3922,7 +3931,12 @@ private fun ProductManagementTab(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             items(galleryUrls) { extraUrl ->
-                                Box(modifier = Modifier.size(64.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clipToBounds()
+                                ) {
                                     AsyncImage(
                                         model = ProductImageHelper.buildImageRequest(
                                             context = context,
@@ -3935,6 +3949,7 @@ private fun ProductManagementTab(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .clip(RoundedCornerShape(8.dp))
+                                            .clipToBounds()
                                             .background(Color.White)
                                     )
                                     Surface(
@@ -4338,8 +4353,9 @@ private fun ProductManagementTab(
                                         Box(
                                             modifier = Modifier
                                                 .size(60.dp)
-                                                .border(BorderStroke(2.5.dp, Color(0xFFDC2626)), RoundedCornerShape(10.dp))
                                                 .clip(RoundedCornerShape(10.dp))
+                                                .clipToBounds()
+                                                .border(BorderStroke(2.5.dp, Color(0xFFDC2626)), RoundedCornerShape(10.dp))
                                         ) {
                                             AsyncImage(
                                                 model = ProductImageHelper.buildImageRequest(
@@ -4424,8 +4440,9 @@ private fun ProductManagementTab(
                                         Box(
                                             modifier = Modifier
                                                 .size(60.dp)
-                                                .border(BorderStroke(2.5.dp, Color(0xFFDC2626)), RoundedCornerShape(10.dp))
                                                 .clip(RoundedCornerShape(10.dp))
+                                                .clipToBounds()
+                                                .border(BorderStroke(2.5.dp, Color(0xFFDC2626)), RoundedCornerShape(10.dp))
                                         ) {
                                             AsyncImage(
                                                 model = ProductImageHelper.buildImageRequest(
@@ -4511,6 +4528,7 @@ private fun ProductManagementTab(
                                                 modifier = Modifier
                                                     .size(50.dp)
                                                     .clip(RoundedCornerShape(8.dp))
+                                                    .clipToBounds()
                                             )
 
                                             Spacer(modifier = Modifier.width(10.dp))
@@ -5136,11 +5154,12 @@ private fun AdminProductItemCard(
                 Box(
                     modifier = Modifier
                         .size(68.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clipToBounds()
                         .border(
                             border = if (isDanger || isPhotoMissingOrExpired) BorderStroke(2.5.dp, alertRedColor) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             shape = RoundedCornerShape(12.dp)
                         )
-                        .clip(RoundedCornerShape(12.dp))
                 ) {
                     AsyncImage(
                         model = ProductImageHelper.buildImageRequest(
@@ -8727,7 +8746,7 @@ private fun SupabaseCloudTab(
                     fontSize = 14.sp
                 )
                 Text(
-                    text = "Keep your Paystack Secret Key (sk_live_...) strictly inside Supabase Edge Function Secrets — NEVER put it in the APK. Deploy 'paystack-init', 'paystack-verify', and 'paystack-webhook' using the snippet below.",
+                    text = "Keep your Paystack Secret Key (sk_live_... or sk_test_...) strictly inside Supabase Edge Function Secrets — NEVER put it in the APK. Debit/Credit Card usage (${storeProfile.paystackAcceptedCardBrands}) is enabled via Paystack channels and returns directly to ODIYA Checkout without landing on Supabase. Deploy 'paystack-init', 'paystack-verify', and 'paystack-webhook' using the snippet below.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -9198,11 +9217,18 @@ private fun SalesAnalyticsTab(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     AsyncImage(
-                                        model = item.imageUrl,
+                                        model = ProductImageHelper.buildImageRequest(
+                                            context = LocalContext.current,
+                                            imageUrl = item.imageUrl,
+                                            category = item.category,
+                                            title = item.title
+                                        ),
                                         contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .size(50.dp)
                                             .clip(RoundedCornerShape(8.dp))
+                                            .clipToBounds()
                                             .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
                                     )
 
@@ -12072,6 +12098,9 @@ private fun AdminSecuritySettingsTab(
     var extraBankHolderInput by remember(storeProfile.extraBankAccountName) { mutableStateOf(storeProfile.extraBankAccountName) }
     var paystackPublicKeyInput by remember(storeProfile.paystackPublicKey) { mutableStateOf(storeProfile.paystackPublicKey) }
     var paystackEdgeUrlInput by remember(storeProfile.paystackEdgeFunctionBaseUrl) { mutableStateOf(storeProfile.paystackEdgeFunctionBaseUrl) }
+    var paystackCardEnabledInput by remember(storeProfile.paystackCardPaymentEnabled) { mutableStateOf(storeProfile.paystackCardPaymentEnabled) }
+    var paystackCardBrandsInput by remember(storeProfile.paystackAcceptedCardBrands) { mutableStateOf(storeProfile.paystackAcceptedCardBrands) }
+    var paystackChannelsInput by remember(storeProfile.paystackPreferredChannels) { mutableStateOf(storeProfile.paystackPreferredChannels) }
 
     val installedApkInfo = remember(viewModel) { viewModel.getInstalledAppVersion() }
     var apkDownloadUrlInput by remember(storeProfile.apkDownloadUrl) {
@@ -12398,6 +12427,58 @@ private fun AdminSecuritySettingsTab(
                         modifier = Modifier.fillMaxWidth().testTag("admin_paystack_edge_url_input")
                     )
 
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = PaystackTeal.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Enable Debit / Credit Card Usage via Paystack",
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.sp,
+                                        color = PaystackTeal
+                                    )
+                                    Text(
+                                        text = "Allows customers to select Card Only, Card + Transfer, or All Channels securely via Paystack.",
+                                        fontSize = 10.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = paystackCardEnabledInput,
+                                    onCheckedChange = { paystackCardEnabledInput = it },
+                                    modifier = Modifier.testTag("admin_paystack_card_enabled_switch")
+                                )
+                            }
+                            OutlinedTextField(
+                                value = paystackCardBrandsInput,
+                                onValueChange = { paystackCardBrandsInput = it },
+                                label = { Text("Accepted Card Brands") },
+                                placeholder = { Text("Mastercard, Verve, Visa") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("admin_paystack_card_brands_input")
+                            )
+                            OutlinedTextField(
+                                value = paystackChannelsInput,
+                                onValueChange = { paystackChannelsInput = it },
+                                label = { Text("Paystack Payment Channels") },
+                                placeholder = { Text("card,bank,ussd,qr,mobile_money,bank_transfer") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("admin_paystack_channels_input")
+                            )
+                        }
+                    }
+
                     val resolvedWebhookBase = remember(paystackEdgeUrlInput, viewModel.supabaseConfigState.collectAsState().value.url) {
                         val customBase = paystackEdgeUrlInput.trim().trimEnd('/')
                         val sbBase = viewModel.repository.supabaseSync.cleanUrl(
@@ -12479,8 +12560,13 @@ private fun AdminSecuritySettingsTab(
                                     maintenanceMessage = storeProfile.maintenanceMessage,
                                     maintenanceStartedAt = storeProfile.maintenanceStartedAt,
                                     paystackPublicKey = paystackPublicKeyInput.trim(),
-                                    paystackCallbackUrl = storeProfile.paystackCallbackUrl,
-                                    paystackEdgeFunctionBaseUrl = paystackEdgeUrlInput.trim()
+                                    paystackCallbackUrl = com.example.data.remote.PaystackGatewayService.sanitizeAndroidCallbackUrl(
+                                        storeProfile.paystackCallbackUrl
+                                    ),
+                                    paystackEdgeFunctionBaseUrl = paystackEdgeUrlInput.trim(),
+                                    paystackCardPaymentEnabled = paystackCardEnabledInput,
+                                    paystackAcceptedCardBrands = paystackCardBrandsInput.trim().ifBlank { "Mastercard, Verve, Visa" },
+                                    paystackPreferredChannels = paystackChannelsInput.trim().ifBlank { "card,bank,bank_transfer,ussd,qr,payattitude" }
                                 )
                             )
                             Toast.makeText(

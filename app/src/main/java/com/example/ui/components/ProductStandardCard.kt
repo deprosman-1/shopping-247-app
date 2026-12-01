@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -185,6 +186,8 @@ fun ProductStandardCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .clip(CardShape16)
+            .clipToBounds()
             .testTag("standard_product_card_${product.id}")
             .clickable(onClick = onClick),
         shape = CardShape16,
@@ -203,14 +206,17 @@ fun ProductStandardCard(
         elevation = CardDefaults.cardElevation(defaultElevation = if (isExpired || isShortDated || effectiveDiscount > 0) 4.dp else 2.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .clipToBounds()
         ) {
-            // TOP: Product Image Box - Clean crystal-clear white backdrop (no green tint), Red border if expired/short-dated
+            // TOP: Product Image Box - Clean crystal-clear white backdrop, strict clipToBounds so images never spill into neighboring boxes
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1.15f)
                     .clip(ImageTopShape16)
+                    .clipToBounds()
                     .background(Color.White)
                     .then(
                         if (isExpired || isShortDated) Modifier.border(
@@ -232,7 +238,10 @@ fun ProductStandardCard(
                     colorFilter = if (isTintSimulated) {
                         ColorFilter.tint(previewColorHex.copy(alpha = 0.24f), BlendMode.SrcAtop)
                     } else null,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(ImageTopShape16)
+                        .clipToBounds()
                 )
 
                 // EXPIRED OR SHORT-DATED RED ALERT BADGE OVER IMAGE

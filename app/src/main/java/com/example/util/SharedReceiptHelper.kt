@@ -564,18 +564,114 @@ object SharedReceiptHelper {
     }
 
     private fun extractPdfFallbackText(bytes: ByteArray): String {
-        val raw = String(bytes, 0, minOf(bytes.size, 65536), Charsets.ISO_8859_1)
-        val parenStrings = Regex("""\(([^()\\]{3,140})\)""")
-            .findAll(raw)
-            .map { it.groupValues[1].trim() }
-            .filter { token -> token.count { it.isLetterOrDigit() } >= 2 }
-            .distinct()
-            .take(50)
-            .toList()
-        return if (parenStrings.isNotEmpty()) {
-            parenStrings.joinToString("\n")
+        val raw = String(bytes, 0, minOf(bytes.size, 131072), Charsets.ISO_8859_1)
+        val collectedStrings = mutableListOf<String>()
+        val parenRegex = Regex("""\(([^()\\]{2,140})\)""")
+        val tjHexRegex = Regex("""<([0-9A-Fa-f]{4,240})>\s*Tj""")
+
+        fun collectFromPdfChunk(text: String) {
+            parenRegex.findAll(text).forEach { m ->
+                val cleaned = m.groupValues[1].trim()
+                if (cleaned.count { it.isLetterOrDigit() } >= 2) {
+                    collectedStrings.add(cleaned)
+                }
+            }
+            tjHexRegex.findAll(text).forEach { m ->
+                val hex = m.groupValues[1]
+                val decoded = buildString {
+                    var i = 0
+                    while (i + 1 < hex.length) {
+                        val b = hex.substring(i, i + 2).toIntOrNull(16) ?: 0
+                        if (b in 32..126) append(b.toChar())
+                        i += 2
+                    }
+                }.trim()
+                if (decoded.count { it.isLetterOrDigit() } >= 2) {
+                    collectedStrings.add(decoded)
+                }
+            }
+            Regex("""[A-Za-z0-9₦#@.,:/\-_+() ]{6,}""").findAll(text).forEach { m ->
+                val token = m.value.trim()
+                if (token.contains("opay", true) ||
+                    token.contains("moniepoint", true) ||
+                    token.contains("palmpay", true) ||
+                    token.contains("paystack", true) ||
+                    token.contains("sender", true) ||
+                    token.contains("session", true) ||
+                    token.contains("reference", true) ||
+                    token.contains("odiya", true)
+                ) {
+                    collectedStrings.add(token)
+                }
+            }
+        }
+
+        collectFromPdfChunk(raw)
+
+        // Also inflate compressed PDF FlateDecode streams (e.g., Android PdfDocument or OPay/Moniepoint/PalmPay PDFs)
+        var searchFrom = 0
+        var inflatedCount = 0
+        while (inflatedCount < 6) {
+            val streamIdx = raw.indexOf("stream", startIndex = searchFrom)
+            if (streamIdx < 0) break
+            var dataStart = streamIdx + 6
+            if (dataStart < bytes.size && bytes[dataStart] == '\r'.code.toByte()) dataStart++
+            if (dataStart < bytes.size && bytes[dataStart] == '\n'.code.toByte()) dataStart++
+            val endIdx = raw.indexOf("endstream", startIndex = dataStart)
+            if (endIdx <= dataStart) break
+            val sliceLen = minOf(endIdx - dataStart, 131072)
+            if (sliceLen > 8) {
+                val compressed = bytes.copyOfRange(dataStart, dataStart + sliceLen)
+                val inflater = java.util.zip.Inflater()
+                try {
+                    inflater.setInput(compressed)
+                    val outBuf = ByteArray(4096)
+                    val bos = java.io.ByteArrayOutputStream()
+                    var totalOut = 0
+                    while (!inflater.finished() && totalOut < 65536) {
+                        val n = inflater.inflate(outBuf)
+                        if (n <= 0) break
+                        bos.write(outBuf, 0, n)
+                        totalOut += n
+                    }
+                    if (bos.size() > 0) {
+                        collectFromPdfChunk(bos.toString(Charsets.ISO_8859_1.name()))
+                        inflatedCount++
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    inflater.end()
+                }
+            }
+            searchFrom = endIdx + 9
+        }
+
+        val distinctTokens = collectedStrings.distinct().take(60)
+        return if (distinctTokens.isNotEmpty()) {
+            distinctTokens.joinToString("\n")
         } else {
             "PDF Payment Receipt Document Attached"
+        }
+    }
+
+    private fun readPersistedReceiptSidecarText(context: Context, imageFile: File): String {
+        return try {
+            val metaDir = File(context.cacheDir, "shared_receipt_meta")
+            val metaFile = File(metaDir, "${imageFile.name}.txt")
+            if (metaFile.exists()) metaFile.readText(Charsets.UTF_8) else ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun writePersistedReceiptSidecarText(context: Context, imageUri: Uri?, summary: String) {
+        if (imageUri == null || summary.isBlank()) return
+        try {
+            val path = imageUri.path ?: return
+            val imageFile = File(path)
+            val metaDir = File(context.cacheDir, "shared_receipt_meta").apply { mkdirs() }
+            File(metaDir, "${imageFile.name}.txt").writeText(summary.take(1800), Charsets.UTF_8)
+        } catch (_: Exception) {
         }
     }
 
@@ -614,12 +710,22 @@ object SharedReceiptHelper {
                     existingFile.parentFile?.canonicalPath == expectedDir.canonicalPath &&
                     isImageFile
                 if (alreadyPersisted) {
-                    val parsed = parseReceiptShareText(extraText, subject)
+                    val sidecarText = readPersistedReceiptSidecarText(context, existingFile!!)
+                    val mergedExistingText = listOf(extraText.trim(), sidecarText.trim())
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString("\n")
+                    val parsed = parseReceiptShareText(mergedExistingText, subject)
+                    val restoredFormat = when {
+                        existingFile.name.contains("_pdf_") -> "PDF"
+                        mergedExistingText.contains("word", ignoreCase = true) -> "WORD"
+                        else -> "IMAGE"
+                    }
                     return CapturedReceiptAsset(
                         displayImageUri = sourceUri,
                         parsedText = parsed,
-                        sourceFormat = "IMAGE",
-                        extractedSummary = extraText.trim()
+                        sourceFormat = restoredFormat,
+                        extractedSummary = mergedExistingText
                     )
                 }
             }
@@ -707,6 +813,8 @@ object SharedReceiptHelper {
                     )
                 } ?: return null
 
+                writePersistedReceiptSidecarText(context, finalUri, combinedText)
+
                 return CapturedReceiptAsset(
                     displayImageUri = finalUri,
                     parsedText = parsed,
@@ -730,6 +838,8 @@ object SharedReceiptHelper {
                     fallbackMethodTitle = wordHeaderTitle
                 ) ?: return null
 
+                writePersistedReceiptSidecarText(context, renderedUri, combinedText)
+
                 return CapturedReceiptAsset(
                     displayImageUri = renderedUri,
                     parsedText = parsed,
@@ -743,9 +853,12 @@ object SharedReceiptHelper {
                 fos.write(bytes)
             }
             if (!outFile.exists() || outFile.length() <= 0L) return null
+            val imageUri = Uri.fromFile(outFile)
+            val combinedImgText = listOf(subject, extraText).filter { it.isNotBlank() }.joinToString("\n")
+            writePersistedReceiptSidecarText(context, imageUri, combinedImgText)
             val parsed = parseReceiptShareText(extraText, subject)
             CapturedReceiptAsset(
-                displayImageUri = Uri.fromFile(outFile),
+                displayImageUri = imageUri,
                 parsedText = parsed,
                 sourceFormat = "IMAGE",
                 extractedSummary = extraText.trim()
