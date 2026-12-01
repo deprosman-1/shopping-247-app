@@ -1293,8 +1293,15 @@ class SupabaseSyncService(
                 paystack_public_key TEXT DEFAULT '',
                 paystack_callback_url TEXT DEFAULT 'depros://paystack-callback',
                 paystack_edge_function_base_url TEXT DEFAULT '',
+                paystack_card_payment_enabled BOOLEAN DEFAULT TRUE,
+                paystack_accepted_card_brands TEXT DEFAULT 'Mastercard, Verve, Visa',
+                paystack_preferred_channels TEXT DEFAULT 'card,bank,ussd,qr,mobile_money,bank_transfer',
                 updated_at BIGINT DEFAULT 0
             );
+
+            ALTER TABLE public.store_profile ADD COLUMN IF NOT EXISTS paystack_card_payment_enabled BOOLEAN DEFAULT TRUE;
+            ALTER TABLE public.store_profile ADD COLUMN IF NOT EXISTS paystack_accepted_card_brands TEXT DEFAULT 'Mastercard, Verve, Visa';
+            ALTER TABLE public.store_profile ADD COLUMN IF NOT EXISTS paystack_preferred_channels TEXT DEFAULT 'card,bank,ussd,qr,mobile_money,bank_transfer';
 
             CREATE TABLE IF NOT EXISTS public.forwarded_receipts (
                 id TEXT PRIMARY KEY,
@@ -2993,6 +3000,9 @@ class SupabaseSyncService(
             put("paystack_public_key", safePublicKey)
             put("paystack_callback_url", profile.paystackCallbackUrl)
             put("paystack_edge_function_base_url", profile.paystackEdgeFunctionBaseUrl)
+            put("paystack_card_payment_enabled", profile.paystackCardPaymentEnabled)
+            put("paystack_accepted_card_brands", profile.paystackAcceptedCardBrands)
+            put("paystack_preferred_channels", profile.paystackPreferredChannels)
             put("updated_at", profile.updatedAt)
         } else {
             put("id", "odiya_main")
@@ -3024,6 +3034,9 @@ class SupabaseSyncService(
             put("paystackPublicKey", safePublicKey)
             put("paystackCallbackUrl", profile.paystackCallbackUrl)
             put("paystackEdgeFunctionBaseUrl", profile.paystackEdgeFunctionBaseUrl)
+            put("paystackCardPaymentEnabled", profile.paystackCardPaymentEnabled)
+            put("paystackAcceptedCardBrands", profile.paystackAcceptedCardBrands)
+            put("paystackPreferredChannels", profile.paystackPreferredChannels)
             put("updatedAt", profile.updatedAt)
         }
     }
@@ -3072,6 +3085,20 @@ class SupabaseSyncService(
             paystackPublicKey = remotePublicKey.ifBlank { fallback.paystackPublicKey },
             paystackCallbackUrl = str("paystack_callback_url", "paystackCallbackUrl", fallback.paystackCallbackUrl.ifBlank { "depros://paystack-callback" }),
             paystackEdgeFunctionBaseUrl = rawStr("paystack_edge_function_base_url", "paystackEdgeFunctionBaseUrl"),
+            paystackCardPaymentEnabled = obj.optBoolean(
+                if (isSnakeCase) "paystack_card_payment_enabled" else "paystackCardPaymentEnabled",
+                fallback.paystackCardPaymentEnabled
+            ),
+            paystackAcceptedCardBrands = str(
+                "paystack_accepted_card_brands",
+                "paystackAcceptedCardBrands",
+                fallback.paystackAcceptedCardBrands.ifBlank { "Mastercard, Verve, Visa" }
+            ),
+            paystackPreferredChannels = str(
+                "paystack_preferred_channels",
+                "paystackPreferredChannels",
+                fallback.paystackPreferredChannels.ifBlank { "card,bank,ussd,qr,mobile_money,bank_transfer" }
+            ),
             updatedAt = obj.optLong(if (isSnakeCase) "updated_at" else "updatedAt", 0L)
         )
     }

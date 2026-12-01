@@ -203,7 +203,7 @@ object ProductImageHelper {
     ): ImageRequest {
         val context = LocalContext.current
         val normalized = imageUrl?.trim().orEmpty()
-        return remember(context, normalized, highRes) {
+        return remember(context, normalized, category, title, highRes) {
             buildImageRequest(
                 context = context,
                 imageUrl = normalized,

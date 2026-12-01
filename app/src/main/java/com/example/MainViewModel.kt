@@ -4708,6 +4708,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return if (extraParams.isEmpty()) baseWithSync else "$baseWithSync&${extraParams.joinToString("&")}"
     }
 
+    private fun nextPendingReceiptTimestamp(): Long {
+        val prev = _pendingSharedReceipt.value?.receivedAtMillis ?: 0L
+        return maxOf(System.currentTimeMillis(), prev + 1L)
+    }
+
     fun handleIncomingSharedReceipt(
         context: Context,
         streamUris: List<Uri>,
@@ -4717,21 +4722,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onFeedback: (String) -> Unit
     ) {
         viewModelScope.launch {
-            val parsedText = SharedReceiptHelper.parseReceiptShareText(
-                rawText = sharedText.orEmpty(),
-                subject = sharedSubject.orEmpty()
-            )
-            var savedFileUri = withContext(Dispatchers.IO) {
+            val activeOverlay = com.example.util.MerchantPaymentOverlayManager.activeOverlay.value
+            val fallbackMethodTitle = activeOverlay?.merchantTitle ?: "Merchant Bank"
+            val ingested = withContext(Dispatchers.IO) {
                 streamUris.firstNotNullOfOrNull { rawUri ->
-                    SharedReceiptHelper.persistSharedReceiptToAppStorage(
+                    SharedReceiptHelper.ingestReceiptUri(
                         context = context,
                         sourceUri = rawUri,
-                        mimeTypeHint = mimeTypeHint
+                        mimeTypeHint = mimeTypeHint,
+                        extraText = sharedText.orEmpty(),
+                        subject = sharedSubject.orEmpty(),
+                        fallbackMethodTitle = fallbackMethodTitle
                     )
                 }
             }
-            if (savedFileUri == null && (!sharedText.isNullOrBlank() || parsedText.extractedReference.isNotBlank())) {
-                val activeOverlay = com.example.util.MerchantPaymentOverlayManager.activeOverlay.value
+            val mergedText = listOfNotNull(
+                sharedText?.takeIf { it.isNotBlank() },
+                ingested?.extractedSummary?.takeIf { it.isNotBlank() }
+            ).distinct().joinToString("\n")
+
+            val parsedText = SharedReceiptHelper.parseReceiptShareText(
+                rawText = mergedText,
+                subject = sharedSubject.orEmpty()
+            )
+            var savedFileUri = ingested?.displayImageUri
+            if (savedFileUri == null && (mergedText.isNotBlank() || parsedText.extractedReference.isNotBlank())) {
                 val fallbackMethod = parsedText.detectedPaymentMethod?.title
                     ?: activeOverlay?.merchantTitle
                     ?: parsedText.sourceAppLabel.ifBlank { "Merchant Bank" }
@@ -4739,13 +4754,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     SharedReceiptHelper.renderTextReceiptToImageFile(
                         context = context,
                         parsed = parsedText,
-                        rawText = listOfNotNull(sharedSubject, sharedText).filter { it.isNotBlank() }.joinToString("\n"),
+                        rawText = listOfNotNull(sharedSubject, mergedText).filter { it.isNotBlank() }.joinToString("\n"),
                         fallbackMethodTitle = fallbackMethod
                     )
                 }
             }
-            if (savedFileUri == null && parsedText.extractedReference.isBlank() && sharedText.isNullOrBlank()) {
-                onFeedback("Could not read shared receipt from app. Try sharing again as Image or PDF.")
+            if (savedFileUri == null && parsedText.extractedReference.isBlank() && mergedText.isBlank()) {
+                onFeedback("Could not read shared receipt from app. Try sharing again as Image, PDF, or Word.")
                 return@launch
             }
             val pending = PendingSharedReceipt(
@@ -4753,9 +4768,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 detectedPaymentMethod = parsedText.detectedPaymentMethod,
                 extractedReference = parsedText.extractedReference,
                 extractedSender = parsedText.extractedSender,
-                rawTextSummary = sharedText.orEmpty().trim(),
-                sourceAppLabel = parsedText.sourceAppLabel.ifBlank { "OPay / Moniepoint" },
-                receivedAtMillis = System.currentTimeMillis()
+                rawTextSummary = mergedText.trim(),
+                sourceAppLabel = parsedText.sourceAppLabel.ifBlank {
+                    ingested?.sourceFormat?.takeIf { it == "PDF" || it == "WORD" }?.let { "Merchant $it" }
+                        ?: "OPay / Moniepoint"
+                },
+                receivedAtMillis = nextPendingReceiptTimestamp()
             )
             _pendingSharedReceipt.value = pending
             if (parsedText.detectedPaymentMethod != null || parsedText.extractedSender.isNotBlank()) {
@@ -4787,6 +4805,267 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun attachPickedOrDownloadedReceipt(
+        context: Context,
+        sourceUri: Uri,
+        mimeTypeHint: String? = null,
+        fallbackMethod: PaymentMethod? = null,
+        extraText: String = "",
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val activeOverlay = com.example.util.MerchantPaymentOverlayManager.activeOverlay.value
+            val fallbackTitle = fallbackMethod?.title ?: activeOverlay?.merchantTitle ?: "Merchant Receipt"
+            val ingested = withContext(Dispatchers.IO) {
+                SharedReceiptHelper.ingestReceiptUri(
+                    context = context,
+                    sourceUri = sourceUri,
+                    mimeTypeHint = mimeTypeHint,
+                    extraText = extraText,
+                    subject = "$fallbackTitle Receipt",
+                    fallbackMethodTitle = fallbackTitle
+                )
+            }
+            if (ingested == null) {
+                onResult?.invoke(false, "Could not read selected receipt file. Please choose an Image, PDF, or Word (.doc/.docx) receipt.")
+                return@launch
+            }
+            val effectiveMethod = ingested.parsedText.detectedPaymentMethod ?: fallbackMethod
+            val pending = PendingSharedReceipt(
+                receiptUri = ingested.displayImageUri.toString(),
+                detectedPaymentMethod = effectiveMethod,
+                extractedReference = ingested.parsedText.extractedReference,
+                extractedSender = ingested.parsedText.extractedSender,
+                rawTextSummary = ingested.extractedSummary,
+                sourceAppLabel = effectiveMethod?.title ?: ingested.parsedText.sourceAppLabel.ifBlank { fallbackTitle },
+                receivedAtMillis = nextPendingReceiptTimestamp()
+            )
+            _pendingSharedReceipt.value = pending
+            if (pending.extractedSender.isNotBlank()) {
+                persistDeliveryInfoLocally(senderName = pending.extractedSender)
+            }
+            val activePaystackOrderId = _paystackCheckoutState.value.orderId
+            if (activePaystackOrderId.isNotBlank() && _cartItems.value.isEmpty()) {
+                attachReceiptToPaystackOrder(
+                    orderId = activePaystackOrderId,
+                    receiptImageUrl = pending.receiptUri,
+                    senderName = pending.extractedSender,
+                    paymentReference = pending.extractedReference
+                )
+            }
+            val fmtLabel = when (ingested.sourceFormat) {
+                "PDF" -> "PDF"
+                "WORD" -> "Word"
+                else -> "Bank"
+            }
+            onResult?.invoke(
+                true,
+                "✅ ${pending.sourceAppLabel} $fmtLabel receipt automatically pasted into Checkout!"
+            )
+        }
+    }
+
+    fun generateAndAttachMerchantPortalReceipt(
+        context: Context,
+        format: String,
+        paymentMethod: PaymentMethod,
+        accountNumber: String,
+        accountName: String,
+        customerName: String,
+        customerPhone: String,
+        deliveryAddress: String,
+        deliveryConditionTitle: String = "Standard Delivery",
+        deliveryFeeAmount: Double = 0.0,
+        payableAmount: Double,
+        senderName: String,
+        paymentReference: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val cleanFormat = format.trim().uppercase(Locale.US).let { if (it == "DOC" || it == "WORD") "WORD" else "PDF" }
+        viewModelScope.launch {
+            val profile = _storeProfile.value
+            val currentItems = _cartItems.value
+            val activePaystackOrder = _paystackCheckoutState.value.orderId.takeIf { it.isNotBlank() }?.let { id ->
+                allOrders.value.find { it.orderId == id }
+            }
+            val effectiveRef = paymentReference.trim().ifBlank {
+                "REF-${System.currentTimeMillis().toString().takeLast(7)}"
+            }
+            val effectiveSender = senderName.trim().ifBlank {
+                customerName.trim().ifBlank { _currentCustomer.value?.fullName ?: "Customer" }
+            }
+            val cleanCustomerName = customerName.trim().ifBlank { effectiveSender }
+            val cleanPhone = customerPhone.trim().ifBlank { _currentCustomer.value?.phoneNumber ?: "" }
+            val cleanAddress = deliveryAddress.trim().ifBlank { _currentCustomer.value?.deliveryAddress ?: "" }
+            val formattedDeliveryAddress = if (cleanAddress.isNotBlank()) {
+                "$cleanAddress [Delivery: $deliveryConditionTitle (₦${deliveryFeeAmount.toInt()})]"
+            } else {
+                "Standard Delivery [Delivery: $deliveryConditionTitle (₦${deliveryFeeAmount.toInt()})]"
+            }
+            val cleanAccount = "${paymentMethod.title}: $accountNumber (${accountName.ifBlank { profile.storeName }})"
+
+            val builtSummary = if (currentItems.isNotEmpty()) {
+                currentItems.joinToString(";\n") {
+                    val unitFormatted = String.format(Locale.US, "%,.0f", it.unitPrice)
+                    val lineFormatted = String.format(Locale.US, "%,.0f", it.unitPrice * it.quantity)
+                    "${it.quantity}x ${it.product.title} (${it.selectedBrand}, ${it.selectedSize}, ${it.selectedColor.name}) @ ₦$unitFormatted each = ₦$lineFormatted"
+                }
+            } else {
+                activePaystackOrder?.itemsSummary
+                    ?: "ODIYA Merchant Checkout Payment (${paymentMethod.title})"
+            }
+
+            val draftOrder = activePaystackOrder?.copy(
+                paymentMethod = paymentMethod,
+                paymentAccount = cleanAccount,
+                paymentReference = effectiveRef,
+                senderName = effectiveSender,
+                totalAmount = if (payableAmount > 0.0) payableAmount else activePaystackOrder.totalAmount
+            ) ?: Order(
+                orderId = "RCP-${System.currentTimeMillis().toString().takeLast(7)}",
+                customerId = _currentCustomer.value?.id ?: "GUEST",
+                customerName = cleanCustomerName,
+                customerEmail = _currentCustomer.value?.email ?: "",
+                customerPhone = cleanPhone,
+                deliveryAddress = formattedDeliveryAddress,
+                itemsSummary = builtSummary,
+                totalAmount = payableAmount,
+                paymentMethod = paymentMethod,
+                paymentAccount = cleanAccount,
+                paymentReference = effectiveRef,
+                senderName = effectiveSender,
+                status = OrderStatus.PENDING_VERIFICATION,
+                verificationNote = "Generated $cleanFormat Merchant Receipt ($effectiveRef)"
+            )
+
+            val asset = withContext(Dispatchers.IO) {
+                val docBytes = generateReceiptDocumentBytes(draftOrder, cleanFormat, profile)
+                if (docBytes.isEmpty()) return@withContext null
+                val ext = if (cleanFormat == "WORD") "doc" else "pdf"
+                val invoicesDir = java.io.File(context.cacheDir, "invoices").apply { mkdirs() }
+                val safeId = draftOrder.orderId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val tempDocFile = java.io.File(invoicesDir, "${safeId}_portal_${System.currentTimeMillis()}.$ext")
+                runCatching {
+                    tempDocFile.writeBytes(docBytes)
+                }.getOrNull() ?: return@withContext null
+
+                val summaryText = """
+                    ${paymentMethod.title} Merchant Payment Receipt ($cleanFormat Format)
+                    Beneficiary: ${profile.storeName} ($accountNumber - $accountName)
+                    Amount Paid: ₦${String.format(Locale.US, "%,.0f", draftOrder.totalAmount)}
+                    Sender Name: $effectiveSender
+                    Reference / Session ID: $effectiveRef
+                    Order Ref: ${draftOrder.orderId}
+                """.trimIndent()
+
+                try {
+                    SharedReceiptHelper.ingestReceiptUri(
+                        context = context,
+                        sourceUri = Uri.fromFile(tempDocFile),
+                        mimeTypeHint = if (cleanFormat == "WORD") "application/msword" else "application/pdf",
+                        extraText = summaryText,
+                        subject = "${paymentMethod.title} $cleanFormat Payment Receipt",
+                        fallbackMethodTitle = paymentMethod.title
+                    )
+                } finally {
+                    runCatching { tempDocFile.delete() }
+                }
+            }
+
+            if (asset == null) {
+                onResult?.invoke(false, "Could not generate $cleanFormat merchant receipt. Please try again.")
+                return@launch
+            }
+
+            recordForwardedReceiptToOdiya(draftOrder, cleanFormat)
+
+            val pending = PendingSharedReceipt(
+                receiptUri = asset.displayImageUri.toString(),
+                detectedPaymentMethod = paymentMethod,
+                extractedReference = effectiveRef,
+                extractedSender = effectiveSender,
+                rawTextSummary = asset.extractedSummary,
+                sourceAppLabel = "${paymentMethod.title} ($cleanFormat)",
+                receivedAtMillis = nextPendingReceiptTimestamp()
+            )
+            _pendingSharedReceipt.value = pending
+            persistDeliveryInfoLocally(senderName = effectiveSender)
+
+            if (activePaystackOrder != null && currentItems.isEmpty()) {
+                attachReceiptToPaystackOrder(
+                    orderId = activePaystackOrder.orderId,
+                    receiptImageUrl = pending.receiptUri,
+                    senderName = effectiveSender,
+                    paymentReference = effectiveRef
+                )
+            }
+
+            onResult?.invoke(
+                true,
+                "✅ ${paymentMethod.title} $cleanFormat invoice uploaded automatically to Checkout's receipt box!"
+            )
+        }
+    }
+
+    fun stageGeneratedOrderReceiptForCheckout(
+        context: Context,
+        order: Order,
+        format: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val cleanFormat = format.trim().uppercase(Locale.US).let { if (it == "DOC" || it == "WORD") "WORD" else "PDF" }
+        viewModelScope.launch {
+            val profile = _storeProfile.value
+            val asset = withContext(Dispatchers.IO) {
+                val docBytes = generateReceiptDocumentBytes(order, cleanFormat, profile)
+                if (docBytes.isEmpty()) return@withContext null
+                val ext = if (cleanFormat == "WORD") "doc" else "pdf"
+                val invoicesDir = java.io.File(context.cacheDir, "invoices").apply { mkdirs() }
+                val safeId = order.orderId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val tempDocFile = java.io.File(invoicesDir, "${safeId}_stage_${System.currentTimeMillis()}.$ext")
+                runCatching {
+                    tempDocFile.writeBytes(docBytes)
+                }.getOrNull() ?: return@withContext null
+
+                val summaryText = """
+                    ${order.paymentMethod.title} Payment Receipt ($cleanFormat Format)
+                    Order ID: ${order.orderId}
+                    Amount Paid: ₦${String.format(Locale.US, "%,.0f", order.totalAmount)}
+                    Sender Name: ${order.senderName.ifBlank { order.customerName }}
+                    Reference: ${order.paymentReference}
+                """.trimIndent()
+
+                try {
+                    SharedReceiptHelper.ingestReceiptUri(
+                        context = context,
+                        sourceUri = Uri.fromFile(tempDocFile),
+                        mimeTypeHint = if (cleanFormat == "WORD") "application/msword" else "application/pdf",
+                        extraText = summaryText,
+                        subject = "${profile.storeName} $cleanFormat Payment Receipt - ${order.orderId}",
+                        fallbackMethodTitle = order.paymentMethod.title
+                    )
+                } finally {
+                    runCatching { tempDocFile.delete() }
+                }
+            }
+            if (asset == null) {
+                onResult?.invoke(false, "Could not prepare $cleanFormat receipt for Checkout.")
+                return@launch
+            }
+            val effectiveSender = order.senderName.ifBlank { order.customerName }
+            _pendingSharedReceipt.value = PendingSharedReceipt(
+                receiptUri = asset.displayImageUri.toString(),
+                detectedPaymentMethod = order.paymentMethod,
+                extractedReference = order.paymentReference,
+                extractedSender = effectiveSender,
+                rawTextSummary = asset.extractedSummary,
+                sourceAppLabel = "${order.paymentMethod.title} ($cleanFormat)",
+                receivedAtMillis = nextPendingReceiptTimestamp()
+            )
+            onResult?.invoke(true, "✅ $cleanFormat receipt pasted into Checkout's Upload Payment Receipt box!")
+        }
+    }
+
     fun checkClipboardForMerchantReceiptOnReturn(
         context: Context,
         forceCheck: Boolean = false,
@@ -4814,7 +5093,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (capture == null) {
                 if (forceCheck) {
-                    onResult?.invoke(false, "No copied receipt image or transfer receipt text found in clipboard yet.")
+                    onResult?.invoke(false, "No copied receipt image, PDF, Word doc, or transfer text found in clipboard yet.")
                 }
                 return@launch
             }
@@ -4822,7 +5101,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             lastCapturedClipboardFingerprint = capture.fingerprint
-            val pending = capture.pendingReceipt
+            val pending = capture.pendingReceipt.copy(receivedAtMillis = nextPendingReceiptTimestamp())
             _pendingSharedReceipt.value = pending
             if (pending.extractedSender.isNotBlank()) {
                 persistDeliveryInfoLocally(senderName = pending.extractedSender)

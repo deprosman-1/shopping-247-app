@@ -38,7 +38,9 @@ data class PaystackCheckoutUiState(
     val isVerifiedPaid: Boolean = false,
     val purpose: String = "ORDER_CHECKOUT",
     val partnerId: String = "",
-    val hostingOffsetAppliedNaira: Double = 0.0
+    val hostingOffsetAppliedNaira: Double = 0.0,
+    val paymentChannelMode: String = com.example.data.model.PaystackPaymentChannelMode.ALL_CHANNELS.name,
+    val activeChannels: List<String> = com.example.data.model.PaystackPaymentChannelMode.ALL_CHANNELS.channels
 )
 
 data class PaystackBankOption(
@@ -107,6 +109,9 @@ data class PaystackSubaccountResult(
  */
 class PaystackGatewayService {
     companion object {
+        val ALLOWED_PAYSTACK_CHANNELS = listOf("card", "bank", "ussd", "qr", "mobile_money", "bank_transfer", "eft")
+        val DEFAULT_PAYSTACK_CHANNELS = listOf("card", "bank", "ussd", "qr", "mobile_money", "bank_transfer")
+
         val SUPPORTED_NIGERIAN_SETTLEMENT_BANKS = listOf(
             PaystackBankOption("OPay Digital Services (OPay)", "999992"),
             PaystackBankOption("Moniepoint MFB", "50515"),
@@ -124,6 +129,31 @@ class PaystackGatewayService {
             PaystackBankOption("Polaris Bank", "076"),
             PaystackBankOption("Union Bank of Nigeria", "032")
         )
+    }
+
+    fun resolvePaystackChannels(
+        channelMode: com.example.data.model.PaystackPaymentChannelMode = com.example.data.model.PaystackPaymentChannelMode.ALL_CHANNELS,
+        cardPaymentEnabled: Boolean = true,
+        preferredChannelsCsv: String = "card,bank,ussd,qr,mobile_money,bank_transfer"
+    ): List<String> {
+        val configured = preferredChannelsCsv
+            .split(",")
+            .map { it.trim().lowercase() }
+            .filter { it in ALLOWED_PAYSTACK_CHANNELS }
+            .distinct()
+            .ifEmpty { DEFAULT_PAYSTACK_CHANNELS }
+
+        val requested = when (channelMode) {
+            com.example.data.model.PaystackPaymentChannelMode.CARD_ONLY ->
+                if (cardPaymentEnabled) listOf("card") else configured.filterNot { it == "card" }
+            com.example.data.model.PaystackPaymentChannelMode.CARD_AND_TRANSFER ->
+                if (cardPaymentEnabled) listOf("card", "bank_transfer", "bank") else listOf("bank_transfer", "bank")
+            com.example.data.model.PaystackPaymentChannelMode.ALL_CHANNELS -> {
+                val base = (listOf("card") + configured).distinct()
+                if (cardPaymentEnabled) base else base.filterNot { it == "card" }
+            }
+        }
+        return requested.ifEmpty { listOf("bank_transfer", "bank", "ussd") }
     }
 
     fun calculatePaystackSplitPlan(
@@ -264,7 +294,11 @@ class PaystackGatewayService {
         purpose: String = "ORDER_CHECKOUT",
         partnerId: String = "",
         partnerName: String = "",
-        hostingFeeNaira: Double = 0.0
+        hostingFeeNaira: Double = 0.0,
+        channelMode: com.example.data.model.PaystackPaymentChannelMode = com.example.data.model.PaystackPaymentChannelMode.ALL_CHANNELS,
+        cardPaymentEnabled: Boolean = true,
+        preferredChannelsCsv: String = "card,bank,ussd,qr,mobile_money,bank_transfer",
+        acceptedCardBrands: String = "Mastercard, Verve, Visa"
     ): PaystackInitResult = withContext(Dispatchers.IO) {
         if (amountNaira <= 0.0) {
             return@withContext PaystackInitResult(false, message = "Order amount must be greater than ₦0.")
@@ -279,6 +313,11 @@ class PaystackGatewayService {
         val ref = referenceOverride.ifBlank { generatePaystackReference(orderId) }
         val amountKobo = (amountNaira * 100.0).toLong().coerceAtLeast(100L)
         val safeEmail = buildCustomerReceiptEmail(customerPhone, supportEmail, ref)
+        val resolvedChannels = resolvePaystackChannels(
+            channelMode = channelMode,
+            cardPaymentEnabled = cardPaymentEnabled,
+            preferredChannelsCsv = preferredChannelsCsv
+        )
         val activeAllocations = splitPlan?.allocations
             ?.filter { it.subaccountCode.startsWith("ACCT_") && it.partnerNetKobo >= 100L }
             .orEmpty()
@@ -297,6 +336,8 @@ class PaystackGatewayService {
             put("currency", "NGN")
             put("email", safeEmail)
             put("callback_url", callbackUrl.ifBlank { "depros://paystack-callback" })
+            put("channels", JSONArray(resolvedChannels))
+            put("payment_mode", channelMode.name)
             put("purpose", resolvedPurpose)
             put("split_mode", resolvedSplitMode)
             put("bearer", "account")
@@ -340,6 +381,10 @@ class PaystackGatewayService {
                 put("order_id", orderId)
                 put("purpose", resolvedPurpose)
                 put("split_mode", resolvedSplitMode)
+                put("payment_mode", channelMode.name)
+                put("card_usage_enabled", cardPaymentEnabled && resolvedChannels.contains("card"))
+                put("accepted_card_brands", acceptedCardBrands.ifBlank { "Mastercard, Verve, Visa" })
+                put("enabled_channels", JSONArray(resolvedChannels))
                 if (partnerId.isNotBlank() || activeAllocations.isNotEmpty()) {
                     put("partner_id", partnerId.ifBlank { activeAllocations.first().partnerId })
                     put("partner_name", partnerName.ifBlank { activeAllocations.first().partnerName })
@@ -601,7 +646,7 @@ class PaystackGatewayService {
 
     fun buildEdgeFunctionSetupGuide(): String {
         return """
-            === ODIYA PAYSTACK SPLIT & SUBACCOUNT EDGE FUNCTIONS ===
+            === ODIYA PAYSTACK CARD, SPLIT & SUBACCOUNT EDGE FUNCTIONS ===
             1. In Supabase Dashboard -> Edge Functions -> Secrets (or CLI):
                supabase secrets set PAYSTACK_SECRET_KEY=sk_live_xxxxxxxxx
                (NEVER put sk_live_... inside GitHub or Android source code!)
@@ -612,7 +657,10 @@ class PaystackGatewayService {
                supabase functions deploy paystack-webhook --no-verify-jwt
                supabase functions deploy paystack-subaccount --no-verify-jwt
 
-            3. Set Paystack Webhook URL in Paystack Dashboard -> Settings -> API Keys & Webhooks:
+            3. Card & Multi-Channel Support:
+               'paystack-init' enables Card payments ("card": Mastercard, Verve, Visa via 3D-Secure),
+               Bank Transfer, USSD, QR, and Mobile Money automatically via Paystack Hosted Checkout.
+               Set Webhook URL in Paystack Dashboard -> Settings -> API Keys & Webhooks:
                https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/paystack-webhook
                ('paystack-init' routes ODIYA % commissions + due Hosting Fees to ODIYA's main account
                 and Partner's net share directly to Partner ACCT_... subaccounts automatically!)

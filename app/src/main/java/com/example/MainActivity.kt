@@ -271,26 +271,40 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra("open_update_dialog")
         }
         val action = intent.action
-        if (action == android.content.Intent.ACTION_SEND || action == android.content.Intent.ACTION_SEND_MULTIPLE) {
+        val dataScheme = intent.data?.scheme
+        val isLocalDocumentView = action == android.content.Intent.ACTION_VIEW &&
+            (dataScheme.equals("content", ignoreCase = true) || dataScheme.equals("file", ignoreCase = true))
+        if (action == android.content.Intent.ACTION_SEND || action == android.content.Intent.ACTION_SEND_MULTIPLE || isLocalDocumentView) {
             val rawUris = extractStreamUris(intent)
+            val rawSharedText = intent.getStringExtra(android.content.Intent.EXTRA_TEXT)
+            val sharedSubject = intent.getStringExtra(android.content.Intent.EXTRA_SUBJECT)
+            val extractedDocSummaries = mutableListOf<String>()
             val persistedOrRawUris = rawUris.map { rawUri ->
-                if (rawUri.scheme.equals("file", ignoreCase = true)) {
-                    rawUri
+                val ingested = com.example.util.SharedReceiptHelper.ingestReceiptUri(
+                    context = applicationContext,
+                    sourceUri = rawUri,
+                    mimeTypeHint = intent.type,
+                    extraText = rawSharedText.orEmpty(),
+                    subject = sharedSubject.orEmpty()
+                )
+                if (ingested != null) {
+                    if (ingested.extractedSummary.isNotBlank()) {
+                        extractedDocSummaries.add(ingested.extractedSummary)
+                    }
+                    ingested.displayImageUri
                 } else {
-                    com.example.util.SharedReceiptHelper.persistSharedReceiptToAppStorage(
-                        context = applicationContext,
-                        sourceUri = rawUri,
-                        mimeTypeHint = intent.type
-                    ) ?: rawUri
+                    rawUri
                 }
             }
-            val sharedText = intent.getStringExtra(android.content.Intent.EXTRA_TEXT)
-            val sharedSubject = intent.getStringExtra(android.content.Intent.EXTRA_SUBJECT)
-            if (persistedOrRawUris.isNotEmpty() || !sharedText.isNullOrBlank()) {
+            val mergedText = listOfNotNull(
+                rawSharedText?.takeIf { it.isNotBlank() },
+                extractedDocSummaries.joinToString("\n").takeIf { it.isNotBlank() }
+            ).distinct().joinToString("\n").ifBlank { null }
+            if (persistedOrRawUris.isNotEmpty() || !mergedText.isNullOrBlank()) {
                 pendingSharedReceiptPayload.value = RawSharedReceiptPayload(
                     streamUris = persistedOrRawUris,
                     mimeType = intent.type,
-                    sharedText = sharedText,
+                    sharedText = mergedText,
                     sharedSubject = sharedSubject,
                     receivedAtMillis = System.currentTimeMillis()
                 )
@@ -847,6 +861,9 @@ fun DeprosApp(
                 ReceiptViewDialog(
                     order = receiptOrder,
                     storeProfile = storeProfile,
+                    onStageReceiptToCheckout = { ord, fmt ->
+                        viewModel.stageGeneratedOrderReceiptForCheckout(context, ord, fmt)
+                    },
                     onDismiss = { viewModel.dismissReceipt() }
                 )
             }

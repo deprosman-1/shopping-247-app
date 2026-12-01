@@ -84,10 +84,30 @@ Deno.serve(async (req: Request) => {
     let resolvedOdiyaShareKobo = amountKobo;
     let resolvedPartnerNetKobo = 0;
 
+    const ALLOWED_CHANNELS = new Set([
+      "card",
+      "bank",
+      "ussd",
+      "qr",
+      "mobile_money",
+      "bank_transfer",
+      "eft",
+    ]);
+    const DEFAULT_CHANNELS = ["card", "bank", "ussd", "qr", "mobile_money", "bank_transfer"];
+    const rawChannels = Array.isArray(body.channels)
+      ? body.channels
+      : (Array.isArray(metadata.enabled_channels) ? metadata.enabled_channels : []);
+    const sanitizedChannels = rawChannels
+      .map((c: unknown) => String(c ?? "").trim().toLowerCase())
+      .filter((c: string) => ALLOWED_CHANNELS.has(c));
+    const channels = Array.from(new Set(sanitizedChannels.length > 0 ? sanitizedChannels : DEFAULT_CHANNELS));
+    const paymentMode = String(body.payment_mode ?? metadata.payment_mode ?? "ALL_CHANNELS").trim().toUpperCase();
+
     const initPayload: Record<string, unknown> = {
       amount: amountKobo,
       email,
       currency: "NGN",
+      channels,
       ...(reference ? { reference } : {}),
       callback_url: callbackUrl,
     };
@@ -176,6 +196,9 @@ Deno.serve(async (req: Request) => {
       ...metadata,
       order_id: orderId,
       purpose,
+      payment_mode: paymentMode,
+      enabled_channels: channels,
+      card_usage_enabled: channels.includes("card"),
       split_mode: resolvedSplitMode,
       partner_id: partnerId,
       partner_name: partnerName,

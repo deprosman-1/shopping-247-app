@@ -101,6 +101,7 @@ import java.util.Locale
 fun ReceiptViewDialog(
     order: Order,
     storeProfile: StoreProfileConfig = StoreProfileConfig(),
+    onStageReceiptToCheckout: ((Order, String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -525,6 +526,7 @@ fun ReceiptViewDialog(
                     OutlinedButton(
                         onClick = {
                             isTargetRecipientSelected = true
+                            onStageReceiptToCheckout?.invoke(order, "WORD")
                             WordInvoiceExporter.shareWordInvoice(context, order, storeProfile)
                         },
                         border = BorderStroke(1.dp, MoniepointBlue),
@@ -565,6 +567,7 @@ fun ReceiptViewDialog(
                     OutlinedButton(
                         onClick = {
                             isTargetRecipientSelected = true
+                            onStageReceiptToCheckout?.invoke(order, "PDF")
                             PdfInvoiceExporter.sharePdfInvoice(context, order, storeProfile)
                         },
                         modifier = Modifier

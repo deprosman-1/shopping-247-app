@@ -433,6 +433,32 @@ data class SupabaseConfig(
     val isConnected: Boolean = false
 )
 
+enum class PaystackPaymentChannelMode(
+    val label: String,
+    val shortTitle: String,
+    val channels: List<String>,
+    val summary: String
+) {
+    ALL_CHANNELS(
+        label = "All Paystack Channels (Card • Transfer • USSD)",
+        shortTitle = "All Paystack Modes",
+        channels = listOf("card", "bank", "ussd", "qr", "mobile_money", "bank_transfer"),
+        summary = "Debit/Credit Cards (Mastercard, Verve, Visa), Bank Transfer, USSD & OPay"
+    ),
+    CARD_ONLY(
+        label = "Debit / Credit Card via Paystack",
+        shortTitle = "Card Only (Visa/MC/Verve)",
+        channels = listOf("card"),
+        summary = "Direct Mastercard, Verve & Visa payment secured by Paystack 3D-Secure"
+    ),
+    CARD_AND_TRANSFER(
+        label = "Card + Instant Bank Transfer",
+        shortTitle = "Card + Bank Transfer",
+        channels = listOf("card", "bank_transfer", "bank"),
+        summary = "Debit/Credit Cards (Mastercard, Verve, Visa) and Instant Bank Transfer"
+    )
+}
+
 data class StoreProfileConfig(
     val storeName: String = "ODIYA",
     val tagline: String = "Shopping with ease and comfort",
@@ -462,6 +488,9 @@ data class StoreProfileConfig(
     val paystackPublicKey: String = "",
     val paystackCallbackUrl: String = "depros://paystack-callback",
     val paystackEdgeFunctionBaseUrl: String = "",
+    val paystackCardPaymentEnabled: Boolean = true,
+    val paystackAcceptedCardBrands: String = "Mastercard, Verve, Visa",
+    val paystackPreferredChannels: String = "card,bank,ussd,qr,mobile_money,bank_transfer",
     val updatedAt: Long = 0L
 )
 

@@ -134,13 +134,14 @@ class EcommerceRepository(
             // Copy to persistent internal storage so gallery URI never expires across restarts
             val dir = File(appContext.filesDir, subFolder).apply { mkdirs() }
             val safePrefix = filePrefix.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val uniqueSuffix = java.util.UUID.randomUUID().toString().replace("-", "").take(8)
             val destFile = if (uriString.startsWith("file://", ignoreCase = true) &&
                 uriString.contains("/$subFolder/") &&
                 File(uri.path ?: "").exists()
             ) {
                 File(uri.path!!)
             } else {
-                File(dir, "${safePrefix}_${System.currentTimeMillis()}.jpg").also {
+                File(dir, "${safePrefix}_${System.currentTimeMillis()}_${uniqueSuffix}.jpg").also {
                     it.writeBytes(compressedBytes)
                 }
             }
@@ -220,7 +221,8 @@ class EcommerceRepository(
             return persistentLocalUri
         }
 
-        val safeFileName = "${filePrefix.replace(Regex("[^A-Za-z0-9._-]"), "_")}_${System.currentTimeMillis()}.jpg"
+        val uniqueUploadSuffix = java.util.UUID.randomUUID().toString().replace("-", "").take(8)
+        val safeFileName = "${filePrefix.replace(Regex("[^A-Za-z0-9._-]"), "_")}_${System.currentTimeMillis()}_${uniqueUploadSuffix}.jpg"
         val uploadRes = if (bucketId == "product-media") {
             supabaseSync.uploadProductMediaWithFallback(
                 fileName = safeFileName,
@@ -284,9 +286,25 @@ class EcommerceRepository(
                     )
                 }
             }.filter { it.isNotBlank() }.distinct()
+            val resolvedVariantPrices = stampedProduct.variantPrices.mapIndexed { idx, vp ->
+                val cleanVarImg = vp.imageUrl.trim()
+                if (cleanVarImg.isBlank()) {
+                    vp
+                } else if (cleanVarImg == stampedProduct.imageUrl.trim()) {
+                    vp.copy(imageUrl = resolvedImageUrl)
+                } else {
+                    val uploadedVarImg = uploadImageUriToBucketIfNeeded(
+                        bucketId = "product-media",
+                        filePrefix = "prod_${stampedProduct.id.take(10)}_v$idx",
+                        uriString = cleanVarImg
+                    )
+                    vp.copy(imageUrl = uploadedVarImg)
+                }
+            }
             val finalProduct = stampedProduct.copy(
                 imageUrl = resolvedImageUrl,
-                galleryUrls = resolvedGallery
+                galleryUrls = resolvedGallery,
+                variantPrices = resolvedVariantPrices
             )
 
             // 2. Save in local Room DB with persistent file:// or permanent https:// URL
@@ -378,8 +396,26 @@ class EcommerceRepository(
                 } else g
             }.filter { it.isNotBlank() }.distinct()
 
-            if (resolvedMain != prod.imageUrl || resolvedGallery != prod.galleryUrls) {
-                prod.copy(imageUrl = resolvedMain, galleryUrls = resolvedGallery).also { dao.insertProduct(it.toEntity()) }
+            val resolvedVariantPrices = prod.variantPrices.mapIndexed { idx, vp ->
+                val cleanVarImg = vp.imageUrl.trim()
+                if (cleanVarImg.startsWith("content://", ignoreCase = true) || cleanVarImg.startsWith("file://", ignoreCase = true)) {
+                    val uploadedVarImg = uploadImageUriToBucketIfNeeded(
+                        bucketId = "product-media",
+                        filePrefix = "prod_${prod.id.take(10)}_v$idx",
+                        uriString = cleanVarImg
+                    ).also {
+                        if (lastStorageUploadError != null) latestUploadErr = lastStorageUploadError
+                    }
+                    vp.copy(imageUrl = uploadedVarImg)
+                } else vp
+            }
+
+            if (resolvedMain != prod.imageUrl || resolvedGallery != prod.galleryUrls || resolvedVariantPrices != prod.variantPrices) {
+                prod.copy(
+                    imageUrl = resolvedMain,
+                    galleryUrls = resolvedGallery,
+                    variantPrices = resolvedVariantPrices
+                ).also { dao.insertProduct(it.toEntity()) }
             } else prod
         }
         lastStorageUploadError = latestUploadErr

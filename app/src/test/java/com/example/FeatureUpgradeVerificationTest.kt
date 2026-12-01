@@ -34,6 +34,8 @@ import com.example.data.model.Product
 import com.example.data.model.ProductColor
 import com.example.data.model.ProductVariantPrice
 import com.example.data.model.AppUpdateManifest
+import com.example.data.model.Order
+import com.example.data.model.StoreProfileConfig
 import com.example.data.remote.LiveCallMode
 import com.example.data.remote.LiveCallPhase
 import com.example.ui.components.AppUpdateDialog
@@ -1624,6 +1626,170 @@ class FeatureUpgradeVerificationTest {
             .assertIsDisplayed()
         composeRule.onAllNodesWithText("Adidas/Crimson", substring = true, useUnmergedTree = true)
             .onFirst()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun sharedReceiptHelper_ingestsWordDocDocxAndPdfInvoicesIntoCheckoutPreviewImages() = runBlocking {
+        val sampleProduct = viewModel.allProducts.value.first()
+        viewModel.addToCart(sampleProduct) { _, _ -> }
+        pumpLooper(4)
+
+        val testOrder = Order(
+            orderId = "ORD-WORDPDF1",
+            customerId = "CUST-1",
+            customerName = "Ngozi Eze",
+            customerEmail = "ngozi@example.com",
+            customerPhone = "08034567890",
+            deliveryAddress = "12 Wuse II, Abuja",
+            itemsSummary = "${sampleProduct.title} x1",
+            totalAmount = 18500.0,
+            paymentMethod = PaymentMethod.MONIEPOINT,
+            paymentAccount = "Moniepoint: 5012345678",
+            paymentReference = "MONIE-REF-991122",
+            senderName = "Ngozi Eze"
+        )
+
+        // 1. HTML-Word (.doc) invoice ingestion extracts metadata & produces viewable JPEG slip
+        val docUri = com.example.util.WordInvoiceExporter.generateAndGetUri(app, testOrder, StoreProfileConfig())
+        assertNotNull(docUri)
+        val wordIngested = com.example.util.SharedReceiptHelper.ingestReceiptUri(
+            context = app,
+            sourceUri = docUri!!,
+            mimeTypeHint = "application/msword"
+        )
+        assertNotNull(wordIngested)
+        assertEquals("WORD", wordIngested!!.sourceFormat)
+        val wordImgFile = java.io.File(wordIngested.displayImageUri.path!!)
+        assertTrue(wordImgFile.exists() && wordImgFile.length() > 500L)
+
+        // 2. OOXML Word (.docx) ZIP ingestion extracts document.xml & produces viewable JPEG slip
+        val docxFile = java.io.File(app.cacheDir, "merchant_sample.docx")
+        java.util.zip.ZipOutputStream(docxFile.outputStream()).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("word/document.xml"))
+            val xml = """
+                <w:document><w:body>
+                <w:p><w:r><w:t>PalmPay Transaction Receipt</w:t></w:r></w:p>
+                <w:p><w:r><w:t>Amount: ₦42,500</w:t></w:r></w:p>
+                <w:p><w:r><w:t>Sender Name: Ibrahim Bello</w:t></w:r></w:p>
+                <w:p><w:r><w:t>Session ID: PALM-77889900</w:t></w:r></w:p>
+                </w:body></w:document>
+            """.trimIndent()
+            zos.write(xml.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+        val docxIngested = com.example.util.SharedReceiptHelper.ingestReceiptUri(
+            context = app,
+            sourceUri = android.net.Uri.fromFile(docxFile),
+            mimeTypeHint = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        assertNotNull(docxIngested)
+        assertEquals("WORD", docxIngested!!.sourceFormat)
+        assertEquals(PaymentMethod.PALMPAY, docxIngested.parsedText.detectedPaymentMethod)
+        assertEquals("Ibrahim Bello", docxIngested.parsedText.extractedSender)
+        assertEquals("PALM-77889900", docxIngested.parsedText.extractedReference)
+
+        // 3. Incoming share via handleIncomingSharedReceipt with Word file routes to Checkout
+        viewModel.handleIncomingSharedReceipt(
+            context = app,
+            streamUris = listOf(android.net.Uri.fromFile(docxFile)),
+            mimeTypeHint = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            sharedText = null,
+            sharedSubject = "PalmPay Word Receipt"
+        ) {}
+        repeat(20) {
+            if (viewModel.pendingSharedReceipt.value?.extractedReference == "PALM-77889900" &&
+                viewModel.currentScreen.value == AppScreen.CHECKOUT
+            ) return@repeat
+            pumpLooper(4)
+        }
+        assertEquals(AppScreen.CHECKOUT, viewModel.currentScreen.value)
+        assertEquals("PALM-77889900", viewModel.pendingSharedReceipt.value?.extractedReference)
+        assertTrue(viewModel.pendingSharedReceipt.value?.receiptUri?.startsWith("file://") == true)
+    }
+
+    @Test
+    fun merchantPortal_sendReceiptAsPdfAndWordButtons_autoUploadToCheckoutReceiptBox() {
+        runBlocking {
+            val sampleProduct = viewModel.allProducts.value.first()
+            viewModel.addToCart(sampleProduct) { _, _ -> }
+            viewModel.saveCustomerDeliveryInfo("Adaobi Nwosu", "08099887766", "14 Victoria Island, Lagos")
+            pumpLooper(5)
+        }
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                com.example.ui.screens.CheckoutScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Proceed with Delivery", substring = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Open OPay Merchant Portal and click "Send Receipt as PDF"
+        composeRule.onNodeWithTag("direct_portal_opay_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("direct_portal_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("merchant_portal_send_pdf_receipt_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        runBlocking {
+            repeat(35) {
+                if (viewModel.pendingSharedReceipt.value?.sourceAppLabel == "${PaymentMethod.OPAY.title} (PDF)") return@repeat
+                pumpLooper(4)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val latestToast = org.robolectric.shadows.ShadowToast.getTextOfLatestToast()
+        assertEquals(
+            "Expected ${PaymentMethod.OPAY.title} (PDF) pending receipt (latestToast=$latestToast)",
+            "${PaymentMethod.OPAY.title} (PDF)",
+            viewModel.pendingSharedReceipt.value?.sourceAppLabel
+        )
+        assertTrue(viewModel.pendingSharedReceipt.value?.receiptUri?.startsWith("file://") == true)
+        composeRule.onNodeWithTag("direct_portal_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("checkout_upload_receipt_box")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Merchant Payment Receipt Automatically Pasted", substring = true)
+            .assertIsDisplayed()
+
+        // Open Moniepoint Merchant Portal and click "Send Receipt as Word"
+        composeRule.onNodeWithText("Moniepoint MFB", substring = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("direct_portal_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("merchant_portal_send_word_receipt_button")
+            .performScrollTo()
+            .performClick()
+
+        runBlocking {
+            repeat(25) {
+                if (viewModel.pendingSharedReceipt.value?.sourceAppLabel == "${PaymentMethod.MONIEPOINT.title} (WORD)") return@repeat
+                pumpLooper(4)
+            }
+        }
+        composeRule.waitForIdle()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(
+            "${PaymentMethod.MONIEPOINT.title} (WORD)",
+            viewModel.pendingSharedReceipt.value?.sourceAppLabel
+        )
+        assertTrue(viewModel.pendingSharedReceipt.value?.receiptUri?.startsWith("file://") == true)
+        composeRule.onNodeWithTag("direct_portal_dialog").assertDoesNotExist()
+        composeRule.onNodeWithText("Merchant Payment Receipt Automatically Pasted", substring = true)
             .assertIsDisplayed()
     }
 }

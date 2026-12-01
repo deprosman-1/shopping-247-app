@@ -11,8 +11,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.FlatShippingFeeConfig
 import com.example.util.OrderSlipFormatter
 import androidx.compose.animation.AnimatedVisibility
@@ -54,6 +56,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalAtm
 import androidx.compose.material.icons.filled.LocalShipping
@@ -362,8 +365,16 @@ fun CheckoutScreen(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            receiptImageUriString = uri.toString()
-            Toast.makeText(context, "Bank Payment Receipt Attached!", Toast.LENGTH_SHORT).show()
+            viewModel.attachPickedOrDownloadedReceipt(
+                context = context,
+                sourceUri = uri,
+                fallbackMethod = activeDirectPortalMethod ?: selectedPaymentMethod
+            ) { ok, msg ->
+                if (!ok) {
+                    receiptImageUriString = uri.toString()
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -529,7 +540,15 @@ fun CheckoutScreen(
                                 )
                             },
                             onChooseDocumentReceipt = {
-                                documentReceiptLauncher.launch(arrayOf("image/*", "application/pdf"))
+                                documentReceiptLauncher.launch(
+                                    arrayOf(
+                                        "image/*",
+                                        "application/pdf",
+                                        "application/msword",
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                        "text/html"
+                                    )
+                                )
                             },
                             onPasteCopiedReceipt = {
                                 viewModel.checkClipboardForMerchantReceiptOnReturn(
@@ -847,7 +866,122 @@ fun CheckoutScreen(
                 )
             },
             onChooseDocumentReceipt = {
-                documentReceiptLauncher.launch(arrayOf("image/*", "application/pdf"))
+                documentReceiptLauncher.launch(
+                    arrayOf(
+                        "image/*",
+                        "application/pdf",
+                        "application/msword",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        "text/html"
+                    )
+                )
+            },
+            onSendReceiptAsPdf = {
+                viewModel.generateAndAttachMerchantPortalReceipt(
+                    context = context,
+                    format = "PDF",
+                    paymentMethod = portalMethod,
+                    accountNumber = portalAcctNum,
+                    accountName = portalAcctName,
+                    customerName = fullName,
+                    customerPhone = phone,
+                    deliveryAddress = address,
+                    deliveryConditionTitle = "${selectedDeliveryOption?.title ?: "Standard Delivery"} (${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel})",
+                    deliveryFeeAmount = deliveryFee,
+                    payableAmount = payableNow,
+                    senderName = senderName.ifBlank { fullName },
+                    paymentReference = paymentReference
+                ) { ok, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    if (ok) {
+                        com.example.util.MerchantPaymentOverlayManager.clearOverlay(context)
+                        activeDirectPortalMethod = null
+                    }
+                }
+            },
+            onSendReceiptAsWord = {
+                viewModel.generateAndAttachMerchantPortalReceipt(
+                    context = context,
+                    format = "WORD",
+                    paymentMethod = portalMethod,
+                    accountNumber = portalAcctNum,
+                    accountName = portalAcctName,
+                    customerName = fullName,
+                    customerPhone = phone,
+                    deliveryAddress = address,
+                    deliveryConditionTitle = "${selectedDeliveryOption?.title ?: "Standard Delivery"} (${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel})",
+                    deliveryFeeAmount = deliveryFee,
+                    payableAmount = payableNow,
+                    senderName = senderName.ifBlank { fullName },
+                    paymentReference = paymentReference
+                ) { ok, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    if (ok) {
+                        com.example.util.MerchantPaymentOverlayManager.clearOverlay(context)
+                        activeDirectPortalMethod = null
+                    }
+                }
+            },
+            onWebViewReceiptDownload = { downloadUrl, mimeHint, _ ->
+                checkoutCoroutineScope.launch {
+                    val tempFileUri = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val dir = java.io.File(context.cacheDir, "portal_downloads").apply { mkdirs() }
+                            val lowerMime = mimeHint.lowercase()
+                            val ext = when {
+                                lowerMime.contains("pdf") || downloadUrl.endsWith(".pdf", ignoreCase = true) -> "pdf"
+                                lowerMime.contains("wordprocessingml") || downloadUrl.endsWith(".docx", ignoreCase = true) -> "docx"
+                                lowerMime.contains("msword") || lowerMime.contains("word") || downloadUrl.endsWith(".doc", ignoreCase = true) -> "doc"
+                                else -> "jpg"
+                            }
+                            val outFile = java.io.File(dir, "portal_receipt_${System.currentTimeMillis()}.$ext")
+                            if (downloadUrl.startsWith("data:", ignoreCase = true)) {
+                                val commaIdx = downloadUrl.indexOf(',')
+                                if (commaIdx > 0) {
+                                    val meta = downloadUrl.substring(5, commaIdx)
+                                    val body = downloadUrl.substring(commaIdx + 1)
+                                    val bytes = if (meta.contains(";base64", ignoreCase = true)) {
+                                        android.util.Base64.decode(body, android.util.Base64.DEFAULT)
+                                    } else {
+                                        java.net.URLDecoder.decode(body, "UTF-8").toByteArray(Charsets.UTF_8)
+                                    }
+                                    outFile.writeBytes(bytes)
+                                    Uri.fromFile(outFile)
+                                } else null
+                            } else if (downloadUrl.startsWith("http://", ignoreCase = true) || downloadUrl.startsWith("https://", ignoreCase = true)) {
+                                val conn = (java.net.URL(downloadUrl).openConnection() as java.net.HttpURLConnection).apply {
+                                    connectTimeout = 10000
+                                    readTimeout = 15000
+                                    instanceFollowRedirects = true
+                                }
+                                conn.inputStream.use { input ->
+                                    outFile.outputStream().use { output -> input.copyTo(output) }
+                                }
+                                if (outFile.exists() && outFile.length() > 0L) Uri.fromFile(outFile) else null
+                            } else null
+                        }.getOrNull()
+                    }
+                    if (tempFileUri != null) {
+                        viewModel.attachPickedOrDownloadedReceipt(
+                            context = context,
+                            sourceUri = tempFileUri,
+                            mimeTypeHint = mimeHint.ifBlank { null },
+                            fallbackMethod = portalMethod
+                        ) { ok, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            if (ok) {
+                                com.example.util.MerchantPaymentOverlayManager.clearOverlay(context)
+                                activeDirectPortalMethod = null
+                            }
+                        }
+                    } else {
+                        Toast.makeText(
+                            context,
+                            "Tap 'Send Receipt as PDF' or 'Send Receipt as Word' above to attach directly to Checkout.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
             },
             onPasteCopiedReceipt = {
                 viewModel.checkClipboardForMerchantReceiptOnReturn(
@@ -2264,6 +2398,7 @@ private fun PaymentConfirmedStatusStep(
                     Button(
                         onClick = {
                             viewModel.recordForwardedReceiptToOdiya(order, "WORD")
+                            viewModel.stageGeneratedOrderReceiptForCheckout(context, order, "WORD")
                             WordInvoiceExporter.forwardWordReceiptToOdiya(context, order, storeProfile)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = MoniepointBlue, contentColor = Color.White),
@@ -2298,6 +2433,7 @@ private fun PaymentConfirmedStatusStep(
                     Button(
                         onClick = {
                             viewModel.recordForwardedReceiptToOdiya(order, "PDF")
+                            viewModel.stageGeneratedOrderReceiptForCheckout(context, order, "PDF")
                             PdfInvoiceExporter.forwardPdfReceiptToOdiya(context, order, storeProfile)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C), contentColor = Color.White),
@@ -4548,6 +4684,9 @@ private fun DirectPortalCheckoutDialog(
     receiptImageUri: Uri? = null,
     onChooseReceipt: () -> Unit = {},
     onChooseDocumentReceipt: () -> Unit = {},
+    onSendReceiptAsPdf: () -> Unit = {},
+    onSendReceiptAsWord: () -> Unit = {},
+    onWebViewReceiptDownload: (url: String, mimeType: String, contentDisposition: String) -> Unit = { _, _, _ -> },
     onPasteCopiedReceipt: () -> Unit = {},
     isProcessing: Boolean,
     onDismiss: () -> Unit,
@@ -4865,58 +5004,97 @@ private fun DirectPortalCheckoutDialog(
                             fontSize = 11.5.sp,
                             color = if (receiptImageUri != null) SuccessGreen else portalColor
                         )
-                        Text(
-                            text = if (receiptImageUri != null) {
-                                "Your ${paymentMethod.title} payment receipt is pasted in Checkout's 'Upload Payment Receipt' box. Tap Return to Complete Payment, then tap Submit Order and Payment Receipt."
-                            } else {
-                                "Share directly from ${paymentMethod.title} to ODIYA, or Copy Receipt & return to ODIYA — it pastes automatically into Checkout's receipt box (or tap Paste/Attach below)."
-                            },
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (receiptImageUri == null) {
-                            OutlinedButton(
-                                onClick = onPasteCopiedReceipt,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(40.dp)
-                                    .testTag("direct_portal_paste_receipt_button")
+                            Text(
+                                text = if (receiptImageUri != null) {
+                                    "Your ${paymentMethod.title} payment receipt is pasted in Checkout's 'Upload Payment Receipt' box. Tap Return to Complete Payment, then tap Submit Order and Payment Receipt."
+                                } else {
+                                    "Send your ${paymentMethod.title} receipt directly into Checkout's 'Upload Payment Receipt' box as PDF or Word below, or share/copy from ${paymentMethod.title}."
+                                },
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "AUTO-UPLOAD GENERATED RECEIPT TO CHECKOUT BOX",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                color = portalColor
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Paste Copied Receipt", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Button(
+                                    onClick = onSendReceiptAsPdf,
+                                    colors = ButtonDefaults.buttonColors(containerColor = portalColor, contentColor = Color.White),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("merchant_portal_send_pdf_receipt_button")
+                                ) {
+                                    Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Send Receipt as PDF", fontSize = 11.sp, fontWeight = FontWeight.Black, maxLines = 2)
+                                }
+                                Button(
+                                    onClick = onSendReceiptAsWord,
+                                    colors = ButtonDefaults.buttonColors(containerColor = MoniepointBlue, contentColor = Color.White),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("merchant_portal_send_word_receipt_button")
+                                ) {
+                                    Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Send Receipt as Word", fontSize = 11.sp, fontWeight = FontWeight.Black, maxLines = 2)
+                                }
                             }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = onChooseReceipt,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("direct_portal_attach_receipt_image_button")
-                            ) {
-                                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (receiptImageUri != null) "Change Image" else "Attach Image", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            if (receiptImageUri == null) {
+                                OutlinedButton(
+                                    onClick = onPasteCopiedReceipt,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(40.dp)
+                                        .testTag("direct_portal_paste_receipt_button")
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Paste Copied Receipt", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
-                            OutlinedButton(
-                                onClick = onChooseDocumentReceipt,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("direct_portal_attach_receipt_pdf_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Attach PDF/Slip", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                OutlinedButton(
+                                    onClick = onChooseReceipt,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("direct_portal_attach_receipt_image_button")
+                                ) {
+                                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (receiptImageUri != null) "Change Image" else "Attach Image", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = onChooseDocumentReceipt,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("direct_portal_attach_receipt_pdf_button")
+                                ) {
+                                    Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Attach PDF/Word", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
-                }
 
                 // Customer verification summary
                 Text(
@@ -5017,6 +5195,15 @@ private fun DirectPortalCheckoutDialog(
 
                                                     override fun onPageFinished(view: WebView?, url: String?) {
                                                         webPageLoading = false
+                                                    }
+                                                }
+                                                setDownloadListener { dlUrl, _, contentDisposition, mimeType, _ ->
+                                                    if (!dlUrl.isNullOrBlank()) {
+                                                        onWebViewReceiptDownload(
+                                                            dlUrl,
+                                                            mimeType.orEmpty(),
+                                                            contentDisposition.orEmpty()
+                                                        )
                                                     }
                                                 }
                                                 loadUrl(merchantPortalUrl)
