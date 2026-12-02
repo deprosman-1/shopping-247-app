@@ -7981,7 +7981,12 @@ private fun SupabaseCloudTab(
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = Color.White,
-                            border = BorderStroke(1.5.dp, CyberCyan.copy(alpha = 0.4f))
+                            border = BorderStroke(1.5.dp, CyberCyan.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .clickable {
+                                    com.example.util.WebPortalExporter.openSingleClickLinkOrQr(context, qrTarget)
+                                }
+                                .testTag("admin_qr_code_clickable")
                         ) {
                             QrCodeView(
                                 content = qrTarget.trim(),
@@ -7995,11 +8000,77 @@ private fun SupabaseCloudTab(
                         val effVerLabel = "v$effVerName • Build $effVerCode"
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = if (liveWebCustomerLink != null) "QR Target: Live Store Web Link ($effVerLabel)" else "QR Target: ODIYA Direct App Link ($effVerLabel)",
+                            text = if (liveWebCustomerLink != null) {
+                                "Tap QR Code or Link to open in 1 click • Live Store Link ($effVerLabel)"
+                            } else {
+                                "Tap QR Code or Link to open in 1 click • ODIYA Direct App Link ($effVerLabel)"
+                            },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = SuccessGreen
+                            color = SuccessGreen,
+                            textAlign = TextAlign.Center
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    com.example.util.WebPortalExporter.openSingleClickLinkOrQr(context, qrTarget)
+                                }
+                                .testTag("admin_qr_link_card")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = if (liveWebCustomerLink != null) "Store Web Link (Tap once to open)" else "Store App Link (Tap once to open)",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CyberCyan
+                                )
+                                Text(
+                                    text = qrTarget,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        if (!directAppLink.isNullOrBlank() && directAppLink != qrTarget) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SuccessGreen.copy(alpha = 0.1f),
+                                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        com.example.util.WebPortalExporter.openSingleClickLinkOrQr(context, directAppLink)
+                                    }
+                                    .testTag("admin_direct_app_link_card")
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                    Text(
+                                        text = "Direct App Link (Tap once to open ODIYA)",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SuccessGreen
+                                    )
+                                    Text(
+                                        text = directAppLink,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(10.dp))
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

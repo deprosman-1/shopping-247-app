@@ -359,10 +359,13 @@ fun CustomerInboxPage(viewModel: MainViewModel) {
     val supportTickets by viewModel.supportTickets.collectAsState()
     val adminPromo by viewModel.adminPromo.collectAsState()
     val cloudStatusState by viewModel.cloudStatusMessage.collectAsState()
+    val notifications by viewModel.customerNotifications.collectAsState()
+    val unreadCount by viewModel.customerNotificationCount.collectAsState()
     val cloudStatus = cloudStatusState.orEmpty()
     val dateFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
-    val hasAnyItem = adminPromo.isActive ||
+    val hasAnyItem = notifications.isNotEmpty() ||
+        adminPromo.isActive ||
         allOrders.isNotEmpty() ||
         preOrders.isNotEmpty() ||
         supportTickets.isNotEmpty() ||
@@ -374,6 +377,119 @@ fun CustomerInboxPage(viewModel: MainViewModel) {
             .fillMaxWidth()
             .testTag("account_inbox_page")
     ) {
+        if (notifications.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (unreadCount > 0) {
+                        "NOTIFICATIONS (✓ $unreadCount NEW)"
+                    } else {
+                        "NOTIFICATIONS (${notifications.size})"
+                    },
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Black,
+                    color = if (unreadCount > 0) SuccessGreen else CyberCyan
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (unreadCount > 0) {
+                        TextButton(
+                            onClick = { viewModel.markAllCustomerNotificationsRead() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("mark_all_notifications_read_button")
+                        ) {
+                            Text("Mark All Read ✓", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
+                        }
+                    }
+                    TextButton(
+                        onClick = { viewModel.clearCustomerNotifications() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("clear_notifications_button")
+                    ) {
+                        Text("Clear", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            notifications.take(25).forEach { item ->
+                val isUnread = !item.isRead
+                Card(
+                    onClick = {
+                        viewModel.markCustomerNotificationRead(item.id)
+                        when (item.category) {
+                            "ORDER", "PAYMENT" -> {
+                                if (item.referenceId.isNotBlank()) viewModel.openOrderTracking(item.referenceId)
+                                else viewModel.navigateTo(AppScreen.ORDERS)
+                            }
+                            "PRE_ORDER" -> viewModel.selectCustomerAccountDestination(com.example.CustomerAccountDestination.PRE_ORDER)
+                            "SUPPORT" -> viewModel.navigateTo(AppScreen.HELP_SUPPORT)
+                            "PARTNERSHIP" -> viewModel.selectCustomerAccountDestination(com.example.CustomerAccountDestination.PARTNERSHIP)
+                            "LIVE_CHAT" -> viewModel.navigateTo(AppScreen.LIVE_CALL)
+                            else -> viewModel.navigateToHome()
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isUnread) {
+                            SuccessGreen.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        }
+                    ),
+                    border = if (isUnread) BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.65f)) else null,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = if (isUnread) Icons.Default.CheckCircle else Icons.Default.Notifications,
+                            contentDescription = if (isUnread) "Unread Notification" else "Read Notification",
+                            tint = if (isUnread) SuccessGreen else CyberCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = item.title,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.5.sp,
+                                    color = if (isUnread) SuccessGreen else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isUnread) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = SuccessGreen
+                                    ) {
+                                        Text(
+                                            text = "✓ NEW",
+                                            color = Color.White,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Black,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (item.body.isNotBlank()) {
+                                Text(item.body, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(dateFormat.format(Date(item.createdAt)), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+
         if (adminPromo.isActive) {
             Card(
                 shape = RoundedCornerShape(16.dp),

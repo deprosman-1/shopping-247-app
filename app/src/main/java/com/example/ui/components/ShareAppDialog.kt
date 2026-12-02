@@ -9,6 +9,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,11 +71,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.example.MainViewModel
 import com.example.data.model.StoreProfileConfig
@@ -238,10 +242,13 @@ fun ShareAppDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Card(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxWidth(0.95f)
                 .padding(6.dp)
                 .testTag("share_app_dialog"),
             shape = RoundedCornerShape(26.dp),
@@ -591,13 +598,17 @@ fun ShareAppDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // High-Precision Scannable QR Code (ISO/IEC 18004)
+                // High-Precision Scannable QR Code (ISO/IEC 18004) — Single-click opens link directly
                 Box(
                     modifier = Modifier
                         .size(224.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .border(2.dp, SuccessGreen.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+                        .clickable {
+                            com.example.util.WebPortalExporter.openSingleClickLinkOrQr(context, activeShareUrl)
+                        }
                         .padding(4.dp)
+                        .testTag("share_qr_code_box")
                 ) {
                     QrCodeView(
                         content = activeShareUrl.trim(),
@@ -625,7 +636,7 @@ fun ShareAppDialog(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Point any QR Code Scanner, Phone Camera, or Google Lens here to open & install $effectiveVersionBadge instantly",
+                    text = "Tap the QR Code or Link once to open in 1 click • Scan with any Camera or Google Lens for $effectiveVersionBadge",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -659,11 +670,18 @@ fun ShareAppDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Shareable URL Box with Copy URL & Copy Invite actions
+                // Shareable URL Box (Tap once anywhere on link card to open directly; Copy icon beside it)
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.fillMaxWidth()
+                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            com.example.util.WebPortalExporter.openSingleClickLinkOrQr(context, activeShareUrl)
+                        }
+                        .testTag("share_app_link_card")
                 ) {
                     Row(
                         modifier = Modifier
@@ -674,20 +692,21 @@ fun ShareAppDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Shareable Link (QR Target)",
+                                text = "Shareable Link (Tap once to open)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = CyberCyan,
+                                fontWeight = FontWeight.Bold
                             )
-                            SelectionContainer {
-                                Text(
-                                    text = activeShareUrl,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 2,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
+                            Text(
+                                text = activeShareUrl,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textDecoration = TextDecoration.Underline,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
 
                         IconButton(
@@ -699,6 +718,60 @@ fun ShareAppDialog(
                             modifier = Modifier.testTag("copy_url_only_button")
                         ) {
                             Icon(Icons.Default.ContentCopy, contentDescription = "Copy Shareable Link", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+
+                if (directConnectUrl.isNotBlank() && linkMode != 1) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SuccessGreen.copy(alpha = 0.1f),
+                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                com.example.util.WebPortalExporter.openSingleClickLinkOrQr(context, directConnectUrl)
+                            }
+                            .testTag("share_direct_app_link_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Direct App Link (Tap once to open $storeName)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SuccessGreen,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = directConnectUrl,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textDecoration = TextDecoration.Underline,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("$storeName Direct App Link", directConnectUrl))
+                                    Toast.makeText(context, "✅ Direct App Link Copied!", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.testTag("copy_direct_app_link_button")
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy Direct App Link", tint = SuccessGreen)
+                            }
                         }
                     }
                 }
@@ -875,16 +948,8 @@ fun ShareAppDialog(
                                 activeShareUrl.startsWith("deprosboutique://", ignoreCase = true)
                             when {
                                 isAppScheme -> {
-                                    try {
-                                        val deepIntent = Intent(Intent.ACTION_VIEW, Uri.parse(activeShareUrl)).apply {
-                                            setPackage(context.packageName)
-                                            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                        }
-                                        context.startActivity(deepIntent)
-                                        onDismiss()
-                                    } catch (e: Exception) {
-                                        openInWebBrowser(context, activeShareUrl)
-                                    }
+                                    com.example.util.WebPortalExporter.openSingleClickLinkOrQr(context, activeShareUrl)
+                                    onDismiss()
                                 }
                                 isPreviewHost || activeShareUrl.isBlank() -> {
                                     Toast.makeText(context, "🌐 Opening Built-In Live Web Portal Preview...", Toast.LENGTH_SHORT).show()

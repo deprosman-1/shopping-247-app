@@ -1338,6 +1338,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _customerAccountDestination = MutableStateFlow(CustomerAccountDestination.MENU)
     val customerAccountDestination: StateFlow<CustomerAccountDestination> = _customerAccountDestination.asStateFlow()
 
+    val customerNotifications: StateFlow<List<com.example.util.CustomerNotificationItem>> =
+        ShopNotificationHelper.customerNotifications
+
+    val customerNotificationCount: StateFlow<Int> =
+        ShopNotificationHelper.unreadCustomerNotificationCount
+
+    fun refreshCustomerNotifications() {
+        ShopNotificationHelper.refreshCustomerNotifications(getApplication())
+    }
+
+    fun markAllCustomerNotificationsRead() {
+        ShopNotificationHelper.markAllCustomerNotificationsRead(getApplication())
+    }
+
+    fun markCustomerNotificationRead(notificationId: String) {
+        ShopNotificationHelper.markCustomerNotificationRead(getApplication(), notificationId)
+    }
+
+    fun clearCustomerNotifications() {
+        ShopNotificationHelper.clearCustomerNotifications(getApplication())
+    }
+
     private val _orderTrackingState = MutableStateFlow(OrderTrackingUiState())
     val orderTrackingState: StateFlow<OrderTrackingUiState> = _orderTrackingState.asStateFlow()
 
@@ -2663,6 +2685,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isOnline: StateFlow<Boolean> = offlineConnectivityManager.isOnline
 
     init {
+        ShopNotificationHelper.refreshCustomerNotifications(application)
         _preOrderRequests.value = loadPreOrderRequests()
         _latestVersionName.value = _storeProfile.value.latestAppVersionName
         if (_storeProfile.value.updateReleaseNotes.isNotBlank()) {
@@ -8369,16 +8392,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val responder = ev.payload.optString("responderName", "Store Admin")
                     val modeStr = ev.payload.optString("mode", state.mode.name)
                     val mode = LiveCallMode.fromWire(modeStr, state.mode)
+                    val bannerText = if (mode == LiveCallMode.CHAT) {
+                        "$responder joined Live Chat"
+                    } else {
+                        "$responder answered — linking live ${mode.label.lowercase()}..."
+                    }
                     _liveCallState.value = state.copy(
                         phase = if (mode == LiveCallMode.CHAT) LiveCallPhase.CONNECTED else LiveCallPhase.CONNECTING,
                         mode = mode,
                         peerName = responder,
-                        statusBanner = if (mode == LiveCallMode.CHAT) {
-                            "$responder joined Live Chat"
-                        } else {
-                            "$responder answered — linking live ${mode.label.lowercase()}..."
-                        }
+                        statusBanner = bannerText
                     )
+                    if (!isAdminDevice) {
+                        ShopNotificationHelper.notifyCustomerLiveMessage(
+                            context = getApplication(),
+                            senderName = responder,
+                            messageText = bannerText,
+                            roomId = ev.roomId
+                        )
+                    }
                 }
             }
             "DECLINE" -> {
@@ -8521,6 +8553,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             text = textBody,
                             timestamp = tsNow
                         )
+                        if (isFromAdmin) {
+                            ShopNotificationHelper.notifyCustomerLiveMessage(
+                                context = getApplication(),
+                                senderName = senderName,
+                                messageText = textBody,
+                                roomId = ev.roomId.ifBlank { state.roomId }
+                            )
+                        }
                     }
                 }
             }

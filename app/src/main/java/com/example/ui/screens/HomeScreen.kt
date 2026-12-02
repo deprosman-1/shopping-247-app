@@ -140,6 +140,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -181,6 +182,7 @@ fun HomeScreen(
     var isSearchExpanded by remember { mutableStateOf(false) }
     val cartCount by viewModel.cartTotalCount.collectAsState()
     val wishlistCount by viewModel.wishlistCount.collectAsState()
+    val customerNotificationCount by viewModel.customerNotificationCount.collectAsState()
     val wishlistIds by viewModel.wishlistIds.collectAsState()
     val pendingSharedReceipt by viewModel.pendingSharedReceipt.collectAsState()
     val currentCustomer by viewModel.currentCustomer.collectAsState()
@@ -385,12 +387,46 @@ fun HomeScreen(
                                 onClick = { viewModel.openCustomerAccountShortcut() },
                                 modifier = Modifier.size(38.dp).testTag("home_customer_account_shortcut")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Person,
-                                    contentDescription = "Customer Account Shortcut",
-                                    tint = if (currentCustomer != null) SuccessGreen else AccentGold,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                BadgedBox(
+                                    badge = {
+                                        if (customerNotificationCount > 0) {
+                                            val countLabel = if (customerNotificationCount > 99) "99+" else customerNotificationCount.toString()
+                                            Badge(
+                                                containerColor = SuccessGreen,
+                                                contentColor = Color.White,
+                                                modifier = Modifier.testTag("home_account_notification_badge")
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(1.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = "Notification received",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(8.dp)
+                                                    )
+                                                    Text(
+                                                        text = countLabel,
+                                                        fontWeight = FontWeight.Black,
+                                                        fontSize = 8.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Person,
+                                        contentDescription = if (customerNotificationCount > 0) {
+                                            "Customer Account Shortcut • $customerNotificationCount notification(s) received"
+                                        } else {
+                                            "Customer Account Shortcut"
+                                        },
+                                        tint = if (currentCustomer != null) SuccessGreen else AccentGold,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
 
                             IconButton(
@@ -1649,7 +1685,11 @@ fun HomeScreen(
                                 .size(224.dp)
                                 .clip(RoundedCornerShape(18.dp))
                                 .border(2.dp, CyberCyan.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                                .clickable {
+                                    com.example.util.WebPortalExporter.openSingleClickLinkOrQr(context, dynamicCatalogUrl)
+                                }
                                 .padding(4.dp)
+                                .testTag("home_catalog_qr_box")
                         ) {
                             QrCodeView(
                                 content = dynamicCatalogUrl,
@@ -1658,7 +1698,7 @@ fun HomeScreen(
                         }
 
                         Text(
-                            text = "Physical store visitors can scan this QR code to open this exact catalog view on their phone or install ${storeProfile.storeName.ifBlank { "ODIYA" }}.",
+                            text = "Tap the QR code or link once to open in 1 click, or scan with any phone camera to open ${storeProfile.storeName.ifBlank { "ODIYA" }}.",
                             fontSize = 11.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -1667,16 +1707,39 @@ fun HomeScreen(
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier.fillMaxWidth()
+                            border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    com.example.util.WebPortalExporter.openSingleClickLinkOrQr(context, dynamicCatalogUrl)
+                                }
+                                .testTag("home_catalog_qr_link_card")
                         ) {
                             Text(
                                 text = dynamicCatalogUrl,
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace,
+                                textDecoration = TextDecoration.Underline,
+                                color = CyberCyan,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                             )
+                        }
+
+                        Button(
+                            onClick = {
+                                com.example.util.WebPortalExporter.openSingleClickLinkOrQr(context, dynamicCatalogUrl)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("open_catalog_qr_link_button")
+                        ) {
+                            Text("Open Store Link (1 Click)", fontSize = 12.sp, fontWeight = FontWeight.Black)
                         }
 
                         Row(

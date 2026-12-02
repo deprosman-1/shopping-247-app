@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -36,6 +37,7 @@ import com.example.util.ShopNotificationHelper
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
@@ -93,6 +95,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
@@ -138,7 +141,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppDefenseManager.installCrashGuard(applicationContext)
-        enableEdgeToEdge()
+        val odiyaDeepEmerald = android.graphics.Color.parseColor("#052E16")
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(odiyaDeepEmerald),
+            navigationBarStyle = SystemBarStyle.dark(odiyaDeepEmerald)
+        )
         val coilOkHttp = okhttp3.OkHttpClient.Builder()
             .dispatcher(
                 okhttp3.Dispatcher().apply {
@@ -377,6 +384,7 @@ fun DeprosApp(
     val currentScreen by viewModel.currentScreen.collectAsState()
     val cartCount by viewModel.cartTotalCount.collectAsState()
     val wishlistCount by viewModel.wishlistCount.collectAsState()
+    val customerNotificationCount by viewModel.customerNotificationCount.collectAsState()
     val activeReceipt by viewModel.activeReceipt.collectAsState()
     val isFullScreen by viewModel.isFullScreen.collectAsState()
     val storeProfile by viewModel.storeProfile.collectAsState()
@@ -510,6 +518,7 @@ fun DeprosApp(
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshCustomerNotifications()
                 viewModel.checkForAppUpdates(showPopupIfFound = true, onResult = null)
                 viewModel.checkClipboardForMerchantReceiptOnReturn(context)
             }
@@ -583,6 +592,11 @@ fun DeprosApp(
         viewModel.navigateBack()
     }
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF052E16))
+    ) {
     Scaffold(
         contentWindowInsets = if (isFullScreen) {
             WindowInsets(0, 0, 0, 0)
@@ -590,13 +604,14 @@ fun DeprosApp(
             WindowInsets.statusBars.union(WindowInsets.displayCutout)
         },
         bottomBar = {
-            // Show bottom navigation bar on primary destinations
+            // Show bottom navigation bar on primary destinations once brand splash finishes
             if (currentScreen != AppScreen.PRODUCT_DETAIL &&
                 currentScreen != AppScreen.CHECKOUT &&
                 currentScreen != AppScreen.PARTNER_PORTAL &&
                 currentScreen != AppScreen.HELP_SUPPORT &&
                 currentScreen != AppScreen.LIVE_CALL &&
-                !isFullScreen
+                !isFullScreen &&
+                !showFullScreenBrandSplash
             ) {
                 NavigationBar(
                     modifier = Modifier
@@ -693,10 +708,47 @@ fun DeprosApp(
                         selected = currentScreen == AppScreen.AUTH,
                         onClick = { viewModel.openCustomerAccountShortcut() },
                         icon = {
-                            Icon(
-                                imageVector = if (currentScreen == AppScreen.AUTH) Icons.Filled.Person else Icons.Outlined.Person,
-                                contentDescription = "Account"
-                            )
+                            BadgedBox(
+                                badge = {
+                                    if (customerNotificationCount > 0) {
+                                        val countLabel = if (customerNotificationCount > 99) "99+" else customerNotificationCount.toString()
+                                        Badge(
+                                            containerColor = SuccessGreen,
+                                            contentColor = Color.White,
+                                            modifier = Modifier.testTag("nav_account_notification_badge")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = "Notification received",
+                                                    tint = Color.White,
+                                                    modifier = Modifier
+                                                        .size(10.dp)
+                                                        .testTag("nav_account_tick_good")
+                                                )
+                                                Text(
+                                                    text = countLabel,
+                                                    fontWeight = FontWeight.Black,
+                                                    fontSize = 10.sp,
+                                                    modifier = Modifier.testTag("nav_account_badge_count")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (currentScreen == AppScreen.AUTH) Icons.Filled.Person else Icons.Outlined.Person,
+                                    contentDescription = if (customerNotificationCount > 0) {
+                                        "Account • $customerNotificationCount notification(s) received"
+                                    } else {
+                                        "Account"
+                                    }
+                                )
+                            }
                         },
                         label = { Text("Account", fontWeight = if (currentScreen == AppScreen.AUTH) FontWeight.Bold else FontWeight.Normal) },
                         modifier = Modifier.testTag("nav_account")
@@ -892,11 +944,15 @@ fun DeprosApp(
             }
             }
         }
+    }
 
-        // Full-Screen "ODIYA" Brand Launch Overlay (Edge-to-Edge Immersive View)
+        // Full-Screen "ODIYA" Brand Launch Overlay (Edge-to-Edge Immersive View ABOVE Scaffold & Bottom Navigation Bar)
         AnimatedVisibility(
             visible = showFullScreenBrandSplash,
-            exit = fadeOut(animationSpec = tween(durationMillis = 380))
+            exit = fadeOut(animationSpec = tween(durationMillis = 380)),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(10f)
         ) {
             Box(
                 modifier = Modifier
@@ -1016,6 +1072,7 @@ fun DeprosApp(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .zIndex(20f)
                     .background(tintColor)
                     .testTag("eye_care_brightness_overlay")
             )

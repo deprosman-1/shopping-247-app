@@ -118,6 +118,7 @@ fun AuthScreen(
     val initialAuthTab by viewModel.authTab.collectAsState()
     val isWideDualAxisMode by viewModel.isWideDualAxisMode.collectAsState()
     val allOrders by viewModel.allOrders.collectAsState()
+    val customerNotificationCount by viewModel.customerNotificationCount.collectAsState()
     val allProducts by viewModel.allProducts.collectAsState()
     val wishlistCount by viewModel.wishlistCount.collectAsState()
     val preOrders by viewModel.preOrderRequests.collectAsState()
@@ -351,14 +352,19 @@ fun AuthScreen(
                             testTag = "account_menu_welcome"
                         )
 
-                        val inboxCount = allOrders.size + preOrders.size + supportTickets.size
+                        val inboxCount = customerNotificationCount + allOrders.size + preOrders.size + supportTickets.size
                         CustomerAccountMenuItem(
                             title = "INBOX",
-                            subtitle = if (inboxCount > 0) "$inboxCount notification(s) & order/ticket updates" else "Store alerts, order updates & messages",
+                            subtitle = when {
+                                customerNotificationCount > 0 -> "✓ $customerNotificationCount unread notification(s) • Tap to view"
+                                inboxCount > 0 -> "$inboxCount notification(s) & order/ticket updates"
+                                else -> "Store alerts, order updates & messages"
+                            },
                             icon = Icons.Default.Inbox,
                             accentColor = CyberCyan,
                             onClick = { viewModel.selectCustomerAccountDestination(CustomerAccountDestination.INBOX) },
-                            testTag = "account_menu_inbox"
+                            testTag = "account_menu_inbox",
+                            badgeCount = customerNotificationCount
                         )
 
                         CustomerAccountMenuItem(
@@ -998,7 +1004,8 @@ private fun CustomerAccountMenuItem(
     icon: ImageVector,
     accentColor: Color,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    badgeCount: Int = 0
 ) {
     Card(
         onClick = onClick,
@@ -1038,6 +1045,21 @@ private fun CustomerAccountMenuItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
+            }
+            if (badgeCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = SuccessGreen,
+                    modifier = Modifier.padding(end = 6.dp)
+                ) {
+                    Text(
+                        text = "✓ ${if (badgeCount > 99) "99+" else badgeCount}",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

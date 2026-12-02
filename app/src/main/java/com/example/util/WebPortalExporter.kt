@@ -363,16 +363,50 @@ object WebPortalExporter {
         if (trimmed.startsWith("depros://", ignoreCase = true) ||
             trimmed.startsWith("deprosboutique://", ignoreCase = true)
         ) {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
-            } catch (e: Exception) {
-                Toast.makeText(context, "Could not open app link: ${e.message}", Toast.LENGTH_SHORT).show()
-            }
+            openSingleClickLinkOrQr(context, trimmed)
             return
         }
         openInExternalBrowserOnly(context, trimmed, forceStayOnWebIfPortal = true)
+    }
+
+    /**
+     * Opens any App Link (`depros://`, `deprosboutique://`) or Store Web / QR link on a SINGLE click
+     * without chooser prompts or forcing `?web=1` redirects.
+     */
+    fun openSingleClickLinkOrQr(context: Context, rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return false
+        return if (trimmed.startsWith("depros://", ignoreCase = true) ||
+            trimmed.startsWith("deprosboutique://", ignoreCase = true)
+        ) {
+            try {
+                val directAppIntent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
+                    `package` = context.packageName
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_NEW_TASK
+                    )
+                }
+                context.startActivity(directAppIntent)
+                true
+            } catch (_: Exception) {
+                try {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                    true
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Could not open app link: ${e.message}", Toast.LENGTH_SHORT).show()
+                    false
+                }
+            }
+        } else {
+            openInExternalBrowserOnly(context, trimmed, forceStayOnWebIfPortal = false)
+            true
+        }
     }
 
     /**
@@ -885,7 +919,7 @@ object WebPortalExporter {
         <div id="catalogQrCard" class="qr-card">
           <div class="qr-layout">
             <div class="qr-canvas-wrap">
-              <canvas id="catalogQrCanvas" width="210" height="210" aria-label="Dynamic Catalog QR Code"></canvas>
+              <canvas id="catalogQrCanvas" width="210" height="210" style="cursor:pointer;" title="Tap QR code to open in 1 click" aria-label="Dynamic Catalog QR Code" onclick="openCatalogQrSingleClick()"></canvas>
             </div>
             <div class="qr-meta">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
@@ -893,10 +927,11 @@ object WebPortalExporter {
                 <span id="catalogQrScope" class="badge badge-ok">All Products</span>
               </div>
               <div style="font-size:12px;color:#E2E8F0;line-height:1.4;">
-                Walk-in shoppers can scan this live QR code to open this exact digital storefront view or download the app. Updates automatically as you change category or search!
+                Tap the QR code or link once to open directly on 1 click, or scan with any camera! Updates automatically as you change category or search.
               </div>
-              <div id="catalogQrUrlPreview" class="qr-url-box"></div>
+              <div id="catalogQrUrlPreview" class="qr-url-box" style="cursor:pointer;text-decoration:underline;" title="Tap link to open in 1 click" onclick="openCatalogQrSingleClick()"></div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button id="openCatalogQrLinkBtn" type="button" class="btn btn-primary btn-sm" onclick="openCatalogQrSingleClick()">⚡ Open Link</button>
                 <button id="copyCatalogQrLinkBtn" type="button" class="btn btn-cyan btn-sm" onclick="copyCatalogQrLink()">📋 Copy Catalog Link</button>
                 <button id="downloadCatalogQrBtn" type="button" class="btn btn-gold btn-sm" onclick="downloadCatalogQrPoster()">🖼️ Save QR Poster</button>
                 <button id="shareCatalogQrWaBtn" type="button" class="btn btn-green btn-sm" onclick="shareCatalogOnWhatsApp()">💬 Share</button>
@@ -2794,6 +2829,19 @@ object WebPortalExporter {
       card.style.display = isHidden ? "block" : "none";
       if (btn) btn.innerText = isHidden ? "📱 Hide QR" : "📱 Catalog QR";
       if (isHidden) updateDynamicCatalogQr();
+    }
+
+    function openCatalogQrSingleClick() {
+      const activeCat = (typeof selectedCategory !== "undefined" ? selectedCategory : urlCatParam);
+      const searchEl = document.getElementById("searchBox");
+      const activeQ = searchEl ? searchEl.value.trim() : urlSearchParam;
+      if (isAndroid) {
+        const liveLinks = buildAppDeepLinks(activeCat, activeQ);
+        window.location.href = (isChromeAndroid || isWebView) ? liveLinks.androidIntentLink : liveLinks.customSchemeLink;
+      } else {
+        const url = getCurrentCatalogShareUrl();
+        window.open(url, "_blank", "noopener");
+      }
     }
 
     function copyCatalogQrLink() {

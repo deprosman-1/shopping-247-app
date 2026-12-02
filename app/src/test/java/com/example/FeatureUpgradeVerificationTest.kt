@@ -2099,5 +2099,143 @@ class FeatureUpgradeVerificationTest {
         assertTrue(updated.isCreditAlertConfirmed)
         assertEquals(CreditVerificationStatus.CONFIRMED_CREDITED, updated.creditVerificationStatus)
     }
-}
 
+    @Test
+    fun brandSplash_coversBottomNavigationBarOnLaunchUntilDismissed() {
+        composeRule.setContent {
+            MyApplicationTheme {
+                DeprosApp(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // During launch splash, bottom shortcut bar must NOT render uncovered over/around the splash
+        composeRule.onNodeWithTag("fullscreen_brand_splash").assertIsDisplayed()
+        composeRule.onNodeWithTag("bottom_nav_bar").assertDoesNotExist()
+
+        // Tapping splash enters the storefront and reveals bottom shortcuts cleanly
+        composeRule.onNodeWithTag("fullscreen_brand_splash").performClick()
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bottom_nav_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_home").assertIsDisplayed()
+    }
+
+    @Test
+    fun customerNotificationBadge_showsFigureAndTickGoodOnBottomAccountShortcut() {
+        runBlocking {
+            com.example.util.ShopNotificationHelper.clearCustomerNotifications(app)
+            com.example.util.ShopNotificationHelper.notifyPromoActivated(
+                context = app,
+                title = "Weekend Flash Sale",
+                discountPercent = 20,
+                category = "All"
+            )
+            com.example.util.ShopNotificationHelper.notifyOrderStatusChange(
+                context = app,
+                orderId = "ORD-BADGE-001",
+                newStatus = OrderStatus.CONFIRMED
+            )
+            com.example.util.ShopNotificationHelper.notifyCustomerLiveMessage(
+                context = app,
+                senderName = "ODIYA Admin",
+                messageText = "Your item is packed for delivery!",
+                roomId = "room_badge_1"
+            )
+            pumpLooper(4)
+        }
+        viewModel.refreshCustomerNotifications()
+        assertEquals(3, viewModel.customerNotificationCount.value)
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                DeprosApp(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Dismiss launch splash to inspect the bottom Customer shortcut badge
+        composeRule.onNodeWithTag("fullscreen_brand_splash").performClick()
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("nav_account", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_account_notification_badge", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_account_tick_good", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_account_badge_count", useUnmergedTree = true)
+            .assertTextContains("3")
+
+        // Marking all read clears the badge count cleanly
+        viewModel.markAllCustomerNotificationsRead()
+        runBlocking { pumpLooper(4) }
+        composeRule.waitForIdle()
+        assertEquals(0, viewModel.customerNotificationCount.value)
+        composeRule.onNodeWithTag("nav_account_notification_badge", useUnmergedTree = true)
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun appLinkAndQrCode_openOnSingleClick() {
+        // Test 1: WebPortalExporter.openSingleClickLinkOrQr opens Direct App Link (depros://) directly in 1 click
+        val shadowApp = Shadows.shadowOf(app)
+        shadowApp.clearNextStartedActivities()
+        val openedAppLink = com.example.util.WebPortalExporter.openSingleClickLinkOrQr(
+            context = app,
+            rawUrl = "depros://connect?sb_url=https%3A%2F%2Fdemo.supabase.co&sb_key=anon123"
+        )
+        assertTrue(openedAppLink)
+        val startedAppIntent = shadowApp.nextStartedActivity
+        assertNotNull(startedAppIntent)
+        assertEquals(android.content.Intent.ACTION_VIEW, startedAppIntent.action)
+        assertEquals("depros", startedAppIntent.data?.scheme)
+
+        // Test 2: Single-clicking QR Code Box and Shareable Link card inside ShareAppDialog launches ACTION_VIEW immediately
+        composeRule.setContent {
+            MyApplicationTheme {
+                com.example.ui.components.ShareAppDialog(
+                    onDismiss = {},
+                    viewModel = viewModel
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        fun extractViewIntent(started: android.content.Intent?): android.content.Intent? {
+            if (started == null) return null
+            if (started.action == android.content.Intent.ACTION_CHOOSER) {
+                @Suppress("DEPRECATION")
+                return started.getParcelableExtra(android.content.Intent.EXTRA_INTENT)
+            }
+            return started
+        }
+
+        shadowApp.clearNextStartedActivities()
+        composeRule.onNodeWithTag("share_qr_code_box")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        val qrStartedIntent = extractViewIntent(shadowApp.nextStartedActivity)
+        assertNotNull("Expected single click on QR code to launch ACTION_VIEW intent", qrStartedIntent)
+        assertEquals(android.content.Intent.ACTION_VIEW, qrStartedIntent!!.action)
+
+        shadowApp.clearNextStartedActivities()
+        composeRule.onNodeWithTag("share_app_link_card")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        val linkStartedIntent = extractViewIntent(shadowApp.nextStartedActivity)
+        assertNotNull("Expected single click on Shareable Link card to launch ACTION_VIEW intent", linkStartedIntent)
+        assertEquals(android.content.Intent.ACTION_VIEW, linkStartedIntent!!.action)
+
+        shadowApp.clearNextStartedActivities()
+        composeRule.onNodeWithTag("share_direct_app_link_card")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        val directStartedIntent = shadowApp.nextStartedActivity
+        assertNotNull("Expected single click on Direct App Link card to launch ACTION_VIEW intent", directStartedIntent)
+        assertEquals(android.content.Intent.ACTION_VIEW, directStartedIntent.action)
+        assertEquals("depros", directStartedIntent.data?.scheme)
+    }
+}
