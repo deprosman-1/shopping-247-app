@@ -6336,49 +6336,127 @@ private fun AdminOrderWorkflowActionsRow(
             }
 
             if (order.status == OrderStatus.PENDING_VERIFICATION) {
-                if (!order.isCreditAlertConfirmed) {
+                if (order.paymentMethod == PaymentMethod.PAYSTACK) {
+                    val isPaystackFailed = order.creditVerificationStatus == CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED
                     OutlinedButton(
                         onClick = {
-                            viewModel.recordOrderCreditAlertReceived(order.orderId)
-                            Toast.makeText(context, "✅ ODIYA Credit Alert Received! Payment Confirmation ON & Receipt sent.", Toast.LENGTH_SHORT).show()
+                            if (order.paymentReference.isNotBlank()) {
+                                viewModel.verifyPaystackPayment(
+                                    reference = order.paymentReference,
+                                    orderId = order.orderId
+                                ) { ok, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Awaiting Paystack credit signal for ${order.orderId}.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("admin_confirm_credit_alert_${order.orderId}")
+                            .testTag("admin_recheck_paystack_${order.orderId}")
                     ) {
-                        Text("Verify Credit", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        Text("Check Paystack", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        enabled = false,
+                        onClick = {},
+                        colors = ButtonDefaults.buttonColors(
+                            disabledContainerColor = if (isPaystackFailed) Color(0xFFDC2626).copy(alpha = 0.14f) else AccentGold.copy(alpha = 0.18f),
+                            disabledContentColor = if (isPaystackFailed) Color(0xFFDC2626) else Color(0xFF92400E)
+                        ),
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .testTag("admin_payment_confirmation_button_${order.orderId}")
+                    ) {
+                        Icon(
+                            imageVector = if (isPaystackFailed) Icons.Default.Warning else Icons.Default.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (isPaystackFailed) "Failed / Pending" else "Pending Credit",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    if (!order.isCreditAlertConfirmed) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.recordOrderCreditAlertReceived(order.orderId)
+                                Toast.makeText(context, "✅ Credit Alert Confirmed! Payment Confirmed ON & Customer notified.", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("admin_confirm_credit_alert_${order.orderId}")
+                        ) {
+                            Text("Verify Credit", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Button(
+                        enabled = order.isCreditAlertConfirmed,
+                        onClick = {
+                            viewModel.updateOrderStatus(order.orderId, OrderStatus.CONFIRMED, "Order confirmed & verified by Admin Cashier")
+                            Toast.makeText(context, "Order ${order.orderId} Confirmed! Ready for Dispatch.", Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SuccessGreen,
+                            disabledContainerColor = AccentGold.copy(alpha = 0.16f),
+                            disabledContentColor = Color(0xFF92400E)
+                        ),
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .testTag("admin_payment_confirmation_button_${order.orderId}")
+                    ) {
+                        Icon(
+                            imageVector = if (order.isCreditAlertConfirmed) Icons.Default.Verified else Icons.Default.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (order.isCreditAlertConfirmed) "Payment Confirmation ON" else "Pending (Uncredited)",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
-                Button(
-                    enabled = order.isCreditAlertConfirmed,
-                    onClick = {
-                        viewModel.updateOrderStatus(order.orderId, OrderStatus.CONFIRMED, "Order confirmed & verified by Admin Cashier")
-                        Toast.makeText(context, "Order ${order.orderId} Confirmed! Customer status changed to ORDER CONFIRMED.", Toast.LENGTH_SHORT).show()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
-                    modifier = Modifier
-                        .weight(1.2f)
-                        .testTag("admin_payment_confirmation_button_${order.orderId}")
-                ) {
-                    Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (order.isCreditAlertConfirmed) "Payment Confirmation ON" else "Locked (Uncredited)",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
             } else if (order.status == OrderStatus.CONFIRMED || order.status == OrderStatus.VERIFIED) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = SuccessGreen.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("admin_payment_confirmed_badge_${order.orderId}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Default.Verified, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Payment Confirmed: ON", fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = SuccessGreen)
+                    }
+                }
                 Button(
                     onClick = {
                         viewModel.updateOrderStatus(order.orderId, OrderStatus.OUT_FOR_DELIVERY, "Dispatched via Express Courier")
                         Toast.makeText(context, "Dispatched for Delivery!", Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.weight(1.2f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("admin_dispatch_button_${order.orderId}")
                 ) {
                     Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Dispatch", fontSize = 12.sp)
+                    Text("Dispatched", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 }
             } else if (order.status == OrderStatus.OUT_FOR_DELIVERY) {
                 Button(
@@ -6387,9 +6465,11 @@ private fun AdminOrderWorkflowActionsRow(
                         Toast.makeText(context, "Marked as Delivered!", Toast.LENGTH_SHORT).show()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
-                    modifier = Modifier.weight(1.2f)
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .testTag("admin_delivered_button_${order.orderId}")
                 ) {
-                    Text("Delivered", fontSize = 12.sp)
+                    Text("Delivered", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

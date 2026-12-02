@@ -2155,9 +2155,9 @@ object WebPortalExporter {
         const status = String((json.data && json.data.status) || "").toLowerCase();
         switchTab("track");
         if (status === "success") {
-          showGlobalAlert("✅ Paystack payment verified (Ref: " + ref + ")! Your order is CONFIRMED.", true);
+          showGlobalAlert("✅ Paystack payment verified (Ref: " + ref + ")! Payment & Order CONFIRMED.", true);
         } else {
-          showGlobalAlert("ℹ️ Paystack verification status for " + ref + ": " + (status || "pending") + ". Refresh tracking below shortly.", false);
+          showGlobalAlert("⏳ Payment " + (status === "failed" || status === "abandoned" ? "failed or incomplete" : "is still pending") + " (Ref: " + ref + "). Confirmation happens automatically once ODIYA is credited — or try again / use another payment gateway.", false);
         }
       } catch (err) {
         showGlobalAlert("Could not auto-verify Paystack reference " + ref + ": " + err.message, false);

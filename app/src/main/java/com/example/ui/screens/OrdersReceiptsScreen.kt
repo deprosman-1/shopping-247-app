@@ -842,7 +842,10 @@ private fun OrderReceiptCard(
             )
 
             Spacer(modifier = Modifier.height(10.dp))
-            OrderProgressStepper(status = order.status)
+            OrderProgressStepper(
+                status = order.status,
+                creditVerificationStatus = order.creditVerificationStatus
+            )
             Spacer(modifier = Modifier.height(10.dp))
 
             // Status and Action Buttons

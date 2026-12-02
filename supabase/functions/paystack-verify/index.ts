@@ -145,6 +145,16 @@ Deno.serve(async (req: Request) => {
         } catch (stockErr) {
           console.warn("Non-fatal stock decrement RPC notice:", stockErr);
         }
+      } else if ((txStatus === "failed" || txStatus === "reversed") && orderId && purpose !== "PARTNER_HOSTING_FEE") {
+        const failNote = `Paystack payment attempt ${txStatus} (${channel}) • Ref ${reference}. Please try again or use another payment gateway.`;
+        await supabase
+          .from("orders")
+          .update({
+            payment_status: "failed",
+            payment_reference: reference,
+            verification_note: failNote,
+          })
+          .eq("order_id", orderId);
       }
     }
 

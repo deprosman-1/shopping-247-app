@@ -16,9 +16,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,10 +33,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.CreditVerificationStatus
 import com.example.data.model.OrderStatus
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.SuccessGreen
@@ -41,6 +46,7 @@ import com.example.ui.theme.SuccessGreen
 @Composable
 fun OrderProgressStepper(
     status: OrderStatus,
+    creditVerificationStatus: CreditVerificationStatus = CreditVerificationStatus.PENDING_CREDIT,
     modifier: Modifier = Modifier
 ) {
     if (status == OrderStatus.CANCELLED) {
@@ -79,9 +85,20 @@ fun OrderProgressStepper(
         OrderStatus.CANCELLED -> 0
     }
 
+    val isPaymentFailed = currentStepIndex == 0 &&
+        creditVerificationStatus == CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED
+    val isPaymentDelayed = currentStepIndex == 0 &&
+        creditVerificationStatus == CreditVerificationStatus.NETWORK_DELAYED_PENDING
+
+    val unconfirmedStepIcon = when {
+        isPaymentFailed -> Icons.Default.ErrorOutline
+        isPaymentDelayed -> Icons.Default.Schedule
+        else -> Icons.Default.HourglassEmpty
+    }
+
     val steps: List<Pair<String, ImageVector>> = listOf(
         "Receipt Sent" to Icons.Default.ReceiptLong,
-        "Confirmed" to Icons.Default.Verified,
+        "Confirmed" to if (currentStepIndex >= 1) Icons.Default.Verified else unconfirmedStepIcon,
         "Dispatched" to Icons.Default.LocalShipping,
         "Delivered" to Icons.Default.Home
     )
@@ -100,13 +117,21 @@ fun OrderProgressStepper(
                 val isCurrent = index == currentStepIndex
                 val stepColor = when {
                     index == 0 && currentStepIndex == 0 -> AccentGold
+                    index == 1 && isPaymentFailed -> Color(0xFFDC2626)
                     isCompleted -> SuccessGreen
                     else -> MaterialTheme.colorScheme.outlineVariant
+                }
+                val stateTag = when {
+                    isCompleted -> "completed"
+                    index == 1 && isPaymentFailed -> "failed"
+                    else -> "pending"
                 }
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("order_stepper_step_${index}_$stateTag")
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -129,14 +154,21 @@ fun OrderProgressStepper(
                                 .size(if (isCurrent) 28.dp else 24.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isCompleted) stepColor
-                                    else MaterialTheme.colorScheme.surfaceVariant
+                                    when {
+                                        isCompleted -> stepColor
+                                        index == 1 && isPaymentFailed -> Color(0xFFDC2626).copy(alpha = 0.14f)
+                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                    }
                                 )
                         ) {
                             Icon(
                                 imageVector = if (index < currentStepIndex) Icons.Default.Check else icon,
-                                contentDescription = label,
-                                tint = if (isCompleted) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                contentDescription = if (index == 1 && currentStepIndex == 0) "Confirmed Pending" else label,
+                                tint = when {
+                                    isCompleted -> Color.White
+                                    index == 1 && isPaymentFailed -> Color(0xFFDC2626)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 modifier = Modifier.size(14.dp)
                             )
                         }
@@ -159,7 +191,11 @@ fun OrderProgressStepper(
                         fontSize = 9.5.sp,
                         lineHeight = 11.sp,
                         fontWeight = if (isCurrent) FontWeight.Black else if (isCompleted) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isCompleted) stepColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when {
+                            isCompleted -> stepColor
+                            index == 1 && isPaymentFailed -> Color(0xFFDC2626)
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         textAlign = TextAlign.Center,
                         maxLines = 1
                     )

@@ -1819,7 +1819,30 @@ class SupabaseSyncService(
         } catch (_: Exception) {
             com.example.data.model.PaymentMethod.OPAY
         }
-        val oStatus = parseOrderStatusFlexible(statusStr)
+        val cloudPaymentStatus = obj.optCleanString("payment_status").lowercase(java.util.Locale.US)
+        val parsedStatus = parseOrderStatusFlexible(statusStr)
+        val oStatus = if (cloudPaymentStatus == "paid" && parsedStatus == com.example.data.model.OrderStatus.PENDING_VERIFICATION) {
+            com.example.data.model.OrderStatus.CONFIRMED
+        } else {
+            parsedStatus
+        }
+        val isCloudPaidOrConfirmed = oStatus == com.example.data.model.OrderStatus.CONFIRMED ||
+            oStatus == com.example.data.model.OrderStatus.VERIFIED ||
+            oStatus == com.example.data.model.OrderStatus.OUT_FOR_DELIVERY ||
+            oStatus == com.example.data.model.OrderStatus.DELIVERED ||
+            cloudPaymentStatus == "paid"
+        val creditStatus = when {
+            isCloudPaidOrConfirmed -> com.example.data.model.CreditVerificationStatus.CONFIRMED_CREDITED
+            cloudPaymentStatus == "failed" ||
+                rawNote.contains("attempt failed", ignoreCase = true) ||
+                rawNote.contains("PAYMENT FAILED", ignoreCase = true) ->
+                com.example.data.model.CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED
+            rawNote.contains("Network Delay", ignoreCase = true) ||
+                rawNote.contains("pending", ignoreCase = true) && cloudPaymentStatus == "pending" &&
+                rawNote.contains("Paystack", ignoreCase = true) ->
+                com.example.data.model.CreditVerificationStatus.NETWORK_DELAYED_PENDING
+            else -> com.example.data.model.CreditVerificationStatus.PENDING_CREDIT
+        }
         val partnerId = obj.optCleanString("partner_id")
         val partnerName = obj.optCleanString("partner_name")
         val partnerCommAmt = if (obj.isNull("partner_commission_amount")) 0.0 else obj.optDouble("partner_commission_amount", 0.0)
@@ -1848,7 +1871,9 @@ class SupabaseSyncService(
             partnerId = partnerId,
             partnerName = partnerName,
             partnerCommissionAmount = if (partnerCommAmt.isNaN()) 0.0 else partnerCommAmt,
-            partnerNetPayout = if (partnerNetPayout.isNaN()) 0.0 else partnerNetPayout
+            partnerNetPayout = if (partnerNetPayout.isNaN()) 0.0 else partnerNetPayout,
+            isCreditAlertConfirmed = isCloudPaidOrConfirmed,
+            creditVerificationStatus = creditStatus
         )
     }
 

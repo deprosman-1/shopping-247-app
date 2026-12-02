@@ -258,6 +258,8 @@ fun CheckoutScreen(
     }
     val pendingSharedReceipt by viewModel.pendingSharedReceipt.collectAsState()
     val topPaystackUiState by viewModel.paystackCheckoutState.collectAsState()
+    val checkoutSessionNonce by viewModel.checkoutSessionNonce.collectAsState()
+    var lastConsumedCheckoutNonce by rememberSaveable { mutableStateOf(checkoutSessionNonce) }
     var lastAppliedSharedTimestamp by rememberSaveable { mutableStateOf(0L) }
 
     var currentStepName by rememberSaveable { mutableStateOf(CheckoutStep.SELECT_DELIVERY_CONDITION.name) }
@@ -271,14 +273,35 @@ fun CheckoutScreen(
     var placedOrderId by rememberSaveable { mutableStateOf<String?>(null) }
     var placedOrderSnapshot by remember { mutableStateOf<Order?>(null) }
 
+    LaunchedEffect(checkoutSessionNonce, cartItems.size, placedOrderId, currentStepName) {
+        val nonceChanged = checkoutSessionNonce != lastConsumedCheckoutNonce
+        val hasNewCartItemsOnOldReceipt = cartItems.isNotEmpty() &&
+            (placedOrderId != null || currentStep == CheckoutStep.PAYMENT_CONFIRMED_STATUS)
+        if (nonceChanged || hasNewCartItemsOnOldReceipt) {
+            lastConsumedCheckoutNonce = checkoutSessionNonce
+            placedOrderId = null
+            placedOrderSnapshot = null
+            receiptImageUriString = ""
+            paymentReference = "REF-${System.currentTimeMillis().toString().takeLast(6)}"
+            isPlacingOrder = false
+            activeDirectPortalMethod = null
+            activePaystackPortalSession = null
+            if (currentStep == CheckoutStep.PAYMENT_CONFIRMED_STATUS || nonceChanged) {
+                currentStepName = CheckoutStep.SELECT_DELIVERY_CONDITION.name
+            }
+        }
+    }
+
     LaunchedEffect(
         topPaystackUiState.isVerifiedPaid,
         topPaystackUiState.orderId,
-        topPaystackUiState.purpose
+        topPaystackUiState.purpose,
+        cartItems.isEmpty()
     ) {
         if (topPaystackUiState.purpose == "ORDER_CHECKOUT" &&
             topPaystackUiState.isVerifiedPaid &&
-            topPaystackUiState.orderId.isNotBlank()
+            topPaystackUiState.orderId.isNotBlank() &&
+            cartItems.isEmpty()
         ) {
             activePaystackPortalSession = null
             placedOrderId = topPaystackUiState.orderId
@@ -424,11 +447,19 @@ fun CheckoutScreen(
     }
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
 
+    fun exitReceiptToHome() {
+        placedOrderId = null
+        placedOrderSnapshot = null
+        receiptImageUriString = ""
+        currentStepName = CheckoutStep.SELECT_DELIVERY_CONDITION.name
+        viewModel.completeAndResetCheckoutReceiptSession()
+    }
+
     BackHandler {
         if (currentStep == CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL) {
             currentStepName = CheckoutStep.SELECT_DELIVERY_CONDITION.name
         } else if (currentStep == CheckoutStep.PAYMENT_CONFIRMED_STATUS) {
-            viewModel.navigateToHome()
+            exitReceiptToHome()
         } else {
             viewModel.navigateBack()
         }
@@ -454,7 +485,7 @@ fun CheckoutScreen(
                             if (currentStep == CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL) {
                                 currentStepName = CheckoutStep.SELECT_DELIVERY_CONDITION.name
                             } else if (currentStep == CheckoutStep.PAYMENT_CONFIRMED_STATUS) {
-                                viewModel.navigateToHome()
+                                exitReceiptToHome()
                             } else {
                                 viewModel.navigateBack()
                             }
@@ -466,7 +497,13 @@ fun CheckoutScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { viewModel.navigateToHome() },
+                        onClick = {
+                            if (currentStep == CheckoutStep.PAYMENT_CONFIRMED_STATUS) {
+                                exitReceiptToHome()
+                            } else {
+                                viewModel.navigateToHome()
+                            }
+                        },
                         modifier = Modifier.testTag("checkout_home_button")
                     ) {
                         Icon(Icons.Default.Home, contentDescription = "Home", tint = CyberCyan)
@@ -832,12 +869,18 @@ fun CheckoutScreen(
                             dateFormat = dateFormat,
                             viewModel = viewModel,
                             onDone = {
-                                viewModel.navigateTo(AppScreen.ORDERS)
+                                placedOrderId = null
+                                placedOrderSnapshot = null
+                                receiptImageUriString = ""
+                                currentStepName = CheckoutStep.SELECT_DELIVERY_CONDITION.name
+                                viewModel.finishCheckoutAndOpenOrders()
                             },
                             onContinueShopping = {
-                                viewModel.navigateToHome()
+                                exitReceiptToHome()
                             },
                             onReturnToCheckout = {
+                                placedOrderId = null
+                                placedOrderSnapshot = null
                                 currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
                             }
                         )
@@ -1863,9 +1906,9 @@ private fun PaymentConfirmedStatusStep(
             Text(
                 text = when {
                     isConfirmed -> "ORDER & PAYMENT CONFIRMATION RECEIPT"
-                    isFailedUncredited -> "ORDER & PAYMENT FAILED"
-                    isNetworkDelayed -> "NETWORK DELAY — AUTO-TRANSFER QUEUED"
-                    else -> "Payment Receipt Sent — Awaiting Credit Alert"
+                    isFailedUncredited -> "PAYMENT FAILED OR UNCONFIRMED"
+                    isNetworkDelayed -> "PAYMENT PENDING — AWAITING CONFIRMATION"
+                    else -> "Payment Receipt Sent — Pending Credit Confirmation"
                 },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Black,
@@ -1878,13 +1921,13 @@ private fun PaymentConfirmedStatusStep(
             Text(
                 text = when {
                     isConfirmed ->
-                        "ODIYA account has received the credit alert! Admin Payment Confirmation is automatically ON and your receipt is confirmed."
+                        "ODIYA account credit has been verified! Admin Payment Confirmation is automatically ON and your receipt is confirmed."
                     isFailedUncredited ->
-                        "ODIYA account has NOT received a credit alert from your account yet. This turns into ORDER & PAYMENT CONFIRMED once ODIYA account is credited."
+                        "Your payment has NOT been confirmed by Paystack or ODIYA's bank yet. Please try again or use another payment gateway (Paystack, OPay, Moniepoint, or PalmPay). Confirmation unlocks automatically once ODIYA is credited."
                     isNetworkDelayed ->
-                        "Transfer delayed by network. As soon as network restores, the transaction processes automatically, credits ODIYA, and sends ORDER & PAYMENT CONFIRMED."
+                        "Your payment is currently pending gateway or bank confirmation. Once Paystack or Supabase verifies ODIYA is credited, Admin's 'Payment Confirmed' turns ON automatically and sends your confirmation notification — or try another gateway."
                     else ->
-                        "Your payment receipt has been delivered. Once ODIYA account is credited, Admin Payment Confirmation unlocks automatically."
+                        "Your payment receipt has been sent to Admin. Payment is NOT confirmed yet — once Paystack or Supabase verifies ODIYA account is credited, Admin's 'Payment Confirmed' turns ON automatically and sends your Payment Received & Confirmed notification."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1902,9 +1945,9 @@ private fun PaymentConfirmedStatusStep(
                 Text(
                     text = when {
                         isConfirmed -> "● ORDER & PAYMENT CONFIRMED ✓"
-                        isFailedUncredited -> "● ORDER & PAYMENT FAILED (NO CREDIT ALERT)"
-                        isNetworkDelayed -> "● QUEUED FOR AUTO-CREDIT ON RECONNECT"
-                        else -> "● AWAITING ODIYA ACCOUNT CREDIT ALERT"
+                        isFailedUncredited -> "● PAYMENT FAILED / PENDING RETRY"
+                        isNetworkDelayed -> "● PENDING GATEWAY / BANK CONFIRMATION"
+                        else -> "● PENDING — AWAITING ODIYA CREDIT CONFIRMATION"
                     },
                     color = themeColor,
                     fontSize = 11.sp,
@@ -1917,8 +1960,14 @@ private fun PaymentConfirmedStatusStep(
                 Spacer(modifier = Modifier.height(10.dp))
                 Button(
                     onClick = {
-                        viewModel.retryFailedOrderCreditCheck(order.orderId) { _, msg ->
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        if (order.paymentMethod == PaymentMethod.PAYSTACK && order.paymentReference.isNotBlank()) {
+                            viewModel.verifyPaystackPayment(order.paymentReference, order.orderId) { _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            viewModel.retryFailedOrderCreditCheck(order.orderId) { _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -1934,15 +1983,43 @@ private fun PaymentConfirmedStatusStep(
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isNetworkDelayed) "Push Transfer & Confirm Credit Now" else "Verify Credit Alert to ODIYA",
+                        text = if (order.paymentMethod == PaymentMethod.PAYSTACK) "Re-Check Paystack Payment" else if (isNetworkDelayed) "Re-Check Credit Status" else "Verify Credit Alert to ODIYA",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Black
                     )
                 }
             }
 
+            if (!isConfirmed) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        if (order?.paymentMethod == PaymentMethod.PAYSTACK && order.paymentReference.isNotBlank()) {
+                            viewModel.dismissPaystackPendingState()
+                        }
+                        onReturnToCheckout()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, themeColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("checkout_try_another_gateway_button")
+                ) {
+                    Text(
+                        text = "Try Again or Use Another Payment Gateway",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = themeColor
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
-            OrderProgressStepper(status = order?.status ?: OrderStatus.PENDING_VERIFICATION)
+            OrderProgressStepper(
+                status = order?.status ?: OrderStatus.PENDING_VERIFICATION,
+                creditVerificationStatus = creditStatus
+            )
 
             if (!isConfirmed) {
                 Spacer(modifier = Modifier.height(12.dp))
@@ -1957,7 +2034,7 @@ private fun PaymentConfirmedStatusStep(
                             Icon(Icons.Default.Schedule, contentDescription = null, tint = themeColor, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isFailedUncredited) "Awaiting Credit Alert Recovery" else "Real-Time Verification Pending",
+                                text = if (isFailedUncredited) "Pending — Retry or Switch Payment Method" else "Awaiting Automatic Gateway / Credit Confirmation",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
                                 color = themeColor
@@ -1965,7 +2042,7 @@ private fun PaymentConfirmedStatusStep(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "As soon as ${storeProfile.storeName} receives the credit alert on OPay, Moniepoint, or PalmPay, the Admin 'Payment Confirmation' switch turns ON automatically and sends your ORDER & PAYMENT CONFIRMED notification.",
+                            text = "Your order stays Pending until Paystack or Supabase confirms ${storeProfile.storeName} has been credited. Once confirmed, Admin's 'Payment Confirmed' button turns ON automatically and your confirmation receipt notification is sent.",
                             style = MaterialTheme.typography.bodySmall,
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2161,7 +2238,11 @@ private fun PaymentConfirmedStatusStep(
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Estimated Timeline", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("24 - 48 Hours Express Dispatch", fontWeight = FontWeight.Bold, color = SuccessGreen)
+                        Text(
+                            text = if (isConfirmed) "24 - 48 Hours Express Dispatch" else "Starts once payment is confirmed credited",
+                            fontWeight = FontWeight.Bold,
+                            color = if (isConfirmed) SuccessGreen else themeColor
+                        )
                     }
                 }
             }
@@ -2359,14 +2440,19 @@ private fun PaymentConfirmedStatusStep(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column {
-                            Text("SUM TOTAL PAID", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = if (isConfirmed) "SUM TOTAL PAID" else "ORDER TOTAL (PENDING PAYMENT CONFIRMATION)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Black,
+                                color = if (isConfirmed) MaterialTheme.colorScheme.primary else themeColor
+                            )
                             Text("Official Payable Amount", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                         }
                         Text(
                             text = nairaFormat.format(order?.totalAmount ?: 0.0),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Black,
-                            color = SuccessGreen
+                            color = if (isConfirmed) SuccessGreen else themeColor
                         )
                     }
                 }
@@ -2391,9 +2477,15 @@ private fun PaymentConfirmedStatusStep(
                             Text("Uploaded Payment Receipt Slip", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = SuccessGreen.copy(alpha = 0.15f)
+                                color = (if (isConfirmed) SuccessGreen else themeColor).copy(alpha = 0.15f)
                             ) {
-                                Text("TRANSMITTED TO CASHIER", color = SuccessGreen, fontSize = 9.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                Text(
+                                    text = if (isConfirmed) "VERIFIED & CONFIRMED ✓" else "ATTACHED • PENDING CONFIRMATION",
+                                    color = if (isConfirmed) SuccessGreen else themeColor,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
                             }
                         }
 
@@ -4825,7 +4917,7 @@ private fun DirectPortalCheckoutDialog(
     }
     var targetLogoSelected by remember { mutableStateOf(true) }
     var simulateNetworkDelay by remember { mutableStateOf(false) }
-    var simulateCreditAlert by remember { mutableStateOf(true) }
+    var simulateCreditAlert by remember { mutableStateOf(false) }
     var showLivePortalWebView by remember { mutableStateOf(false) }
     var webPageLoading by remember { mutableStateOf(true) }
     var webViewUnavailable by remember { mutableStateOf(false) }

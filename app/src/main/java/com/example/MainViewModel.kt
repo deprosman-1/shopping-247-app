@@ -207,6 +207,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _paystackCheckoutState = MutableStateFlow(com.example.data.remote.PaystackCheckoutUiState())
     val paystackCheckoutState: StateFlow<com.example.data.remote.PaystackCheckoutUiState> = _paystackCheckoutState.asStateFlow()
 
+    private val _checkoutSessionNonce = MutableStateFlow(0L)
+    val checkoutSessionNonce: StateFlow<Long> = _checkoutSessionNonce.asStateFlow()
+
+    private val confirmedCreditNotifiedOrderIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     fun playWelcomeAudio() {
         voiceManager.speakAppWelcome()
     }
@@ -478,16 +483,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ): Order {
         val st = creditMap[ord.orderId]
         return when {
-            st != null -> ord.copy(
-                isCreditAlertConfirmed = st.first,
-                creditVerificationStatus = st.second
-            )
             ord.status == OrderStatus.CONFIRMED ||
                 ord.status == OrderStatus.VERIFIED ||
                 ord.status == OrderStatus.OUT_FOR_DELIVERY ||
                 ord.status == OrderStatus.DELIVERED -> ord.copy(
                 isCreditAlertConfirmed = true,
                 creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED
+            )
+            st != null -> ord.copy(
+                isCreditAlertConfirmed = st.first,
+                creditVerificationStatus = st.second
             )
             else -> ord
         }
@@ -2786,7 +2791,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Backfill permanent delivery info & notify customer on real-time order status changes
+        // Backfill permanent delivery info & notify Admin/Customer automatically ONLY when real-time order confirmation or dispatch/delivery occurs
         viewModelScope.launch {
             val previousStatuses = mutableMapOf<String, OrderStatus>()
             var seededStatuses = false
@@ -2798,12 +2803,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     orders.forEach { ord ->
                         val prev = previousStatuses[ord.orderId]
                         if (prev != null && prev != ord.status) {
-                            ShopNotificationHelper.notifyOrderStatusChange(
-                                context = getApplication(),
-                                orderId = ord.orderId,
-                                newStatus = ord.status,
-                                note = ord.verificationNote
-                            )
+                            if (ord.status == OrderStatus.CONFIRMED || ord.status == OrderStatus.VERIFIED) {
+                                // Automatically turn ON Admin's Payment Confirmed state when Paystack/Supabase promotes the order
+                                setOrderCreditState(ord.orderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
+                                if (confirmedCreditNotifiedOrderIds.add(ord.orderId)) {
+                                    ShopNotificationHelper.notifyPaymentConfirmedReceipt(
+                                        context = getApplication(),
+                                        orderId = ord.orderId,
+                                        portalTitle = ord.paymentMethod.title,
+                                        amountText = "₦${String.format(java.util.Locale.US, "%,.0f", ord.totalAmount)}"
+                                    )
+                                    voiceManager.speakText("Order and payment confirmed for ${ord.orderId}. Ready for dispatch.")
+                                }
+                            } else {
+                                ShopNotificationHelper.notifyOrderStatusChange(
+                                    context = getApplication(),
+                                    orderId = ord.orderId,
+                                    newStatus = ord.status,
+                                    note = ord.verificationNote
+                                )
+                            }
                         }
                         previousStatuses[ord.orderId] = ord.status
                     }
@@ -2833,6 +2852,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         pollCycleCount++
                         val wasBaselineEstablished = hasCompletedInitialCloudPull
                         val syncRes = repository.fetchAndSyncAllFromCloudDetailed()
+                        reconcilePendingPaystackOrdersFromCloudInternal()
                         val queuedPreIds = _offlineQueue.value
                             .filter { it.type == OfflineActionType.PREORDER_SYNC }
                             .map { it.referenceId }
@@ -2935,6 +2955,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isRefreshing.value = true
             _cloudStatusMessage.value = "🔄 Syncing catalog, customers, orders, pre-orders & receipts with Supabase..."
             val res = repository.fetchAndSyncAllFromCloudDetailed()
+            reconcilePendingPaystackOrdersFromCloudInternal()
             val queuedPreIds = _offlineQueue.value
                 .filter { it.type == OfflineActionType.PREORDER_SYNC }
                 .map { it.referenceId }
@@ -3057,13 +3078,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _authTab = MutableStateFlow(0)
     val authTab: StateFlow<Int> = _authTab.asStateFlow()
 
+    fun resetCheckoutSessionForNewOrder() {
+        _activeReceipt.value = null
+        _pendingSharedReceipt.value = null
+        if (_paystackCheckoutState.value.purpose != "PARTNER_HOSTING_FEE" ||
+            _paystackCheckoutState.value.isVerifiedPaid
+        ) {
+            _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState()
+        }
+        screenStack.removeAll { it == AppScreen.CHECKOUT }
+        _checkoutSessionNonce.value = _checkoutSessionNonce.value + 1L
+    }
+
+    fun completeAndResetCheckoutReceiptSession() {
+        resetCheckoutSessionForNewOrder()
+        navigateToHome()
+    }
+
+    fun finishCheckoutAndOpenOrders() {
+        resetCheckoutSessionForNewOrder()
+        _isFullScreen.value = false
+        _currentScreen.value = AppScreen.ORDERS
+        reportCustomerOnlineHeartbeat(screenName = AppScreen.ORDERS.name)
+    }
+
     // Navigation Methods
     fun navigateTo(screen: AppScreen) {
         if (_currentScreen.value != screen) {
+            val leavingCheckout = _currentScreen.value == AppScreen.CHECKOUT
             if (_currentScreen.value == AppScreen.ADMIN_CONTROL_ROOM && screen != AppScreen.ADMIN_CONTROL_ROOM) {
                 _isFullScreen.value = false
             }
-            screenStack.add(_currentScreen.value)
+            val keepCheckoutInStack = if (leavingCheckout) {
+                val ps = _paystackCheckoutState.value
+                val checkoutDone = (ps.isVerifiedPaid && ps.purpose != "PARTNER_HOSTING_FEE") || _cartItems.value.isEmpty()
+                if (checkoutDone) {
+                    resetCheckoutSessionForNewOrder()
+                    false
+                } else {
+                    true
+                }
+            } else {
+                true
+            }
+            if (screen == AppScreen.CHECKOUT && _cartItems.value.isNotEmpty()) {
+                val ps = _paystackCheckoutState.value
+                if (ps.purpose != "PARTNER_HOSTING_FEE" && ps.isVerifiedPaid) {
+                    _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState()
+                    _checkoutSessionNonce.value = _checkoutSessionNonce.value + 1L
+                }
+            }
+            if (keepCheckoutInStack) {
+                screenStack.add(_currentScreen.value)
+            }
             _currentScreen.value = screen
             if (screen != AppScreen.ADMIN_CONTROL_ROOM && !(screen == AppScreen.AUTH && _currentCustomer.value == null)) {
                 reportCustomerOnlineHeartbeat(screenName = screen.name)
@@ -3082,6 +3149,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun navigateBack(): Boolean {
+        val leavingCheckout = _currentScreen.value == AppScreen.CHECKOUT
+        if (leavingCheckout) {
+            val ps = _paystackCheckoutState.value
+            if ((ps.isVerifiedPaid && ps.purpose != "PARTNER_HOSTING_FEE") || _cartItems.value.isEmpty()) {
+                resetCheckoutSessionForNewOrder()
+            }
+        }
         if (screenStack.isNotEmpty()) {
             val dest = screenStack.removeAt(screenStack.size - 1)
             if (_currentScreen.value == AppScreen.ADMIN_CONTROL_ROOM && dest != AppScreen.ADMIN_CONTROL_ROOM) {
@@ -3103,6 +3177,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun navigateToHome() {
+        if (_currentScreen.value == AppScreen.CHECKOUT) {
+            val ps = _paystackCheckoutState.value
+            if ((ps.isVerifiedPaid && ps.purpose != "PARTNER_HOSTING_FEE") || _cartItems.value.isEmpty()) {
+                resetCheckoutSessionForNewOrder()
+            }
+        }
         screenStack.clear()
         _isFullScreen.value = false
         _currentScreen.value = AppScreen.HOME
@@ -3270,6 +3350,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         _cartItems.value = currentList
+        // Clear any prior completed order receipt / verified Paystack state so placing a new order works immediately without restarting the app
+        _activeReceipt.value = null
+        if (_currentScreen.value != AppScreen.CHECKOUT) {
+            screenStack.removeAll { it == AppScreen.CHECKOUT }
+        }
+        val prevPaystack = _paystackCheckoutState.value
+        if (prevPaystack.purpose != "PARTNER_HOSTING_FEE" &&
+            (prevPaystack.isVerifiedPaid || (_currentScreen.value != AppScreen.CHECKOUT && prevPaystack.orderId.isNotBlank()))
+        ) {
+            _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState()
+            _checkoutSessionNonce.value = _checkoutSessionNonce.value + 1L
+        }
         val msg = if (allowedQuantity < quantity) {
             "Added $allowedQuantity unit(s) (capped at ${product.stockQuantity} in stock)."
         } else {
@@ -3685,7 +3777,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 status = CreditVerificationStatus.CONFIRMED_CREDITED
             )
             val newNote = "ORDER & PAYMENT CONFIRMED — ODIYA Account Credited ($portalRef)"
-            repository.updateOrderStatus(orderId, ord.status, newNote)
+            val promotedStatus = if (ord.status == OrderStatus.PENDING_VERIFICATION) {
+                OrderStatus.CONFIRMED
+            } else {
+                ord.status
+            }
+            confirmedCreditNotifiedOrderIds.add(orderId)
+            repository.updateOrderStatus(orderId, promotedStatus, newNote)
             val updatedQueue = _offlineQueue.value.filterNot {
                 it.type == OfflineActionType.PAYMENT_CREDIT_SYNC && it.referenceId == orderId
             }
@@ -3695,6 +3793,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (_activeReceipt.value?.orderId == orderId) {
                 _activeReceipt.value = _activeReceipt.value?.copy(
+                    status = promotedStatus,
                     isCreditAlertConfirmed = true,
                     creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED,
                     verificationNote = newNote
@@ -4144,12 +4243,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     onResult(true, "✅ Paystack payment confirmed for order $targetOrderId!")
                 }
             } else {
+                val normalizedGatewayStatus = verifyRes.status.lowercase(java.util.Locale.US)
+                val isHardFailure = normalizedGatewayStatus in setOf("failed", "abandoned", "reversed")
+                val adviceSuffix = " Please try again or use another payment gateway (Paystack, OPay, Moniepoint, or PalmPay)."
+                val updatedMsg = if (verifyRes.message.contains("another payment", ignoreCase = true)) {
+                    verifyRes.message
+                } else {
+                    "${verifyRes.message}$adviceSuffix"
+                }
+                if (!isHostingPayment && targetOrderId.isNotBlank()) {
+                    val creditState = if (isHardFailure) {
+                        CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED
+                    } else {
+                        CreditVerificationStatus.NETWORK_DELAYED_PENDING
+                    }
+                    setOrderCreditState(
+                        orderId = targetOrderId,
+                        confirmed = false,
+                        status = creditState
+                    )
+                    val amtVal = matchedOrder?.totalAmount ?: 0.0
+                    ShopNotificationHelper.notifyPaymentFailedUncredited(
+                        context = getApplication(),
+                        orderId = targetOrderId,
+                        portalTitle = "Paystack (${verifyRes.channel})",
+                        amountText = if (amtVal > 0.0) "₦${String.format(java.util.Locale.US, "%,.0f", amtVal)}" else "Pending Amount",
+                        isNetworkDelay = !isHardFailure
+                    )
+                }
                 _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
                     isLoading = false,
                     isVerifiedPaid = false,
-                    statusMessage = verifyRes.message
+                    statusMessage = updatedMsg
                 )
-                onResult(false, verifyRes.message)
+                onResult(false, updatedMsg)
+            }
+        }
+    }
+
+    private suspend fun reconcilePendingPaystackOrdersFromCloudInternal() {
+        if (repository.supabaseSync.isPlaceholderConfig() || !isOnline.value) return
+        val sbCfg = repository.supabaseSync.getConfig()
+        val profile = _storeProfile.value
+        val recentCutoff = System.currentTimeMillis() - (72L * 60L * 60L * 1000L)
+        val pendingPaystackOrders = allOrders.value
+            .filter {
+                it.paymentMethod == PaymentMethod.PAYSTACK &&
+                    it.status == OrderStatus.PENDING_VERIFICATION &&
+                    !it.isCreditAlertConfirmed &&
+                    it.paymentReference.isNotBlank() &&
+                    it.createdAt >= recentCutoff
+            }
+            .take(3)
+        pendingPaystackOrders.forEach { ord ->
+            val verifyRes = runCatching {
+                paystackGateway.verifyTransaction(
+                    supabaseUrl = sbCfg.url,
+                    supabaseAnonKey = sbCfg.anonKey,
+                    overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                    reference = ord.paymentReference
+                )
+            }.getOrNull() ?: return@forEach
+            if (verifyRes.success) {
+                recordOrderCreditAlertReceived(
+                    orderId = ord.orderId,
+                    portalRef = "Paystack Auto-Verified (${verifyRes.channel} • ${ord.paymentReference})"
+                )
+            } else {
+                val st = verifyRes.status.lowercase(java.util.Locale.US)
+                if (st in setOf("failed", "abandoned", "reversed")) {
+                    setOrderCreditState(ord.orderId, false, CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED)
+                } else if (st in setOf("pending", "ongoing", "processing", "queued")) {
+                    setOrderCreditState(ord.orderId, false, CreditVerificationStatus.NETWORK_DELAYED_PENDING)
+                }
             }
         }
     }
@@ -7844,7 +8010,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             val recoveryNote = "ORDER & PAYMENT CONFIRMED — Network Restored, Transfer Pushed & ODIYA Account Credited"
             if (ord != null) {
-                repository.updateOrderStatus(ord.orderId, ord.status, recoveryNote)
+                val promotedStatus = if (ord.status == OrderStatus.PENDING_VERIFICATION) {
+                    OrderStatus.CONFIRMED
+                } else {
+                    ord.status
+                }
+                confirmedCreditNotifiedOrderIds.add(ord.orderId)
+                repository.updateOrderStatus(ord.orderId, promotedStatus, recoveryNote)
                 ShopNotificationHelper.notifyPaymentConfirmedReceipt(
                     context = getApplication(),
                     orderId = ord.orderId,

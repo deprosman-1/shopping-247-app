@@ -34,7 +34,9 @@ import com.example.data.model.Product
 import com.example.data.model.ProductColor
 import com.example.data.model.ProductVariantPrice
 import com.example.data.model.AppUpdateManifest
+import com.example.data.model.CreditVerificationStatus
 import com.example.data.model.Order
+import com.example.data.model.OrderStatus
 import com.example.data.model.StoreProfileConfig
 import com.example.data.remote.LiveCallMode
 import com.example.data.remote.LiveCallPhase
@@ -1987,6 +1989,115 @@ class FeatureUpgradeVerificationTest {
         composeRule.onNodeWithText("Mastercard, Verve, Visa", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun completedOrderReceipt_resetsCleanlyWhenAddingNewItem_soNewOrderDoesNotRequireAppRestart() {
+        val products = viewModel.allProducts.value
+        val firstProduct = products.first()
+        val secondProduct = products.drop(1).firstOrNull() ?: firstProduct
+
+        // First order completes via Paystack verification
+        var firstOrder: Order? = null
+        runBlocking {
+            viewModel.addToCart(firstProduct) { _, _ -> }
+            viewModel.saveCustomerDeliveryInfo("Tunde Adebayo", "08022334455", "14 Marina, Lagos")
+            pumpLooper(5)
+            viewModel.placeOrder(
+                customerName = "Tunde Adebayo",
+                customerEmail = "customer.08022334455@odiya.store",
+                customerPhone = "08022334455",
+                deliveryAddress = "14 Marina, Lagos",
+                paymentMethod = PaymentMethod.PAYSTACK,
+                paymentAccountOrTerminal = "Paystack Merchant",
+                paymentReference = "PSKODY-RESET-001",
+                senderName = "Tunde Adebayo",
+                deliveryConditionTitle = "Standard Delivery",
+                deliveryFeeAmount = 1500.0,
+                onSuccess = { firstOrder = it },
+                onFailure = {}
+            )
+            pumpLooper(6)
+        }
+        val placed = firstOrder ?: error("Expected first order")
+        viewModel.recordOrderCreditAlertReceived(placed.orderId, "Paystack Verified (card • PSKODY-RESET-001)")
+        runBlocking { pumpLooper(6) }
+
+        // Customer returns Home, adds another product, and navigates back to Checkout WITHOUT restarting the app
+        viewModel.completeAndResetCheckoutReceiptSession()
+        viewModel.addToCart(secondProduct) { _, _ -> }
+        viewModel.navigateTo(AppScreen.CHECKOUT)
+        runBlocking { pumpLooper(4) }
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                com.example.ui.screens.CheckoutScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Checkout must open on Step 1 (Delivery Conditions), NOT the old Order & Payment Confirmation Receipt
+        composeRule.onNodeWithTag("payment_confirmed_status_card").assertDoesNotExist()
+        composeRule.onNodeWithText("Proceed with Delivery", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        assertEquals("", viewModel.paystackCheckoutState.value.orderId)
+        assertFalse(viewModel.paystackCheckoutState.value.isVerifiedPaid)
+    }
+
+    @Test
+    fun receiptSubmission_staysPendingWithoutConfirmedTick_untilCreditConfirmationPromotesToConfirmed() {
+        val sampleProduct = viewModel.allProducts.value.first()
+        var pendingOrder: Order? = null
+        runBlocking {
+            viewModel.addToCart(sampleProduct) { _, _ -> }
+            viewModel.saveCustomerDeliveryInfo("Ngozi Okafor", "07033445566", "12 New Haven, Enugu")
+            pumpLooper(5)
+            viewModel.placeOrder(
+                customerName = "Ngozi Okafor",
+                customerEmail = "customer.07033445566@odiya.store",
+                customerPhone = "07033445566",
+                deliveryAddress = "12 New Haven, Enugu",
+                paymentMethod = PaymentMethod.OPAY,
+                paymentAccountOrTerminal = "OPay: 9012345678 (ODIYA)",
+                paymentReference = "OPAY-PEND-771",
+                senderName = "Ngozi Okafor",
+                deliveryConditionTitle = "Standard Delivery",
+                deliveryFeeAmount = 1500.0,
+                receiptImageUrl = "file:///tmp/opay_receipt.jpg",
+                onSuccess = { pendingOrder = it },
+                onFailure = {}
+            )
+            pumpLooper(6)
+        }
+        val ord = pendingOrder ?: error("Expected pending order")
+        assertEquals(OrderStatus.PENDING_VERIFICATION, ord.status)
+        assertFalse(ord.isCreditAlertConfirmed)
+        assertEquals(CreditVerificationStatus.PENDING_CREDIT, ord.creditVerificationStatus)
+
+        // Verify stepper does NOT show Confirmed as completed before ODIYA is credited
+        composeRule.setContent {
+            MyApplicationTheme {
+                com.example.ui.components.OrderProgressStepper(
+                    status = ord.status,
+                    creditVerificationStatus = ord.creditVerificationStatus
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("order_stepper_step_0_completed").assertIsDisplayed()
+        composeRule.onNodeWithTag("order_stepper_step_1_pending").assertIsDisplayed()
+        composeRule.onNodeWithTag("order_stepper_step_1_completed").assertDoesNotExist()
+
+        // Once Paystack / Supabase / Bank credit alert confirms ODIYA is credited:
+        // Status promotes automatically to CONFIRMED + Admin Payment Confirmed turns ON
+        viewModel.recordOrderCreditAlertReceived(ord.orderId, "Paystack Verified (bank • PSKODY-771)")
+        runBlocking { pumpLooper(8) }
+
+        val updated = viewModel.allOrders.value.first { it.orderId == ord.orderId }
+        assertEquals(OrderStatus.CONFIRMED, updated.status)
+        assertTrue(updated.isCreditAlertConfirmed)
+        assertEquals(CreditVerificationStatus.CONFIRMED_CREDITED, updated.creditVerificationStatus)
     }
 }
 

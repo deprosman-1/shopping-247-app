@@ -489,7 +489,10 @@ fun ReceiptViewDialog(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
-                OrderProgressStepper(status = order.status)
+                OrderProgressStepper(
+                    status = order.status,
+                    creditVerificationStatus = order.creditVerificationStatus
+                )
                 Spacer(modifier = Modifier.height(14.dp))
 
                 val savePdfLauncher = rememberLauncherForActivityResult(

@@ -682,7 +682,10 @@ private fun TrackedOrderDetailCard(
                 }
             }
 
-            OrderProgressStepper(status = order.status)
+            OrderProgressStepper(
+                status = order.status,
+                creditVerificationStatus = order.creditVerificationStatus
+            )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
