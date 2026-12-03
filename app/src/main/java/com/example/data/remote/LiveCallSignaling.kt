@@ -188,6 +188,32 @@ class LiveCallSignalingClient(
                     put("ref", refCounter.getAndIncrement().toString())
                 }.toString()
                 webSocket.send(joinMsg)
+                val pushDbJoinMsg = JSONObject().apply {
+                    put("topic", "realtime:odiya_push_notifications")
+                    put("event", "phx_join")
+                    put("payload", JSONObject().apply {
+                        put("config", JSONObject().apply {
+                            put("broadcast", JSONObject().apply {
+                                put("self", false)
+                                put("ack", false)
+                            })
+                            put("postgres_changes", JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("event", "INSERT")
+                                    put("schema", "public")
+                                    put("table", "customer_notifications")
+                                })
+                                put(JSONObject().apply {
+                                    put("event", "UPDATE")
+                                    put("schema", "public")
+                                    put("table", "orders")
+                                })
+                            })
+                        })
+                    })
+                    put("ref", refCounter.getAndIncrement().toString())
+                }.toString()
+                webSocket.send(pushDbJoinMsg)
                 startHeartbeat()
             }
 
@@ -211,6 +237,33 @@ class LiveCallSignalingClient(
                                     payload = innerPayload
                                 )
                             )
+                        }
+                    } else if (event == "postgres_changes") {
+                        val outerPayload = root.optJSONObject("payload") ?: return
+                        val dataObj = outerPayload.optJSONObject("data") ?: return
+                        val table = dataObj.optString("table")
+                        val record = dataObj.optJSONObject("record") ?: return
+                        when (table) {
+                            "customer_notifications" -> {
+                                _events.tryEmit(
+                                    LiveCallSignalEvent(
+                                        type = "SUPABASE_DB_NOTIFICATION",
+                                        roomId = "global_push",
+                                        senderId = "supabase_postgres_changes",
+                                        payload = record
+                                    )
+                                )
+                            }
+                            "orders" -> {
+                                _events.tryEmit(
+                                    LiveCallSignalEvent(
+                                        type = "SUPABASE_DB_ORDER_UPDATE",
+                                        roomId = "global_orders",
+                                        senderId = "supabase_postgres_changes",
+                                        payload = record
+                                    )
+                                )
+                            }
                         }
                     }
                 } catch (e: Exception) {

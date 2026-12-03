@@ -135,9 +135,19 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
+                    android:scheme="https"
+                    android:host="deprosman-1.github.io"
+                    android:pathPrefix="/" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
                     android:scheme="http"
                     android:host="deprosman-1.github.io"
-                    android:pathPrefix="/shopping-247-app" />
+                    android:pathPrefix="/" />
             </intent-filter>
 
             <!-- Catch legacy repo root shares (exact path only so /releases/download/*.apk still downloads normally) -->

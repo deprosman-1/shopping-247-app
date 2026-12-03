@@ -176,7 +176,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.OrderPickupBatch
 import com.example.data.model.PaystackPaymentChannelMode
+import com.example.data.model.PickupStation
+import com.example.ui.components.PickupStationConditionsAndReturnPolicyCard
+import com.example.ui.components.PickupStationSelectorSection
 import com.example.ui.theme.MoniepointBlue
 import com.example.ui.theme.OPayGreen
 import com.example.ui.theme.PalmPayPurple
@@ -184,6 +188,7 @@ import com.example.ui.theme.PaystackNavy
 import com.example.ui.theme.PaystackTeal
 import com.example.ui.theme.PosPurple
 import com.example.ui.theme.SuccessGreen
+import com.example.util.StoreCurrency
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -219,6 +224,12 @@ fun CheckoutScreen(
     val loyaltyAccount by viewModel.loyaltyAccount.collectAsState()
     val flatShippingConfig by viewModel.flatShippingFeeConfig.collectAsState()
     val isWideDualAxisMode by viewModel.isWideDualAxisMode.collectAsState()
+    val pickupStations by viewModel.pickupStations.collectAsState()
+    val selectedPickupState by viewModel.selectedPickupState.collectAsState()
+    val selectedPickupStation by viewModel.selectedPickupStation.collectAsState()
+    val pickupLateFeeNaira by viewModel.pickupLateFeeNaira.collectAsState()
+    val vatPercent by viewModel.vatPercent.collectAsState()
+    val selectedCurrency by viewModel.selectedCurrency.collectAsState()
     var selectedDeliveryOption by remember { mutableStateOf<com.example.data.model.DeliveryOption?>(null) }
 
     LaunchedEffect(deliveryOptions) {
@@ -230,7 +241,8 @@ fun CheckoutScreen(
     val baseOptionFee = selectedDeliveryOption?.price ?: 0.0
     val zoneFee = selectedDeliveryZone.fee
     val deliveryFee = if (flatShippingConfig.isActive) flatShippingConfig.amount else (baseOptionFee + zoneFee)
-    val total = subtotal + deliveryFee
+    val vatAmount = if (vatPercent > 0.0) (subtotal * (vatPercent / 100.0)) else 0.0
+    val total = subtotal + deliveryFee + vatAmount
 
     var hasManuallyEditedDelivery by rememberSaveable { mutableStateOf(false) }
     var fullName by remember {
@@ -557,7 +569,13 @@ fun CheckoutScreen(
                             autoFullName = fullName,
                             autoPhone = phone,
                             autoAddress = address,
-                            flatShippingConfig = flatShippingConfig
+                            flatShippingConfig = flatShippingConfig,
+                            pickupStations = pickupStations,
+                            selectedPickupState = selectedPickupState,
+                            selectedPickupStation = selectedPickupStation,
+                            pickupLateFeeNaira = pickupLateFeeNaira,
+                            onSelectPickupState = { viewModel.selectPickupState(it) },
+                            onSelectPickupStation = { viewModel.selectPickupStation(it) }
                         )
                     }
 
@@ -854,6 +872,11 @@ fun CheckoutScreen(
                                     }
                                 }
                             },
+                            selectedCurrency = selectedCurrency,
+                            vatPercent = vatPercent,
+                            vatAmount = vatAmount,
+                            selectedPickupStation = selectedPickupStation,
+                            pickupLateFeeNaira = pickupLateFeeNaira,
                             viewModel = viewModel
                         )
                     }
@@ -1196,7 +1219,13 @@ private fun SelectDeliveryConditionStep(
     autoFullName: String = "",
     autoPhone: String = "",
     autoAddress: String = "",
-    flatShippingConfig: FlatShippingFeeConfig = FlatShippingFeeConfig()
+    flatShippingConfig: FlatShippingFeeConfig = FlatShippingFeeConfig(),
+    pickupStations: List<PickupStation> = emptyList(),
+    selectedPickupState: String = "Lagos",
+    selectedPickupStation: PickupStation = DeliveryZoneHelper.defaultPickupStations.first(),
+    pickupLateFeeNaira: Double = com.example.data.model.PickupStationPolicy.DEFAULT_LATE_PICKUP_FEE_NAIRA,
+    onSelectPickupState: (String) -> Unit = {},
+    onSelectPickupStation: (PickupStation) -> Unit = {}
 ) {
     Column(
         modifier = Modifier.fillMaxWidth()
@@ -1394,6 +1423,24 @@ private fun SelectDeliveryConditionStep(
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        if (selectedZone.id == "zone_pickup") {
+            PickupStationSelectorSection(
+                stations = pickupStations,
+                selectedState = selectedPickupState,
+                selectedStation = selectedPickupStation,
+                onSelectState = onSelectPickupState,
+                onSelectStation = onSelectPickupStation
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        PickupStationConditionsAndReturnPolicyCard(
+            lateFeeNaira = pickupLateFeeNaira,
+            initiallyExpanded = selectedZone.id == "zone_pickup"
+        )
 
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -3051,6 +3098,11 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
     onSelectPaystackChannelMode: (PaystackPaymentChannelMode) -> Unit = {},
     onLaunchPaystackPortal: (authUrl: String, reference: String) -> Unit = { _, _ -> },
     onOpenDirectPortal: (PaymentMethod) -> Unit = {},
+    selectedCurrency: StoreCurrency = StoreCurrency.NGN,
+    vatPercent: Double = 0.0,
+    vatAmount: Double = 0.0,
+    selectedPickupStation: PickupStation = DeliveryZoneHelper.defaultPickupStations.first(),
+    pickupLateFeeNaira: Double = com.example.data.model.PickupStationPolicy.DEFAULT_LATE_PICKUP_FEE_NAIRA,
     viewModel: MainViewModel
 ) {
     val effectivePayableTotal = (total - couponDiscountAmount - loyaltyDiscountAmount).coerceAtLeast(0.0)
@@ -3162,6 +3214,20 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         fontWeight = FontWeight.Bold,
                         color = if (deliveryFee == 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
                     )
+                }
+                if (vatPercent > 0.0 && vatAmount > 0.0) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "VAT (${String.format(Locale.US, "%.1f", vatPercent)}%):",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(nairaFormat.format(vatAmount), fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -3687,10 +3753,50 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                             fontWeight = FontWeight.Black,
                             color = if (appliedBargainPrice != null || couponDiscountAmount > 0.0 || loyaltyDiscountAmount > 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
                         )
+                        if (selectedCurrency != StoreCurrency.NGN) {
+                            Text(
+                                text = "≈ ${viewModel.formatDisplayPrice(appliedBargainPrice ?: effectivePayableTotal)} (${selectedCurrency.code})",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CyberCyan
+                            )
+                        }
                     }
                 }
             }
         }
+
+        if (selectedDeliveryZone?.id == "zone_pickup") {
+            Spacer(modifier = Modifier.height(14.dp))
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = SuccessGreen.copy(alpha = 0.09f),
+                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("checkout_selected_pickup_station_summary")
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "SELECTED PICKUP STATION: ${selectedPickupStation.stationName}",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = SuccessGreen
+                    )
+                    Text(
+                        text = "${selectedPickupStation.address} • ${selectedPickupStation.state} (${selectedPickupStation.regionName})",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        PickupStationConditionsAndReturnPolicyCard(
+            lateFeeNaira = pickupLateFeeNaira,
+            initiallyExpanded = selectedDeliveryZone?.id == "zone_pickup"
+        )
 
         Spacer(modifier = Modifier.height(20.dp))
 

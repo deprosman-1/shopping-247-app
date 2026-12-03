@@ -100,6 +100,8 @@ import com.example.data.model.OrderStatus
 import com.example.data.model.SavedAddress
 import com.example.ui.components.DualAxisScrollContainer
 import com.example.ui.components.ShareAppDialog
+import com.example.ui.components.CustomerActivePickupBatchesSection
+import com.example.ui.components.PickupStationConditionsAndReturnPolicyCard
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.SuccessGreen
@@ -118,6 +120,7 @@ fun AuthScreen(
     val initialAuthTab by viewModel.authTab.collectAsState()
     val isWideDualAxisMode by viewModel.isWideDualAxisMode.collectAsState()
     val allOrders by viewModel.allOrders.collectAsState()
+    val scopedOrders by viewModel.customerScopedOrders.collectAsState()
     val customerNotificationCount by viewModel.customerNotificationCount.collectAsState()
     val allProducts by viewModel.allProducts.collectAsState()
     val wishlistCount by viewModel.wishlistCount.collectAsState()
@@ -535,6 +538,31 @@ fun AuthScreen(
                                 }
                             }
                         }
+
+                        val orderPickupBatches by viewModel.orderPickupBatches.collectAsState()
+                        val pickupLateFeeNaira by viewModel.pickupLateFeeNaira.collectAsState()
+                        val customerPickupBatches = remember(orderPickupBatches, scopedOrders, currentCustomer?.id) {
+                            val scopedIds = scopedOrders.map { it.orderId }.toSet()
+                            if (scopedIds.isNotEmpty()) {
+                                orderPickupBatches.filter { it.parentOrderId in scopedIds }
+                            } else if (currentCustomer == null) {
+                                orderPickupBatches
+                            } else {
+                                emptyList()
+                            }
+                        }
+
+                        if (customerPickupBatches.isNotEmpty()) {
+                            CustomerActivePickupBatchesSection(
+                                batches = customerPickupBatches,
+                                lateFeeNaira = pickupLateFeeNaira
+                            )
+                        }
+
+                        PickupStationConditionsAndReturnPolicyCard(
+                            lateFeeNaira = pickupLateFeeNaira,
+                            initiallyExpanded = false
+                        )
 
                         Card(
                             onClick = { viewModel.navigateTo(AppScreen.PARTNER_PORTAL) },

@@ -105,7 +105,42 @@ class CatalogBackgroundSyncJobService : JobService() {
                             notes = effectiveNotes
                         )
                     }
+                    // Sync missed Supabase Instant Push Notifications (app closed/background fallback)
+                    val myCustomerId = prefs.getString("saved_cust_id", "").orEmpty()
+                    val myPhoneDigits = (prefs.getString("saved_cust_phone", "").orEmpty()
+                        .ifBlank { prefs.getString("saved_delivery_phone", "").orEmpty() })
+                        .filter { it.isDigit() }
+                        .takeLast(10)
+                    val myEmail = prefs.getString("saved_cust_email", "").orEmpty()
+                    val lastPushSyncAt = prefs.getLong("last_supabase_push_sync_ms", System.currentTimeMillis() - 86_400_000L)
+                    val cloudNotifs = syncService.fetchNotificationsFromCloud(lastPushSyncAt).getOrDefault(emptyList())
+                    var maxSeenTs = lastPushSyncAt
+                    cloudNotifs.forEach { n ->
+                        if (n.createdAt > maxSeenTs) maxSeenTs = n.createdAt
+                        val targetPhoneDigits = n.targetPhone.filter { it.isDigit() }.takeLast(10)
+                        val isForThisDevice = n.audience.equals("ALL", ignoreCase = true) ||
+                            (n.targetCustomerId.isNotBlank() && n.targetCustomerId == myCustomerId) ||
+                            (myPhoneDigits.length >= 7 && targetPhoneDigits == myPhoneDigits) ||
+                            (myEmail.isNotBlank() && n.targetEmail.equals(myEmail, ignoreCase = true)) ||
+                            (n.audience.equals("CUSTOMER", ignoreCase = true) && n.targetCustomerId.isBlank() && targetPhoneDigits.isBlank() && n.targetEmail.isBlank())
+                        if (isForThisDevice) {
+                            ShopNotificationHelper.deliverSupabasePushNotification(
+                                context = appContext,
+                                id = n.id,
+                                dedupKey = n.dedupKey,
+                                title = n.title,
+                                body = n.body,
+                                category = n.category,
+                                referenceId = n.referenceId
+                            )
+                        }
+                    }
+                    if (cloudNotifs.isNotEmpty()) {
+                        prefs.edit().putLong("last_supabase_push_sync_ms", maxSeenTs).apply()
+                    }
                 }
+                // Evaluate ODIYA pickup station 5 working days + 3 extended grace days countdown locally & trigger notifications
+                PickupStationCountdownProcessor.evaluateAndNotifyAll(appContext)
             } catch (_: Exception) {
             } finally {
                 jobFinished(params, false)

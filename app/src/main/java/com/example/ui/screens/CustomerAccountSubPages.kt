@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -361,6 +362,7 @@ fun CustomerInboxPage(viewModel: MainViewModel) {
     val cloudStatusState by viewModel.cloudStatusMessage.collectAsState()
     val notifications by viewModel.customerNotifications.collectAsState()
     val unreadCount by viewModel.customerNotificationCount.collectAsState()
+    val isRealtimePushLive by viewModel.isSupabasePushRealtimeConnected.collectAsState()
     val cloudStatus = cloudStatusState.orEmpty()
     val dateFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
@@ -377,6 +379,44 @@ fun CustomerInboxPage(viewModel: MainViewModel) {
             .fillMaxWidth()
             .testTag("account_inbox_page")
     ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (isRealtimePushLive) SuccessGreen.copy(alpha = 0.12f) else CyberCyan.copy(alpha = 0.10f),
+            border = BorderStroke(1.dp, if (isRealtimePushLive) SuccessGreen.copy(alpha = 0.45f) else CyberCyan.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("customer_supabase_push_status_banner")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isRealtimePushLive) "Supabase Instant Push • LIVE" else "Supabase Cloud Notifications",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (isRealtimePushLive) SuccessGreen else CyberCyan
+                    )
+                    Text(
+                        text = "Orders, promos, pickup alerts & replies sync via Supabase Realtime.",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(
+                    onClick = { viewModel.syncSupabasePushNotificationsNow() },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("customer_sync_supabase_push_button")
+                ) {
+                    Text("Sync Push", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
+                }
+            }
+        }
         if (notifications.isNotEmpty()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

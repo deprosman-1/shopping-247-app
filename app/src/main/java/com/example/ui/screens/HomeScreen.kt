@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import com.example.R
 import coil.compose.AsyncImage
 
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LocalMall
 import androidx.compose.material.icons.filled.Loyalty
@@ -165,6 +167,9 @@ import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.SuccessGreen
 import com.example.util.ProductImageHelper
+import com.example.util.StoreCurrency
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Star
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -212,6 +217,12 @@ fun HomeScreen(
     val eyeCareEnabled by viewModel.eyeCareEnabled.collectAsState()
     val eyeCareBrightness by viewModel.eyeCareBrightness.collectAsState()
     var isEyeCarePanelExpanded by remember { mutableStateOf(false) }
+    val selectedCurrency by viewModel.selectedCurrency.collectAsState()
+    val minRatingFilter by viewModel.minRatingFilter.collectAsState()
+    val recentlyViewedProducts by viewModel.recentlyViewedProducts.collectAsState()
+    val activePriceFormatter: ((Double) -> String)? = remember(selectedCurrency) {
+        if (selectedCurrency == StoreCurrency.NGN) null else { amt: Double -> viewModel.formatDisplayPrice(amt) }
+    }
 
     LaunchedEffect(products) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -368,6 +379,24 @@ fun HomeScreen(
                                     contentDescription = "Live Welcome Audio",
                                     tint = AccentGold,
                                     modifier = Modifier.size(19.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    val oneClickLink = viewModel.buildCatalogShareLink(category = selectedCategory, query = searchQuery)
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("ODIYA 1-Click App Link", oneClickLink))
+                                    Toast.makeText(context, "🔗 1-Click App Link copied & ready to share!", Toast.LENGTH_SHORT).show()
+                                    showQrShareDialog = true
+                                },
+                                modifier = Modifier.size(36.dp).testTag("home_app_link_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Link,
+                                    contentDescription = "One-Click App Link & Share",
+                                    tint = CyberCyan,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
 
@@ -601,6 +630,10 @@ fun HomeScreen(
                 }
             }
 
+            BackHandler(enabled = isEyeCarePanelExpanded) {
+                isEyeCarePanelExpanded = false
+            }
+
             // Expandable Eye Care Protection & App Brightness Control Panel
             AnimatedVisibility(
                 visible = !isFullScreen && isEyeCarePanelExpanded,
@@ -652,15 +685,30 @@ fun HomeScreen(
                                     )
                                 }
                             }
-                            Switch(
-                                checked = eyeCareEnabled,
-                                onCheckedChange = { viewModel.toggleEyeCare(it) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = MaterialTheme.colorScheme.primary
-                                ),
-                                modifier = Modifier.testTag("eye_care_switch")
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Switch(
+                                    checked = eyeCareEnabled,
+                                    onCheckedChange = { viewModel.toggleEyeCare(it) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = MaterialTheme.colorScheme.primary
+                                    ),
+                                    modifier = Modifier.testTag("eye_care_switch")
+                                )
+                                IconButton(
+                                    onClick = { isEyeCarePanelExpanded = false },
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("eye_care_close_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Close Eye Care Settings",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
 
                         Row(
@@ -685,17 +733,31 @@ fun HomeScreen(
                         }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            listOf("35%" to 0.35f, "65%" to 0.65f, "100%" to 1.0f).forEach { (label, level) ->
-                                val isPresetActive = kotlin.math.abs(eyeCareBrightness - level) < 0.05f
-                                FilterChip(
-                                    selected = isPresetActive,
-                                    onClick = { viewModel.setEyeCareBrightness(level) },
-                                    label = { Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) },
-                                    modifier = Modifier.height(30.dp)
-                                )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("35%" to 0.35f, "65%" to 0.65f, "100%" to 1.0f).forEach { (label, level) ->
+                                    val isPresetActive = kotlin.math.abs(eyeCareBrightness - level) < 0.05f
+                                    FilterChip(
+                                        selected = isPresetActive,
+                                        onClick = { viewModel.setEyeCareBrightness(level) },
+                                        label = { Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) },
+                                        modifier = Modifier.height(32.dp)
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = { isEyeCarePanelExpanded = false },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .testTag("eye_care_done_button")
+                            ) {
+                                Text("Done", fontSize = 11.sp, fontWeight = FontWeight.Black)
                             }
                         }
                     }
@@ -1104,6 +1166,69 @@ fun HomeScreen(
                         modifier = Modifier.height(30.dp).testTag("catalog_instock_chip")
                     )
 
+                    // 4.0★+ Rating Filter Chip
+                    FilterChip(
+                        selected = minRatingFilter >= 4.0,
+                        onClick = { viewModel.setMinRatingFilter(4.0) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Star, contentDescription = "4 stars and up", modifier = Modifier.size(14.dp))
+                        },
+                        label = {
+                            Text(
+                                text = if (minRatingFilter >= 4.0) "4★+ ✓" else "4★+",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentGold.copy(alpha = 0.22f),
+                            selectedLabelColor = AccentGold
+                        ),
+                        modifier = Modifier.height(30.dp).testTag("catalog_rating_filter_chip")
+                    )
+
+                    // Multi-Currency Switcher Chip (NGN / USD / GBP / EUR / CAD)
+                    run {
+                        var currencyMenuExpanded by remember { mutableStateOf(false) }
+                        Box {
+                            AssistChip(
+                                onClick = { currencyMenuExpanded = true },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Public, contentDescription = "Currency", tint = CyberCyan, modifier = Modifier.size(14.dp))
+                                },
+                                label = {
+                                    Text(
+                                        text = "${selectedCurrency.symbol} ${selectedCurrency.code}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = if (selectedCurrency != StoreCurrency.NGN) AccentGold else CyberCyan
+                                    )
+                                },
+                                modifier = Modifier.height(30.dp).testTag("home_currency_chip")
+                            )
+                            DropdownMenu(
+                                expanded = currencyMenuExpanded,
+                                onDismissRequest = { currencyMenuExpanded = false }
+                            ) {
+                                StoreCurrency.entries.forEach { curr ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = curr.label,
+                                                fontWeight = if (selectedCurrency == curr) FontWeight.Black else FontWeight.Medium
+                                            )
+                                        },
+                                        onClick = {
+                                            viewModel.selectCurrency(curr)
+                                            currencyMenuExpanded = false
+                                        },
+                                        modifier = Modifier.testTag("currency_option_${curr.code}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Loyalty Points Quick Access Chip
                     AssistChip(
                         onClick = { viewModel.navigateTo(AppScreen.AUTH) },
@@ -1114,6 +1239,24 @@ fun HomeScreen(
                             Text("${loyaltyAccount.pointsBalance} pts", fontSize = 11.sp, fontWeight = FontWeight.Black, color = AccentGold)
                         },
                         modifier = Modifier.height(30.dp).testTag("home_loyalty_chip")
+                    )
+
+                    // 1-Click App Link Shortcut Chip
+                    AssistChip(
+                        onClick = {
+                            val oneClickLink = viewModel.buildCatalogShareLink(category = selectedCategory, query = searchQuery)
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("ODIYA 1-Click App Link", oneClickLink))
+                            Toast.makeText(context, "🔗 1-Click App Link ready!", Toast.LENGTH_SHORT).show()
+                            showQrShareDialog = true
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.Link, contentDescription = "One-Click App Link", tint = AccentGold, modifier = Modifier.size(15.dp))
+                        },
+                        label = {
+                            Text("App Link", fontSize = 11.sp, fontWeight = FontWeight.Black, color = AccentGold)
+                        },
+                        modifier = Modifier.height(30.dp).testTag("home_app_link_chip")
                     )
 
                     // Dynamic Catalog QR Generator Chip
@@ -1310,6 +1453,7 @@ fun HomeScreen(
                                                     },
                                                     isCatalogLocked = isLocked,
                                                     isDeliveredOrdered = isDeliveredOrdered,
+                                                    priceFormatter = activePriceFormatter,
                                                     modifier = Modifier.width(168.dp)
                                                 )
                                             }
@@ -1434,6 +1578,53 @@ fun HomeScreen(
                             }
                         }
 
+                        // Recently Viewed Horizontal Rail
+                        if (recentlyViewedProducts.isNotEmpty() && searchQuery.isBlank() && selectedCategory == null) {
+                            item(span = { GridItemSpan(gridColumns) }) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.testTag("home_recently_viewed_section")
+                                ) {
+                                    Text(
+                                        text = "Recently Viewed (${recentlyViewedProducts.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Black,
+                                        color = CyberCyan
+                                    )
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        contentPadding = PaddingValues(end = 6.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        lazyListItems(
+                                            items = recentlyViewedProducts,
+                                            key = { "recent_${it.id}" },
+                                            contentType = { "product_card" }
+                                        ) { recentProd ->
+                                            val effDisc = viewModel.getEffectiveDiscountPercent(recentProd.category)
+                                            val locked = recentProd.isCatalogLocked || (recentProd.partnerId.isNotBlank() && recentProd.partnerId in lockedPartnerIds)
+                                            val delivered = remember(recentProd.id, recentProd.title, allOrders) {
+                                                viewModel.hasVerifiedDeliveredPurchaseForProduct(recentProd)
+                                            }
+                                            ProductStandardCard(
+                                                product = recentProd,
+                                                promoDiscountPercent = effDisc,
+                                                onClick = { stableOpenProductDetails(recentProd) },
+                                                onAddToCart = stableAddToCart,
+                                                isWishlisted = wishlistSet.contains(recentProd.id),
+                                                onToggleWishlist = { stableToggleWishlist(recentProd.id) },
+                                                isRestockWatched = backInStockIds.contains(recentProd.id),
+                                                isCatalogLocked = locked,
+                                                isDeliveredOrdered = delivered,
+                                                priceFormatter = activePriceFormatter,
+                                                modifier = Modifier.width(156.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Compact Products Header (Dual side-by-side product catalogs directly below)
                         item(span = { GridItemSpan(gridColumns) }) {
                             Row(
@@ -1521,7 +1712,8 @@ fun HomeScreen(
                                     Toast.makeText(context, if (watching) "Restock alert set!" else "Restock alert removed", Toast.LENGTH_SHORT).show()
                                 },
                                 isCatalogLocked = isLocked,
-                                isDeliveredOrdered = isDeliveredOrdered
+                                isDeliveredOrdered = isDeliveredOrdered,
+                                priceFormatter = activePriceFormatter
                             )
                         }
 
@@ -1579,6 +1771,7 @@ fun HomeScreen(
                                                 },
                                                 isCatalogLocked = isLocked,
                                                 isDeliveredOrdered = isDeliveredOrdered,
+                                                priceFormatter = activePriceFormatter,
                                                 modifier = Modifier.width(166.dp)
                                             )
                                         }
@@ -1716,16 +1909,27 @@ fun HomeScreen(
                                 }
                                 .testTag("home_catalog_qr_link_card")
                         ) {
-                            Text(
-                                text = dynamicCatalogUrl,
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                textDecoration = TextDecoration.Underline,
-                                color = CyberCyan,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                            )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Link,
+                                    contentDescription = "App Link",
+                                    tint = CyberCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = dynamicCatalogUrl,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    textDecoration = TextDecoration.Underline,
+                                    color = CyberCyan,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         Button(
@@ -1739,6 +1943,8 @@ fun HomeScreen(
                                 .height(48.dp)
                                 .testTag("open_catalog_qr_link_button")
                         ) {
+                            Icon(Icons.Default.Link, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text("Open Store Link (1 Click)", fontSize = 12.sp, fontWeight = FontWeight.Black)
                         }
 

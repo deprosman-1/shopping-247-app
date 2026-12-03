@@ -1,0 +1,905 @@
+package com.example.ui.components
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Store
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.MainViewModel
+import com.example.data.model.Order
+import com.example.data.model.OrderPickupBatch
+import com.example.data.model.PickupMilestoneStage
+import com.example.data.model.PickupStation
+import com.example.data.model.PickupStationPolicy
+import com.example.ui.theme.AccentGold
+import com.example.ui.theme.CyberCyan
+import com.example.ui.theme.PaystackTeal
+import com.example.ui.theme.SuccessGreen
+import com.example.util.DeliveryZoneHelper
+import java.text.NumberFormat
+import java.util.Locale
+
+@Composable
+fun PickupStationConditionsAndReturnPolicyCard(
+    lateFeeNaira: Double,
+    modifier: Modifier = Modifier,
+    initiallyExpanded: Boolean = false
+) {
+    var expanded by remember(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
+    val nairaFmt = remember {
+        NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+        border = BorderStroke(1.2.dp, AccentGold.copy(alpha = 0.6f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("pickup_station_conditions_policy_card")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = Icons.Default.Policy,
+                        contentDescription = "ODIYA Pickup Station Conditions",
+                        tint = AccentGold,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "ODIYA PICKUP STATION CONDITIONS & RETURN POLICY",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = AccentGold
+                        )
+                        Text(
+                            text = "5 Working Days Hold • +3 Days (${nairaFmt.format(lateFeeNaira)} fee) • Paystack One-Time Acct • 24h/30-Day Returns",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = AccentGold
+                )
+            }
+
+            // Key highlights always visible even when collapsed
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = CyberCyan.copy(alpha = 0.10f),
+                border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "• Valid Order Package ID required before payment & collection.",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "• Pay via batch Paystack one-time account FIRST; agent confirms credit before parcel inspection/testing.",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "• 5 working days free (daily alerts) + 3 extended days (${nairaFmt.format(lateFeeNaira)} holding fee) -> auto-cancelled if uncollected.",
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Text(
+                        text = "Pickup Station Terms & Payment Flow:",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 11.5.sp,
+                        color = CyberCyan
+                    )
+                    PickupStationPolicy.CONDITIONS_RULES.forEachIndexed { idx, rule ->
+                        Text(
+                            text = "${idx + 1}. $rule",
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Text(
+                        text = "ODIYA Product Return Policy (24 Hours • 30 Working Days):",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 11.5.sp,
+                        color = SuccessGreen
+                    )
+                    PickupStationPolicy.RETURN_POLICY_RULES.forEachIndexed { idx, rule ->
+                        Text(
+                            text = "${idx + 1}. $rule",
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PickupStationSelectorSection(
+    stations: List<PickupStation>,
+    selectedState: String,
+    selectedStation: PickupStation,
+    onSelectState: (String) -> Unit,
+    onSelectStation: (PickupStation) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeStations = remember(stations) { stations.filter { it.isActive } }
+    val statesWithStations = remember(activeStations) {
+        (activeStations.map { it.state }.distinct() + DeliveryZoneHelper.allNigeriaStates).distinct()
+    }
+    val stationsInState = remember(activeStations, selectedState) {
+        activeStations.filter { it.state.equals(selectedState, ignoreCase = true) }
+    }
+    var stateDropdownExpanded by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = SuccessGreen.copy(alpha = 0.08f),
+        border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.55f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("checkout_pickup_station_selector")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Store, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "SELECT ODIYA PICKUP STATION IN YOUR STATE",
+                    fontWeight = FontWeight.Black,
+                    fontSize = 12.sp,
+                    color = SuccessGreen
+                )
+            }
+
+            ExposedDropdownMenuBox(
+                expanded = stateDropdownExpanded,
+                onExpandedChange = { stateDropdownExpanded = !stateDropdownExpanded }
+            ) {
+                OutlinedTextField(
+                    value = "$selectedState (${DeliveryZoneHelper.regionForState(selectedState)})",
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Nigerian State / FCT") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = stateDropdownExpanded) },
+                    modifier = Modifier
+                        .menuAnchor()
+                        .fillMaxWidth()
+                        .testTag("pickup_state_dropdown")
+                )
+                ExposedDropdownMenu(
+                    expanded = stateDropdownExpanded,
+                    onDismissRequest = { stateDropdownExpanded = false }
+                ) {
+                    statesWithStations.forEach { stateName ->
+                        val hasCount = activeStations.count { it.state.equals(stateName, ignoreCase = true) }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (hasCount > 0) "$stateName ($hasCount station${if (hasCount > 1) "s" else ""})" else "$stateName (Hub Dispatch)",
+                                    fontWeight = if (stateName.equals(selectedState, ignoreCase = true)) FontWeight.Black else FontWeight.Medium
+                                )
+                            },
+                            onClick = {
+                                onSelectState(stateName)
+                                stateDropdownExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (stationsInState.isNotEmpty()) {
+                stationsInState.forEach { stn ->
+                    val isChosen = selectedStation.id == stn.id
+                    Surface(
+                        onClick = { onSelectStation(stn) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isChosen) SuccessGreen.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            if (isChosen) 1.5.dp else 1.dp,
+                            if (isChosen) SuccessGreen else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pickup_station_option_${stn.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = isChosen, onClick = { onSelectStation(stn) })
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(stn.stationName, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                                Text("${stn.address} (${stn.state})", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (stn.contactPhone.isNotBlank()) {
+                                    Text("Station Line: ${stn.contactPhone}", fontSize = 10.sp, color = CyberCyan)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = AccentGold.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Orders in $selectedState route through nearest regional station: ${selectedStation.stationName} (${selectedStation.state}). Admin can add a dedicated $selectedState pickup station anytime.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CustomerActivePickupBatchesSection(
+    batches: List<OrderPickupBatch>,
+    lateFeeNaira: Double,
+    modifier: Modifier = Modifier
+) {
+    if (batches.isEmpty()) return
+    val context = LocalContext.current
+    val nairaFmt = remember {
+        NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("customer_pickup_batches_section")
+    ) {
+        Text(
+            text = "ACTIVE PICKUP STATION PACKAGES (${batches.size})",
+            fontWeight = FontWeight.Black,
+            fontSize = 12.sp,
+            color = CyberCyan
+        )
+        batches.forEach { batch ->
+            val deadline = remember(batch, lateFeeNaira) {
+                PickupStationPolicy.evaluateDeadline(batch, System.currentTimeMillis(), lateFeeNaira)
+            }
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                    1.2.dp,
+                    when (batch.milestoneStage) {
+                        PickupMilestoneStage.PAID_AND_COLLECTED -> SuccessGreen
+                        PickupMilestoneStage.CANCELLED_UNCOLLECTED -> Color(0xFFDC2626)
+                        PickupMilestoneStage.READY_FOR_PICKUP -> AccentGold
+                        else -> CyberCyan.copy(alpha = 0.6f)
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("customer_pickup_batch_card_${batch.batchOrderId}")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Package ID: ${batch.batchOrderId}",
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                color = AccentGold
+                            )
+                            Text(
+                                text = "${batch.stationName} (${batch.stationState})",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = CyberCyan.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = batch.milestoneStage.label,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                color = CyberCyan,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = batch.itemSummary,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Text(
+                        text = "Countdown / Status: ${deadline.summaryText}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            deadline.shouldAutoCancel -> Color(0xFFDC2626)
+                            deadline.inAdditionalGracePeriod -> AccentGold
+                            else -> SuccessGreen
+                        }
+                    )
+
+                    if (batch.paystackOneTimeAccountNumber.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = PaystackTeal.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "PAYSTACK ONE-TIME STATION ACCOUNT (${batch.batchOrderId})",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = PaystackTeal
+                                    )
+                                    Text(
+                                        text = "${batch.paystackOneTimeAccountNumber} • ${batch.paystackOneTimeBankName}",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Black,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                    Text(
+                                        text = "Pay ${nairaFmt.format(batch.totalDueWithLateFeeNaira)} before inspection",
+                                        fontSize = 10.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cb.setPrimaryClip(ClipData.newPlainText("Paystack One-Time Acct", batch.paystackOneTimeAccountNumber))
+                                        Toast.makeText(context, "Copied Account ${batch.paystackOneTimeAccountNumber}", Toast.LENGTH_SHORT).show()
+                                    }
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy Account", modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Copy", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdminPickupStationsManagementSection(
+    viewModel: MainViewModel,
+    pickupStations: List<PickupStation>,
+    lateFeeNaira: Double
+) {
+    val context = LocalContext.current
+    var feeInput by remember(lateFeeNaira) { mutableStateOf(lateFeeNaira.toInt().toString()) }
+    var editingStationId by remember { mutableStateOf<String?>(null) }
+    var selectedState by remember { mutableStateOf("Lagos") }
+    var stateExpanded by remember { mutableStateOf(false) }
+    var stationNameInput by remember { mutableStateOf("") }
+    var stationAddressInput by remember { mutableStateOf("") }
+    var stationPhoneInput by remember { mutableStateOf("") }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Admin Editable 3-Day Late Holding Fee
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = AccentGold.copy(alpha = 0.10f)),
+            border = BorderStroke(1.2.dp, AccentGold),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "ODIYA PICKUP STATION HOLDING FEE (AFTER 5 WORKING DAYS)",
+                    fontWeight = FontWeight.Black,
+                    fontSize = 12.sp,
+                    color = AccentGold
+                )
+                Text(
+                    text = "Applied automatically when customer enters the additional 3-day grace window after 5 free working days.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = feeInput,
+                        onValueChange = { feeInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("3-Day Extended Fee (₦)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_pickup_late_fee_input")
+                    )
+                    Button(
+                        onClick = {
+                            val amt = feeInput.toDoubleOrNull() ?: PickupStationPolicy.DEFAULT_LATE_PICKUP_FEE_NAIRA
+                            viewModel.updatePickupLateFeeNaira(amt)
+                            Toast.makeText(context, "Extended Holding Fee updated to ₦${amt.toInt()}", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier
+                            .height(52.dp)
+                            .testTag("admin_save_pickup_late_fee_button")
+                    ) {
+                        Text("Save Fee", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Add or Edit Nigerian State Pickup Station
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+            border = BorderStroke(1.2.dp, CyberCyan.copy(alpha = 0.55f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (editingStationId == null) "ADD PICKUP STATION (NIGERIAN STATES)" else "EDIT PICKUP STATION",
+                    fontWeight = FontWeight.Black,
+                    fontSize = 12.sp,
+                    color = CyberCyan
+                )
+                ExposedDropdownMenuBox(
+                    expanded = stateExpanded,
+                    onExpandedChange = { stateExpanded = !stateExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = "$selectedState (${DeliveryZoneHelper.regionForState(selectedState)})",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Select Nigerian State / Region") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = stateExpanded) },
+                        modifier = Modifier
+                            .menuAnchor()
+                            .fillMaxWidth()
+                            .testTag("admin_pickup_state_selector")
+                    )
+                    ExposedDropdownMenu(
+                        expanded = stateExpanded,
+                        onDismissRequest = { stateExpanded = false }
+                    ) {
+                        DeliveryZoneHelper.allNigeriaStates.forEach { st ->
+                            DropdownMenuItem(
+                                text = { Text("$st • ${DeliveryZoneHelper.regionForState(st)}") },
+                                onClick = {
+                                    selectedState = st
+                                    stateExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = stationNameInput,
+                    onValueChange = { stationNameInput = it },
+                    label = { Text("Station Name *") },
+                    placeholder = { Text("e.g. ODIYA Festac Express Hub") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_pickup_station_name_input")
+                )
+                OutlinedTextField(
+                    value = stationAddressInput,
+                    onValueChange = { stationAddressInput = it },
+                    label = { Text("Station Street Address *") },
+                    placeholder = { Text("e.g. 23 Road, Festac Town, Lagos") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_pickup_station_address_input")
+                )
+                OutlinedTextField(
+                    value = stationPhoneInput,
+                    onValueChange = { stationPhoneInput = it },
+                    label = { Text("Agent Phone Number") },
+                    placeholder = { Text("+234...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (stationNameInput.isBlank() || stationAddressInput.isBlank()) {
+                                Toast.makeText(context, "Enter station name and address", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            viewModel.addOrUpdatePickupStation(
+                                id = editingStationId,
+                                state = selectedState,
+                                stationName = stationNameInput,
+                                address = stationAddressInput,
+                                contactPhone = stationPhoneInput
+                            )
+                            Toast.makeText(
+                                context,
+                                if (editingStationId == null) "Pickup station added in $selectedState!" else "Pickup station updated!",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            editingStationId = null
+                            stationNameInput = ""
+                            stationAddressInput = ""
+                            stationPhoneInput = ""
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("admin_add_pickup_station_button")
+                    ) {
+                        Icon(if (editingStationId == null) Icons.Default.Add else Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (editingStationId == null) "Add Pickup Station" else "Update Station", fontWeight = FontWeight.Bold)
+                    }
+                    if (editingStationId != null) {
+                        OutlinedButton(
+                            onClick = {
+                                editingStationId = null
+                                stationNameInput = ""
+                                stationAddressInput = ""
+                                stationPhoneInput = ""
+                            },
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = "CONFIGURED NIGERIA PICKUP STATIONS (${pickupStations.size})",
+            fontWeight = FontWeight.Black,
+            fontSize = 12.sp,
+            color = SuccessGreen
+        )
+
+        pickupStations.forEach { stn ->
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, if (stn.isActive) SuccessGreen.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_pickup_station_card_${stn.id}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("${stn.stationName} (${stn.state})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        Text("${stn.regionName} • ${stn.address}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (stn.contactPhone.isNotBlank()) {
+                            Text("Agent: ${stn.contactPhone}", fontSize = 10.sp, color = CyberCyan)
+                        }
+                    }
+                    Switch(
+                        checked = stn.isActive,
+                        onCheckedChange = { viewModel.togglePickupStationActive(stn.id) }
+                    )
+                    IconButton(
+                        onClick = {
+                            editingStationId = stn.id
+                            selectedState = stn.state
+                            stationNameInput = stn.stationName
+                            stationAddressInput = stn.address
+                            stationPhoneInput = stn.contactPhone
+                        }
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit station", tint = CyberCyan)
+                    }
+                    IconButton(onClick = { viewModel.deletePickupStation(stn.id) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete station", tint = Color(0xFFEF4444))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AdminOrderPickupBatchControlsCard(
+    order: Order,
+    batches: List<OrderPickupBatch>,
+    selectedPickupStation: PickupStation,
+    lateFeeNaira: Double,
+    viewModel: MainViewModel
+) {
+    val context = LocalContext.current
+    val nairaFmt = remember {
+        NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
+    }
+    var splitItemSummary by remember(order.orderId) { mutableStateOf("") }
+    var splitAmountInput by remember(order.orderId) { mutableStateOf("") }
+
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = PaystackTeal.copy(alpha = 0.08f)),
+        border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_order_pickup_controls_${order.orderId}")
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "PICKUP STATION LOGISTICS & BATCHES (${batches.size})",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    color = PaystackTeal
+                )
+                TextButton(
+                    onClick = {
+                        val amt = splitAmountInput.toDoubleOrNull()?.takeIf { it > 0.0 } ?: order.totalAmount
+                        val desc = splitItemSummary.trim().ifBlank { order.itemsSummary }
+                        val created = viewModel.createOrSplitOrderPickupBatch(
+                            parentOrder = order,
+                            itemSummary = desc,
+                            amountNaira = amt,
+                            station = selectedPickupStation
+                        )
+                        splitItemSummary = ""
+                        splitAmountInput = ""
+                        Toast.makeText(context, "Created Batch ${created.batchOrderId} (${selectedPickupStation.stationName})", Toast.LENGTH_SHORT).show()
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.testTag("admin_add_pickup_batch_${order.orderId}")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("+ Add Arrival Batch", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (batches.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = splitItemSummary,
+                        onValueChange = { splitItemSummary = it },
+                        label = { Text("Next Batch Items", fontSize = 10.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    OutlinedTextField(
+                        value = splitAmountInput,
+                        onValueChange = { splitAmountInput = it.filter { c -> c.isDigit() } },
+                        label = { Text("Batch ₦", fontSize = 10.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            batches.forEach { batch ->
+                val eval = remember(batch, lateFeeNaira) {
+                    PickupStationPolicy.evaluateDeadline(batch, System.currentTimeMillis(), lateFeeNaira)
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "${batch.batchOrderId} • ${batch.milestoneStage.label}",
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.5.sp,
+                            color = CyberCyan
+                        )
+                        Text(
+                            text = "${batch.stationName} (${batch.stationState}) • Due: ${nairaFmt.format(batch.totalDueWithLateFeeNaira)} • ${eval.summaryText}",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (batch.paystackOneTimeAccountNumber.isNotBlank()) {
+                            Text(
+                                text = "One-Time Paystack Acct: ${batch.paystackOneTimeAccountNumber} (${batch.paystackOneTimeBankName})",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                color = PaystackTeal
+                            )
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(
+                                PickupMilestoneStage.ORDERED_RECEIVED to "1.Received",
+                                PickupMilestoneStage.ARRIVED_AIRPORT to "2.Airport",
+                                PickupMilestoneStage.PICKED_UP_BY_COURIER to "3.Courier",
+                                PickupMilestoneStage.ARRIVED_WAREHOUSE_SORTING to "4.Warehouse",
+                                PickupMilestoneStage.ARRIVED_PICKUP_STATION to "5.At Station",
+                                PickupMilestoneStage.READY_FOR_PICKUP to "6.Ready Pickup"
+                            ).forEach { (stage, shortLabel) ->
+                                FilterChip(
+                                    selected = batch.milestoneStage == stage,
+                                    onClick = {
+                                        viewModel.advancePickupBatchMilestone(batch.batchOrderId, stage) { _, msg ->
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    label = { Text(shortLabel, fontSize = 9.5.sp, fontWeight = FontWeight.Bold) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = SuccessGreen,
+                                        selectedLabelColor = Color.White
+                                    ),
+                                    modifier = Modifier.height(28.dp)
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.generatePaystackOneTimeAccountForBatch(batch.batchOrderId) { _, msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_gen_one_time_acct_${batch.batchOrderId}")
+                            ) {
+                                Text("Paystack 1-Time Acct", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                enabled = !batch.isPaystackConfirmedByAgent && batch.milestoneStage != PickupMilestoneStage.CANCELLED_UNCOLLECTED,
+                                onClick = {
+                                    viewModel.confirmPickupBatchPaymentByAgent(batch.batchOrderId) { _, msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_confirm_pickup_paid_${batch.batchOrderId}")
+                            ) {
+                                Text(
+                                    text = if (batch.isPaystackConfirmedByAgent) "Paid & Released ✓" else "Agent Confirm Paid",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

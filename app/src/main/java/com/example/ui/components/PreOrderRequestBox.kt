@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -123,6 +124,16 @@ fun PreOrderRequestCard(
     var description by remember { mutableStateOf("") }
     var photoUrl by remember { mutableStateOf("") }
     var isSubmitted by remember { mutableStateOf(false) }
+    var fullScreenPreviewUrl by remember { mutableStateOf<String?>(null) }
+
+    fun isPreOrderVideoUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.endsWith(".mp4") || lower.contains(".mp4?") ||
+            lower.endsWith(".mov") || lower.contains(".mov?") ||
+            lower.endsWith(".webm") || lower.contains(".webm?") ||
+            lower.endsWith(".mkv") || lower.endsWith(".3gp") ||
+            lower.contains("video/")
+    }
 
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -353,6 +364,7 @@ fun PreOrderRequestCard(
             }
 
             if (photoUrl.isNotBlank()) {
+                val isVideo = isPreOrderVideoUrl(photoUrl)
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -360,14 +372,19 @@ fun PreOrderRequestCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(110.dp)
+                        .testTag("preorder_form_media_preview")
                         .clickable {
-                            try {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(photoUrl)).apply {
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            if (isVideo) {
+                                try {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(photoUrl)).apply {
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(intent)
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Could not open attached video", Toast.LENGTH_SHORT).show()
                                 }
-                                context.startActivity(intent)
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Could not open attached media", Toast.LENGTH_SHORT).show()
+                            } else {
+                                fullScreenPreviewUrl = photoUrl
                             }
                         }
                 ) {
@@ -384,11 +401,23 @@ fun PreOrderRequestCard(
                             modifier = Modifier.size(40.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = "Play/View Media", tint = Color.White)
+                                Icon(
+                                    imageVector = if (isVideo) Icons.Default.PlayArrow else Icons.Default.ZoomIn,
+                                    contentDescription = if (isVideo) "Play Video" else "View Full Screen Image",
+                                    tint = Color.White
+                                )
                             }
                         }
                     }
                 }
+            }
+
+            fullScreenPreviewUrl?.let { previewUrl ->
+                ZoomableImageDialog(
+                    imageUrl = previewUrl,
+                    title = productName.ifBlank { "Pre-Order Uploaded Product" },
+                    onDismiss = { fullScreenPreviewUrl = null }
+                )
             }
 
             val isAdminViewing by viewModel.isAdminUnlocked.collectAsState()
@@ -544,7 +573,16 @@ fun CustomerPreOrdersList(
     }
     val dateFormat = remember { java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
     val context = LocalContext.current
-    var replyInputs = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+    val replyInputs = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+    var fullScreenPreviewReq by remember { mutableStateOf<PreOrderRequest?>(null) }
+
+    fullScreenPreviewReq?.let { target ->
+        ZoomableImageDialog(
+            imageUrl = target.photoUrl,
+            title = "${target.productName} (${target.brandName})",
+            onDismiss = { fullScreenPreviewReq = null }
+        )
+    }
 
     if (myRequests.isNotEmpty()) {
         Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -596,6 +634,12 @@ fun CustomerPreOrdersList(
                         }
 
                         if (req.photoUrl.isNotBlank()) {
+                            val lowerUrl = req.photoUrl.lowercase()
+                            val isVideo = lowerUrl.endsWith(".mp4") || lowerUrl.contains(".mp4?") ||
+                                lowerUrl.endsWith(".mov") || lowerUrl.contains(".mov?") ||
+                                lowerUrl.endsWith(".webm") || lowerUrl.contains(".webm?") ||
+                                lowerUrl.endsWith(".mkv") || lowerUrl.endsWith(".3gp") ||
+                                lowerUrl.contains("video/")
                             Spacer(modifier = Modifier.height(8.dp))
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -603,14 +647,19 @@ fun CustomerPreOrdersList(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(100.dp)
+                                    .testTag("preorder_item_media_${req.id}")
                                     .clickable {
-                                        try {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(req.photoUrl)).apply {
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        if (isVideo) {
+                                            try {
+                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(req.photoUrl)).apply {
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                context.startActivity(intent)
+                                            } catch (e: Exception) {
+                                                Toast.makeText(context, "Could not open attached video", Toast.LENGTH_SHORT).show()
                                             }
-                                            context.startActivity(intent)
-                                        } catch (e: Exception) {
-                                            Toast.makeText(context, "Could not open attached media", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            fullScreenPreviewReq = req
                                         }
                                     }
                             ) {
@@ -627,7 +676,11 @@ fun CustomerPreOrdersList(
                                         modifier = Modifier.size(36.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.PlayArrow, contentDescription = "Play/View Media", tint = Color.White)
+                                            Icon(
+                                                imageVector = if (isVideo) Icons.Default.PlayArrow else Icons.Default.ZoomIn,
+                                                contentDescription = if (isVideo) "Play Video" else "View Full Screen Image",
+                                                tint = Color.White
+                                            )
                                         }
                                     }
                                 }

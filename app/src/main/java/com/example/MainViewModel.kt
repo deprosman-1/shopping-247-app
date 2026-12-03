@@ -21,6 +21,7 @@ import com.example.data.model.LoyaltyAccount
 import com.example.data.model.OfflineActionType
 import com.example.data.model.OfflineQueuedAction
 import com.example.data.model.Order
+import com.example.data.model.OrderPickupBatch
 import com.example.data.model.OrderStatus
 import com.example.data.model.PartnerAgreementStatus
 import com.example.data.model.PartnerFolderTransaction
@@ -31,6 +32,9 @@ import com.example.data.model.PartnerTransactionType
 import com.example.data.model.PartnershipInterestRequest
 import com.example.data.model.PartnershipInterestStatus
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PickupMilestoneStage
+import com.example.data.model.PickupStation
+import com.example.data.model.PickupStationPolicy
 import com.example.data.model.PriceRangeFilter
 import com.example.data.model.Product
 import com.example.data.model.ProductColor
@@ -49,14 +53,18 @@ import com.example.data.remote.LiveCallMode
 import com.example.data.remote.LiveCallPhase
 import com.example.data.remote.LiveCallRequest
 import com.example.data.remote.LiveCallSignalingClient
+import com.example.data.remote.SupabasePushNotificationDto
 import com.example.data.remote.LiveCallUiState
 import com.example.data.repository.EcommerceRepository
 import com.example.util.CatalogBackgroundSyncJobService
 import com.example.util.DeliveryZoneHelper
+import com.example.util.ExchangeRateService
 import com.example.util.OfflineConnectivityManager
 import com.example.util.PendingSharedReceipt
+import com.example.util.PickupStationCountdownProcessor
 import com.example.util.SharedReceiptHelper
 import com.example.util.ShopNotificationHelper
+import com.example.util.StoreCurrency
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -257,6 +265,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val usdRateSource: StateFlow<String> = _usdRateSource.asStateFlow()
 
+    private val _selectedCurrency = MutableStateFlow(
+        StoreCurrency.fromCode(adminPrefs.getString("selected_store_currency", StoreCurrency.NGN.code))
+    )
+    val selectedCurrency: StateFlow<StoreCurrency> = _selectedCurrency.asStateFlow()
+
+    private val _gbpPerUsd = MutableStateFlow(
+        adminPrefs.getFloat("fx_gbp_per_usd", 0.79f).toDouble().coerceAtLeast(0.1)
+    )
+    private val _eurPerUsd = MutableStateFlow(
+        adminPrefs.getFloat("fx_eur_per_usd", 0.92f).toDouble().coerceAtLeast(0.1)
+    )
+    private val _cadPerUsd = MutableStateFlow(
+        adminPrefs.getFloat("fx_cad_per_usd", 1.38f).toDouble().coerceAtLeast(0.1)
+    )
+
+    fun selectCurrency(currency: StoreCurrency) {
+        _selectedCurrency.value = currency
+        adminPrefs.edit().putString("selected_store_currency", currency.code).apply()
+        if (currency != StoreCurrency.NGN) {
+            refreshUsdToNgnRateIfStale()
+        }
+    }
+
+    fun formatDisplayPrice(nairaAmount: Double, currencyOverride: StoreCurrency? = null): String {
+        val target = currencyOverride ?: _selectedCurrency.value
+        return ExchangeRateService.formatAmountInCurrency(
+            nairaAmount = nairaAmount,
+            targetCurrency = target,
+            ngnPerUsd = _usdToNgnRate.value,
+            gbpPerUsd = _gbpPerUsd.value,
+            eurPerUsd = _eurPerUsd.value,
+            cadPerUsd = _cadPerUsd.value
+        )
+    }
+
     private val _isFetchingUsdRate = MutableStateFlow(false)
     val isFetchingUsdRate: StateFlow<Boolean> = _isFetchingUsdRate.asStateFlow()
 
@@ -264,20 +307,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_isFetchingUsdRate.value) return
         _isFetchingUsdRate.value = true
         viewModelScope.launch(Dispatchers.IO) {
-            val snapshot = com.example.util.ExchangeRateService.fetchLiveUsdToNgnRate()
+            val snapshot = ExchangeRateService.fetchLiveUsdToNgnRate()
             withContext(Dispatchers.Main) {
                 _isFetchingUsdRate.value = false
                 if (snapshot != null) {
                     val roundedRate = kotlin.math.round(snapshot.rateNgnPerUsd * 100.0) / 100.0
                     _usdToNgnRate.value = roundedRate
+                    _gbpPerUsd.value = snapshot.gbpPerUsd
+                    _eurPerUsd.value = snapshot.eurPerUsd
+                    _cadPerUsd.value = snapshot.cadPerUsd
                     _usdRateLastUpdated.value = snapshot.fetchedAtMillis
                     _usdRateSource.value = snapshot.source
                     adminPrefs.edit()
                         .putFloat("usd_to_ngn_rate", roundedRate.toFloat())
+                        .putFloat("fx_gbp_per_usd", snapshot.gbpPerUsd.toFloat())
+                        .putFloat("fx_eur_per_usd", snapshot.eurPerUsd.toFloat())
+                        .putFloat("fx_cad_per_usd", snapshot.cadPerUsd.toFloat())
                         .putLong("usd_rate_updated_at", snapshot.fetchedAtMillis)
                         .putString("usd_rate_source", snapshot.source)
                         .apply()
-                    onResult?.invoke(true, "Live USD/NGN updated: $1 = ₦${String.format(Locale.US, "%,.2f", roundedRate)}")
+                    onResult?.invoke(true, "Live FX updated: $1 = ₦${String.format(Locale.US, "%,.2f", roundedRate)}")
                 } else {
                     onResult?.invoke(false, "Offline or FX unreachable — retaining cached $1 = ₦${String.format(Locale.US, "%,.2f", _usdToNgnRate.value)}")
                 }
@@ -343,6 +392,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedBrandFilter = MutableStateFlow<String?>(null)
     val selectedBrandFilter: StateFlow<String?> = _selectedBrandFilter.asStateFlow()
 
+    private val _minRatingFilter = MutableStateFlow(0.0)
+    val minRatingFilter: StateFlow<Double> = _minRatingFilter.asStateFlow()
+
+    fun setMinRatingFilter(minStars: Double) {
+        _minRatingFilter.value = if (_minRatingFilter.value == minStars) 0.0 else minStars
+    }
+
+    private fun fuzzyTokenMatch(query: String, vararg fields: String): Boolean {
+        val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return true
+        val haystackWords = fields
+            .flatMap { it.lowercase().split(Regex("[^a-z0-9]+")) }
+            .filter { it.isNotBlank() }
+        val combined = fields.joinToString(" ").lowercase()
+        return tokens.all { token ->
+            if (combined.contains(token)) return@all true
+            if (token.length < 3) return@all false
+            haystackWords.any { word ->
+                if (kotlin.math.abs(word.length - token.length) > 1) return@any false
+                var diffs = 0
+                val minLen = minOf(word.length, token.length)
+                for (idx in 0 until minLen) {
+                    if (word[idx] != token[idx]) diffs++
+                    if (diffs > 1) break
+                }
+                diffs + kotlin.math.abs(word.length - token.length) <= 1
+            }
+        }
+    }
+
+    private val _recentlyViewedProductIds = MutableStateFlow(
+        adminPrefs.getString("recently_viewed_product_ids", "")
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+    )
+
+    val recentlyViewedProducts: StateFlow<List<Product>> = combine(allProducts, _recentlyViewedProductIds) { products, ids ->
+        ids.mapNotNull { id -> products.find { it.id == id } }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val availableBrandFilters: StateFlow<List<String>> = combine(allProducts, _selectedCategory) { products, cat ->
         products
             .filter { cat == null || it.category.equals(cat, ignoreCase = true) }
@@ -366,27 +457,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val filteredProducts: StateFlow<List<Product>> = combine(
         baseFilteredFlow,
         _inStockOnly,
-        _selectedBrandFilter
-    ) { base, inStock, brandFilter ->
+        _selectedBrandFilter,
+        _minRatingFilter
+    ) { base, inStock, brandFilter, minRating ->
         val products = base.first
         val (cat, query, sortOpt) = base.second
         val priceFilter = base.third
         val filtered = products.filter { product ->
             val matchesCategory = cat == null || product.category.equals(cat, ignoreCase = true)
             val matchesQuery = query.isBlank() ||
-                product.title.contains(query, ignoreCase = true) ||
-                product.brand.contains(query, ignoreCase = true) ||
-                product.category.contains(query, ignoreCase = true)
+                fuzzyTokenMatch(query, product.title, product.brand, product.category, product.description)
             val matchesStock = !inStock || product.stockQuantity > 0
             val matchesBrand = brandFilter == null || product.brand.equals(brandFilter, ignoreCase = true) ||
                 product.availableBrands.any { it.equals(brandFilter, ignoreCase = true) }
+            val matchesRating = minRating <= 0.0 || product.rating >= minRating
             val effectiveDisc = getEffectiveDiscountPercent(product.category).let {
                 if (it > 0) it else product.discountPercent
             }
             val effPrice = product.basePrice * (1.0 - (effectiveDisc / 100.0))
             val matchesMin = priceFilter.minPrice == null || effPrice >= priceFilter.minPrice
             val matchesMax = priceFilter.maxPrice == null || effPrice <= priceFilter.maxPrice
-            matchesCategory && matchesQuery && matchesStock && matchesBrand && matchesMin && matchesMax
+            matchesCategory && matchesQuery && matchesStock && matchesBrand && matchesRating && matchesMin && matchesMax
         }
         when (sortOpt) {
             CatalogSortOption.FEATURED -> filtered
@@ -841,6 +932,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     put("timestamp", nowMs)
                 }
             )
+            dispatchSupabasePushNotification(
+                title = title,
+                body = body,
+                category = "MAINTENANCE",
+                dedupKey = "maint_${title.hashCode()}_${nowMs}",
+                audience = "ALL"
+            )
             if (isUpgradeNotice && versionName.isNotBlank()) {
                 val (curCode, _) = getInstalledAppVersion()
                 publishAppUpdateNotice(
@@ -1176,6 +1274,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 productName = updatedProductName,
                 statusLabel = status.label
             )
+            val preReq = updated.find { it.id == requestId }
+            dispatchSupabasePushNotification(
+                title = "Pre-Order Update: $updatedProductName",
+                body = "Status updated to: ${status.label}${if (adminResponseText.isNotBlank()) " — $adminResponseText" else ""}",
+                category = "PRE_ORDER",
+                referenceId = requestId,
+                dedupKey = "preorder_${requestId}_${status.label}",
+                targetCustomerId = preReq?.customerId.orEmpty(),
+                targetPhone = preReq?.customerPhone.orEmpty(),
+                audience = "CUSTOMER"
+            )
         }
         viewModelScope.launch {
             syncPreOrdersWithCloudInternal(preferLocalIds = setOf(requestId))
@@ -1358,6 +1467,174 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearCustomerNotifications() {
         ShopNotificationHelper.clearCustomerNotifications(getApplication())
+    }
+
+    private val _isSupabasePushRealtimeConnected = MutableStateFlow(false)
+    val isSupabasePushRealtimeConnected: StateFlow<Boolean> = _isSupabasePushRealtimeConnected.asStateFlow()
+
+    private val _lastSupabasePushSyncAt = MutableStateFlow(adminPrefs.getLong("last_supabase_push_sync_ms", 0L))
+    val lastSupabasePushSyncAt: StateFlow<Long> = _lastSupabasePushSyncAt.asStateFlow()
+
+    private fun isSupabasePushTargetedToThisDevice(
+        audience: String,
+        targetCustomerId: String,
+        targetPhone: String,
+        targetEmail: String
+    ): Boolean {
+        val isAdminDevice = _isAdminUnlocked.value || (_currentCustomer.value?.isAdmin == true) || isKnownAdminDevice()
+        if (audience.equals("ADMIN", ignoreCase = true)) {
+            return isAdminDevice
+        }
+        if (audience.equals("ALL", ignoreCase = true)) return true
+
+        val myCust = _currentCustomer.value
+        val myId = myCust?.id?.trim().orEmpty().ifBlank { adminPrefs.getString("saved_cust_id", "").orEmpty() }
+        val myEmail = myCust?.email?.trim().orEmpty().ifBlank { adminPrefs.getString("saved_cust_email", "").orEmpty() }
+        val myPhoneDigits = (myCust?.phoneNumber?.ifBlank { _savedDeliveryInfo.value.phoneNumber } ?: _savedDeliveryInfo.value.phoneNumber)
+            .filter { it.isDigit() }
+            .takeLast(10)
+        val cleanTargetPhone = targetPhone.filter { it.isDigit() }.takeLast(10)
+        val noExplicitTarget = targetCustomerId.isBlank() && cleanTargetPhone.isBlank() && targetEmail.isBlank()
+        if (noExplicitTarget) return true
+        return (myId.isNotBlank() && targetCustomerId.trim() == myId) ||
+            (myPhoneDigits.length >= 7 && cleanTargetPhone == myPhoneDigits) ||
+            (myEmail.isNotBlank() && targetEmail.trim().equals(myEmail, ignoreCase = true))
+    }
+
+    fun dispatchSupabasePushNotification(
+        title: String,
+        body: String,
+        category: String = "GENERAL",
+        referenceId: String = "",
+        dedupKey: String = "",
+        targetCustomerId: String = "",
+        targetPhone: String = "",
+        targetEmail: String = "",
+        audience: String = "ALL"
+    ) {
+        val cleanTitle = title.trim()
+        val cleanBody = body.trim()
+        if (cleanTitle.isBlank()) return
+        val nowMs = System.currentTimeMillis()
+        val resolvedId = "sb_${nowMs}_${kotlin.math.abs((cleanTitle + referenceId + targetPhone).hashCode())}"
+        val resolvedDedup = dedupKey.ifBlank { resolvedId }
+        val dto = SupabasePushNotificationDto(
+            id = resolvedId,
+            targetCustomerId = targetCustomerId.trim(),
+            targetPhone = targetPhone.trim(),
+            targetEmail = targetEmail.trim(),
+            audience = audience,
+            category = category,
+            title = cleanTitle,
+            body = cleanBody,
+            referenceId = referenceId.trim(),
+            dedupKey = resolvedDedup,
+            createdAt = nowMs
+        )
+        viewModelScope.launch {
+            if (!repository.supabaseSync.isPlaceholderConfig()) {
+                startLiveCallSignalingIfConfigured()
+                liveCallClient.sendSignal(
+                    "SUPABASE_PUSH",
+                    "global_push",
+                    JSONObject().apply {
+                        put("id", dto.id)
+                        put("targetCustomerId", dto.targetCustomerId)
+                        put("targetPhone", dto.targetPhone)
+                        put("targetEmail", dto.targetEmail)
+                        put("audience", dto.audience)
+                        put("category", dto.category)
+                        put("title", dto.title)
+                        put("body", dto.body)
+                        put("referenceId", dto.referenceId)
+                        put("dedupKey", dto.dedupKey)
+                        put("createdAt", dto.createdAt)
+                    }
+                )
+                repository.supabaseSync.pushNotificationToCloud(dto)
+            }
+        }
+    }
+
+    fun sendCustomSupabasePushBroadcast(
+        title: String,
+        message: String,
+        targetPhone: String = "",
+        onComplete: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val cleanTitle = title.trim()
+        val cleanMsg = message.trim()
+        if (cleanTitle.isBlank() || cleanMsg.isBlank()) {
+            onComplete(false, "Please enter a push title and message.")
+            return
+        }
+        val cleanPhone = targetPhone.trim()
+        val audience = if (cleanPhone.isNotBlank()) "CUSTOMER" else "ALL"
+        val nowMs = System.currentTimeMillis()
+        if (audience == "ALL" || isSupabasePushTargetedToThisDevice(audience, "", cleanPhone, "")) {
+            ShopNotificationHelper.deliverSupabasePushNotification(
+                context = getApplication(),
+                id = "custom_push_$nowMs",
+                dedupKey = "custom_push_${cleanTitle.hashCode()}_${nowMs / 3000L}",
+                title = cleanTitle,
+                body = cleanMsg,
+                category = "GENERAL"
+            )
+        }
+        dispatchSupabasePushNotification(
+            title = cleanTitle,
+            body = cleanMsg,
+            category = "GENERAL",
+            dedupKey = "custom_push_${cleanTitle.hashCode()}_${nowMs / 3000L}",
+            targetPhone = cleanPhone,
+            audience = audience
+        )
+        onComplete(
+            true,
+            if (cleanPhone.isNotBlank()) "Sent Supabase Push Alert to $cleanPhone!"
+            else "Sent Supabase Instant Push Broadcast to all active customer devices!"
+        )
+    }
+
+    fun syncSupabasePushNotificationsNow(
+        onComplete: ((Int, String) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            if (repository.supabaseSync.isPlaceholderConfig()) {
+                onComplete?.invoke(0, "Supabase not linked yet.")
+                return@launch
+            }
+            val since = _lastSupabasePushSyncAt.value.takeIf { it > 0L }
+                ?: (System.currentTimeMillis() - 7 * 86_400_000L)
+            val res = repository.supabaseSync.fetchNotificationsFromCloud(since)
+            if (res.isSuccess) {
+                val items = res.getOrDefault(emptyList())
+                var delivered = 0
+                var maxTs = since
+                items.forEach { n ->
+                    if (n.createdAt > maxTs) maxTs = n.createdAt
+                    if (isSupabasePushTargetedToThisDevice(n.audience, n.targetCustomerId, n.targetPhone, n.targetEmail)) {
+                        ShopNotificationHelper.deliverSupabasePushNotification(
+                            context = getApplication(),
+                            id = n.id,
+                            dedupKey = n.dedupKey,
+                            title = n.title,
+                            body = n.body,
+                            category = n.category,
+                            referenceId = n.referenceId
+                        )
+                        delivered++
+                    }
+                }
+                if (maxTs > since) {
+                    adminPrefs.edit().putLong("last_supabase_push_sync_ms", maxTs).apply()
+                    _lastSupabasePushSyncAt.value = maxTs
+                }
+                onComplete?.invoke(delivered, "Synced $delivered Supabase notification(s).")
+            } else {
+                onComplete?.invoke(0, res.exceptionOrNull()?.message ?: "Supabase push sync skipped.")
+            }
+        }
     }
 
     private val _orderTrackingState = MutableStateFlow(OrderTrackingUiState())
@@ -1993,6 +2270,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 discountPercent = cleanPercent,
                 category = targetCategory
             )
+            val scopeLabel = targetCategory?.let { "on $it" } ?: "Storewide"
+            dispatchSupabasePushNotification(
+                title = "Flash Promo Live: $cleanPercent% OFF $scopeLabel!",
+                body = title.ifBlank { "ODIYA Promo Discount is active now." },
+                category = "PROMO",
+                referenceId = targetCategory.orEmpty(),
+                dedupKey = "promo_${cleanPercent}_${targetCategory.orEmpty()}_${expiryMs}",
+                audience = "ALL"
+            )
         }
     }
 
@@ -2013,6 +2299,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 title = updated.title,
                 discountPercent = updated.discountPercent,
                 category = updated.targetCategory
+            )
+            val scopeLabel = updated.targetCategory?.let { "on $it" } ?: "Storewide"
+            dispatchSupabasePushNotification(
+                title = "Flash Promo Live: ${updated.discountPercent}% OFF $scopeLabel!",
+                body = updated.title.ifBlank { "ODIYA Promo Discount is active now." },
+                category = "PROMO",
+                referenceId = updated.targetCategory.orEmpty(),
+                dedupKey = "promo_toggle_${updated.discountPercent}_${nextExpiry}",
+                audience = "ALL"
             )
         }
     }
@@ -2700,6 +2995,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             com.example.util.WebPortalExporter.saveCustomPortalUrl(application, _storeProfile.value.apkDownloadUrl)
         }
         CatalogBackgroundSyncJobService.schedulePeriodicSync(application)
+        viewModelScope.launch(Dispatchers.IO) {
+            PickupStationCountdownProcessor.evaluateAndNotifyAll(application)
+            withContext(Dispatchers.Main) {
+                refreshPickupStateFromPrefs()
+            }
+        }
         if (isOnline.value) {
             refreshUsdToNgnRate()
         }
@@ -2808,6 +3109,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (matched != null && (_currentCustomer.value == null || _currentCustomer.value?.id == matched.id)) {
                         _currentCustomer.value = matched
                         _wishlistIds.value = matched.wishlistProductIds.toSet()
+                        adminPrefs.edit()
+                            .putString("saved_cust_id", matched.id)
+                            .putString("saved_cust_email", matched.email)
+                            .apply()
                         saveCustomerDeliveryInfo(matched.fullName, matched.phoneNumber, matched.deliveryAddress)
                     }
                 }
@@ -3285,6 +3590,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             com.example.util.ProductImageHelper.preloadSingleProductGallery(getApplication(), product)
         }
+        val updatedRecent = (listOf(product.id) + _recentlyViewedProductIds.value.filterNot { it == product.id }).take(12)
+        _recentlyViewedProductIds.value = updatedRecent
+        adminPrefs.edit().putString("recently_viewed_product_ids", updatedRecent.joinToString(",")).apply()
         _selectedProduct.value = product
         val firstVariant = product.variantPrices.firstOrNull()
         _detailBrand.value = firstVariant?.brand?.takeIf { it.isNotBlank() }
@@ -3659,6 +3967,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 clearCart()
                 _pendingSharedReceipt.value = null
+
+                if (_selectedDeliveryZone.value.id == "zone_pickup" ||
+                    deliveryConditionTitle.contains("Pickup Station", ignoreCase = true)
+                ) {
+                    val chosenStation = selectedPickupStation.value
+                    createOrSplitOrderPickupBatch(
+                        parentOrder = savedOrder,
+                        batchNumber = 1,
+                        itemSummary = savedOrder.itemsSummary,
+                        amountNaira = savedOrder.totalAmount,
+                        station = chosenStation
+                    )
+                }
 
                 when (creditVerificationStatus) {
                     CreditVerificationStatus.CONFIRMED_CREDITED -> {
@@ -4493,7 +4814,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.authenticateCustomer(phoneOrEmail, pass)
             res.fold(
                 onSuccess = { customer ->
-                    adminPrefs.edit().putString("logged_in_customer_id", customer.id).apply()
+                    adminPrefs.edit()
+                        .putString("logged_in_customer_id", customer.id)
+                        .putString("saved_cust_id", customer.id)
+                        .putString("saved_cust_email", customer.email)
+                        .apply()
                     _currentCustomer.value = customer
                     _wishlistIds.value = customer.wishlistProductIds.toSet()
                     saveCustomerDeliveryInfo(customer.fullName, customer.phoneNumber, customer.deliveryAddress)
@@ -4504,6 +4829,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     voiceManager.speakCustomerSignIn(customer.fullName)
                     reportCustomerOnlineHeartbeat(isOnlineNow = true, explicitCustomer = customer)
+                    syncSupabasePushNotificationsNow()
                     if (customer.isAdmin) {
                         _isAdminUnlocked.value = true
                         _isAdminDeviceAuthorized.value = true
@@ -4523,7 +4849,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.registerCustomer(fullName = name, password = pass, phone = phone, address = address, email = email)
             res.fold(
                 onSuccess = { customer ->
-                    adminPrefs.edit().putString("logged_in_customer_id", customer.id).apply()
+                    adminPrefs.edit()
+                        .putString("logged_in_customer_id", customer.id)
+                        .putString("saved_cust_id", customer.id)
+                        .putString("saved_cust_email", customer.email)
+                        .apply()
                     _currentCustomer.value = customer
                     _wishlistIds.value = customer.wishlistProductIds.toSet()
                     saveCustomerDeliveryInfo(customer.fullName, customer.phoneNumber, customer.deliveryAddress)
@@ -4666,11 +4996,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val targetPhone = _currentCustomer.value?.phoneNumber?.ifBlank { null }
             ?: _savedDeliveryInfo.value.phoneNumber.ifBlank { null }
             ?: phones.firstOrNull().orEmpty()
+        val priceFmt = "₦${String.format(java.util.Locale.US, "%,.0f", product.basePrice)}"
         ShopNotificationHelper.notifyNewProductAlert(
             context = getApplication(),
             productTitle = product.title,
             category = product.category,
-            priceText = "₦${String.format(java.util.Locale.US, "%,.0f", product.basePrice)}",
+            priceText = priceFmt,
             targetPhone = targetPhone
         )
         startLiveCallSignalingIfConfigured()
@@ -4683,6 +5014,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("category", product.category)
                 put("price", product.basePrice)
             }
+        )
+        dispatchSupabasePushNotification(
+            title = "New Arrival on ODIYA: ${product.title}",
+            body = "Category: ${product.category} • Price: $priceFmt. Tap to view & shop now!",
+            category = "NEW_PRODUCT",
+            referenceId = product.id,
+            dedupKey = "new_prod_${product.id}",
+            audience = "ALL"
         )
         if (!isOnline.value) {
             enqueueOfflineAction(
@@ -4739,6 +5078,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             repository.updateOrderStatus(orderId, status, note)
             val cName = matchingOrder?.customerName ?: "Customer"
+            val pushTitle = when (status) {
+                OrderStatus.CONFIRMED, OrderStatus.VERIFIED -> "Payment Confirmed ($orderId)"
+                OrderStatus.OUT_FOR_DELIVERY -> "Out for Delivery ($orderId)"
+                OrderStatus.DELIVERED -> "Delivered ($orderId)"
+                OrderStatus.CANCELLED -> "Order Update ($orderId)"
+                OrderStatus.PENDING_VERIFICATION -> "Receipt Submitted ($orderId)"
+            }
+            val pushBody = note.ifBlank {
+                when (status) {
+                    OrderStatus.CONFIRMED, OrderStatus.VERIFIED -> "Your payment was confirmed and your order is now processing."
+                    OrderStatus.OUT_FOR_DELIVERY -> "Your ODIYA order has been dispatched and is on the way!"
+                    OrderStatus.DELIVERED -> "Your order has arrived. Enjoy your items and leave a review!"
+                    OrderStatus.CANCELLED -> "Your order status changed to Cancelled."
+                    OrderStatus.PENDING_VERIFICATION -> "Payment receipt submitted and awaiting verification."
+                }
+            }
+            dispatchSupabasePushNotification(
+                title = pushTitle,
+                body = pushBody,
+                category = "ORDER",
+                referenceId = orderId,
+                dedupKey = "order_${orderId}_${status.name}",
+                targetCustomerId = matchingOrder?.customerId.orEmpty(),
+                targetPhone = matchingOrder?.customerPhone.orEmpty(),
+                targetEmail = matchingOrder?.customerEmail.orEmpty(),
+                audience = "CUSTOMER"
+            )
             if (status == OrderStatus.CONFIRMED || status == OrderStatus.VERIFIED) {
                 if (wasPending && matchingOrder != null && matchingOrder.partnerId.isNotBlank()) {
                     val partnerOrg = _partnerOrganizations.value.find { it.id == matchingOrder.partnerId }
@@ -4852,6 +5218,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     preferLocalIds = queuedPreIds,
                     notifyOnNewRemote = isKnownAdminDevice()
                 )
+                syncSupabasePushNotificationsNow()
                 if (preRes.isSuccess && _offlineQueue.value.any { it.type == OfflineActionType.PREORDER_SYNC }) {
                     val remaining = _offlineQueue.value.filterNot { it.type == OfflineActionType.PREORDER_SYNC }
                     _offlineQueue.value = remaining
@@ -7849,6 +8216,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             statusLabel = status.label,
             adminNote = adminNote.trim()
         )
+        val returnOrder = allOrders.value.find { it.orderId == target.orderId }
+        dispatchSupabasePushNotification(
+            title = "Return/Refund Update (${target.orderId})",
+            body = "${status.label}${if (adminNote.isNotBlank()) " — ${adminNote.trim()}" else ""}",
+            category = "RETURN",
+            referenceId = target.orderId,
+            dedupKey = "ret_${target.id}_${status.label}_${adminNote.trim().hashCode()}",
+            targetCustomerId = target.customerId.ifBlank { returnOrder?.customerId.orEmpty() },
+            targetPhone = returnOrder?.customerPhone.orEmpty(),
+            audience = "CUSTOMER"
+        )
     }
 
     // #8 Customer Support Tickets
@@ -7952,6 +8330,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ticketId = target.id,
             subject = target.subject,
             reply = reply.trim()
+        )
+        dispatchSupabasePushNotification(
+            title = "Support Reply • ${target.subject}",
+            body = reply.trim().ifBlank { "An admin has updated your support ticket (${target.id})." },
+            category = "SUPPORT",
+            referenceId = target.id,
+            dedupKey = "tkt_${target.id}_${reply.trim().hashCode()}",
+            targetCustomerId = target.customerId,
+            targetPhone = target.customerPhone,
+            audience = "CUSTOMER"
         )
     }
 
@@ -8279,6 +8667,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             liveCallObserverStarted = true
             viewModelScope.launch {
                 liveCallClient.isConnected.collect { connected ->
+                    _isSupabasePushRealtimeConnected.value = connected
                     _liveCallState.value = _liveCallState.value.copy(isRealtimeConnected = connected)
                 }
             }
@@ -8668,6 +9057,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     productTitle = pTitle,
                     rating = rating
                 )
+            }
+            "SUPABASE_PUSH" -> {
+                val pTitle = ev.payload.optString("title", "").trim()
+                val pBody = ev.payload.optString("body", "").trim()
+                val pAudience = ev.payload.optString("audience", "ALL")
+                val pTargetId = ev.payload.optString("targetCustomerId", "")
+                val pTargetPhone = ev.payload.optString("targetPhone", "")
+                val pTargetEmail = ev.payload.optString("targetEmail", "")
+                val pCategory = ev.payload.optString("category", "GENERAL")
+                val pRef = ev.payload.optString("referenceId", "")
+                val pDedup = ev.payload.optString("dedupKey", "")
+                val pId = ev.payload.optString("id", "")
+                if (pTitle.isNotBlank() && isSupabasePushTargetedToThisDevice(pAudience, pTargetId, pTargetPhone, pTargetEmail)) {
+                    ShopNotificationHelper.deliverSupabasePushNotification(
+                        context = getApplication(),
+                        id = pId,
+                        dedupKey = pDedup,
+                        title = pTitle,
+                        body = pBody,
+                        category = pCategory,
+                        referenceId = pRef
+                    )
+                }
+            }
+            "SUPABASE_DB_NOTIFICATION" -> {
+                val pTitle = ev.payload.optString("title", "").trim()
+                val pBody = ev.payload.optString("body", "").trim()
+                val pAudience = ev.payload.optString("audience", "ALL")
+                val pTargetId = ev.payload.optString("target_customer_id", "")
+                val pTargetPhone = ev.payload.optString("target_phone", "")
+                val pTargetEmail = ev.payload.optString("target_email", "")
+                val pCategory = ev.payload.optString("category", "GENERAL")
+                val pRef = ev.payload.optString("reference_id", "")
+                val pDedup = ev.payload.optString("dedup_key", "")
+                val pId = ev.payload.optString("id", "")
+                if (pTitle.isNotBlank() && isSupabasePushTargetedToThisDevice(pAudience, pTargetId, pTargetPhone, pTargetEmail)) {
+                    ShopNotificationHelper.deliverSupabasePushNotification(
+                        context = getApplication(),
+                        id = pId,
+                        dedupKey = pDedup,
+                        title = pTitle,
+                        body = pBody,
+                        category = pCategory,
+                        referenceId = pRef
+                    )
+                }
+            }
+            "SUPABASE_DB_ORDER_UPDATE" -> {
+                val ordId = ev.payload.optString("order_id", "").trim()
+                val statusStr = ev.payload.optString("status", "").trim()
+                val note = ev.payload.optString("verification_note", "").trim()
+                val custId = ev.payload.optString("customer_id", "")
+                val custPhone = ev.payload.optString("customer_phone", "")
+                val custEmail = ev.payload.optString("customer_email", "")
+                val parsedStatus = OrderStatus.entries.firstOrNull { it.name.equals(statusStr, ignoreCase = true) }
+                if (ordId.isNotBlank() && parsedStatus != null &&
+                    isSupabasePushTargetedToThisDevice("CUSTOMER", custId, custPhone, custEmail)
+                ) {
+                    ShopNotificationHelper.notifyOrderStatusChange(
+                        context = getApplication(),
+                        orderId = ordId,
+                        newStatus = parsedStatus,
+                        note = note
+                    )
+                    viewModelScope.launch {
+                        if (!repository.supabaseSync.isPlaceholderConfig()) {
+                            repository.fetchAndSyncAllFromCloudDetailed()
+                        }
+                    }
+                }
             }
             "HANGUP" -> {
                 val updated = state.incomingRequests.filterNot { it.roomId == ev.roomId }
@@ -9316,5 +9775,369 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissActiveAdminAlertMessage() {
         _activeAdminAlertMessage.value = null
+    }
+
+    // =========================================================================
+    // ODIYA PICKUP STATIONS, MULTI-BATCH PAYSTACK ONE-TIME ACCOUNTS & VAT/FX
+    // =========================================================================
+    private val _pickupStations = MutableStateFlow(DeliveryZoneHelper.loadPickupStations(application))
+    val pickupStations: StateFlow<List<PickupStation>> = _pickupStations.asStateFlow()
+
+    private val _selectedPickupState = MutableStateFlow(
+        adminPrefs.getString("selected_pickup_state", "Lagos") ?: "Lagos"
+    )
+    val selectedPickupState: StateFlow<String> = _selectedPickupState.asStateFlow()
+
+    private val _selectedPickupStationId = MutableStateFlow(
+        adminPrefs.getString("selected_pickup_station_id", "") ?: ""
+    )
+
+    val selectedPickupStation: StateFlow<PickupStation> = combine(
+        _pickupStations,
+        _selectedPickupState,
+        _selectedPickupStationId
+    ) { stations, stateName, stationId ->
+        stations.firstOrNull { it.id == stationId && it.isActive }
+            ?: stations.firstOrNull { it.state.equals(stateName, ignoreCase = true) && it.isActive }
+            ?: stations.firstOrNull { it.isActive }
+            ?: DeliveryZoneHelper.defaultPickupStations.first()
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        DeliveryZoneHelper.loadPickupStations(application).first()
+    )
+
+    private val _pickupLateFeeNaira = MutableStateFlow(DeliveryZoneHelper.loadLatePickupFeeNaira(application))
+    val pickupLateFeeNaira: StateFlow<Double> = _pickupLateFeeNaira.asStateFlow()
+
+    private val _orderPickupBatches = MutableStateFlow(DeliveryZoneHelper.loadOrderPickupBatches(application))
+    val orderPickupBatches: StateFlow<List<OrderPickupBatch>> = _orderPickupBatches.asStateFlow()
+
+    private val _vatPercent = MutableStateFlow(
+        adminPrefs.getFloat("store_vat_percent", 0.0f).toDouble().coerceIn(0.0, 25.0)
+    )
+    val vatPercent: StateFlow<Double> = _vatPercent.asStateFlow()
+
+    fun updateVatPercent(percent: Double) {
+        val clean = percent.coerceIn(0.0, 25.0)
+        _vatPercent.value = clean
+        adminPrefs.edit().putFloat("store_vat_percent", clean.toFloat()).apply()
+    }
+
+    fun refreshPickupStateFromPrefs() {
+        _pickupStations.value = DeliveryZoneHelper.loadPickupStations(getApplication())
+        _pickupLateFeeNaira.value = DeliveryZoneHelper.loadLatePickupFeeNaira(getApplication())
+        _orderPickupBatches.value = DeliveryZoneHelper.loadOrderPickupBatches(getApplication())
+    }
+
+    fun selectPickupState(stateName: String) {
+        _selectedPickupState.value = stateName
+        adminPrefs.edit().putString("selected_pickup_state", stateName).apply()
+        val matchInState = _pickupStations.value.firstOrNull {
+            it.isActive && it.state.equals(stateName, ignoreCase = true)
+        }
+        if (matchInState != null) {
+            selectPickupStation(matchInState)
+        }
+    }
+
+    fun selectPickupStation(station: PickupStation) {
+        _selectedPickupState.value = station.state
+        _selectedPickupStationId.value = station.id
+        adminPrefs.edit()
+            .putString("selected_pickup_state", station.state)
+            .putString("selected_pickup_station_id", station.id)
+            .apply()
+    }
+
+    fun addOrUpdatePickupStation(
+        id: String? = null,
+        state: String,
+        stationName: String,
+        address: String,
+        contactPhone: String = "",
+        regionOverride: String? = null
+    ) {
+        val cleanName = stationName.trim()
+        val cleanState = state.trim()
+        val cleanAddress = address.trim()
+        if (cleanName.isBlank() || cleanState.isBlank() || cleanAddress.isBlank()) return
+        val resolvedRegion = regionOverride?.takeIf { it.isNotBlank() }
+            ?: DeliveryZoneHelper.regionForState(cleanState)
+        val current = _pickupStations.value.toMutableList()
+        val existingIdx = if (!id.isNullOrBlank()) current.indexOfFirst { it.id == id } else -1
+        val station = PickupStation(
+            id = id?.takeIf { it.isNotBlank() } ?: "stn_${UUID.randomUUID().toString().take(8)}",
+            regionName = resolvedRegion,
+            state = cleanState,
+            stationName = cleanName,
+            address = cleanAddress,
+            contactPhone = contactPhone.trim(),
+            isActive = if (existingIdx >= 0) current[existingIdx].isActive else true
+        )
+        if (existingIdx >= 0) {
+            current[existingIdx] = station
+        } else {
+            current.add(0, station)
+        }
+        _pickupStations.value = current
+        DeliveryZoneHelper.savePickupStations(getApplication(), current)
+    }
+
+    fun togglePickupStationActive(stationId: String) {
+        val updated = _pickupStations.value.map {
+            if (it.id == stationId) it.copy(isActive = !it.isActive) else it
+        }
+        _pickupStations.value = updated
+        DeliveryZoneHelper.savePickupStations(getApplication(), updated)
+    }
+
+    fun deletePickupStation(stationId: String) {
+        val updated = _pickupStations.value.filterNot { it.id == stationId }
+        val finalList = updated.ifEmpty { DeliveryZoneHelper.defaultPickupStations }
+        _pickupStations.value = finalList
+        DeliveryZoneHelper.savePickupStations(getApplication(), finalList)
+    }
+
+    fun updatePickupLateFeeNaira(feeNaira: Double) {
+        val clean = feeNaira.coerceAtLeast(0.0)
+        _pickupLateFeeNaira.value = clean
+        DeliveryZoneHelper.saveLatePickupFeeNaira(getApplication(), clean)
+    }
+
+    fun createOrSplitOrderPickupBatch(
+        parentOrder: Order,
+        batchNumber: Int? = null,
+        itemSummary: String = parentOrder.itemsSummary,
+        amountNaira: Double = parentOrder.totalAmount,
+        station: PickupStation = selectedPickupStation.value
+    ): OrderPickupBatch {
+        val current = _orderPickupBatches.value.toMutableList()
+        val nextNum = batchNumber ?: (current.count { it.parentOrderId == parentOrder.orderId } + 1)
+        val batchOrderId = "${parentOrder.orderId}-B$nextNum"
+        val existing = current.find { it.batchOrderId == batchOrderId }
+        if (existing != null) return existing
+
+        val batch = OrderPickupBatch(
+            batchOrderId = batchOrderId,
+            parentOrderId = parentOrder.orderId,
+            batchNumber = nextNum,
+            itemSummary = itemSummary.ifBlank { parentOrder.itemsSummary },
+            amountNaira = amountNaira.coerceAtLeast(100.0),
+            stationId = station.id,
+            stationName = station.stationName,
+            stationState = station.state,
+            stationAddress = station.address,
+            milestoneStage = PickupMilestoneStage.ORDERED_RECEIVED
+        )
+        current.add(0, batch)
+        _orderPickupBatches.value = current
+        DeliveryZoneHelper.saveOrderPickupBatches(getApplication(), current)
+
+        ShopNotificationHelper.notifyPickupStationMilestone(
+            context = getApplication(),
+            batchOrderId = batch.batchOrderId,
+            stageLabel = PickupMilestoneStage.ORDERED_RECEIVED.customerNoticeTitle,
+            stationName = batch.stationName,
+            stationState = batch.stationState,
+            amountText = "₦${String.format(Locale.US, "%,.0f", batch.totalDueWithLateFeeNaira)}",
+            isReadyForPickup = false
+        )
+        return batch
+    }
+
+    fun advancePickupBatchMilestone(
+        batchOrderId: String,
+        newStage: PickupMilestoneStage,
+        nowMillis: Long = System.currentTimeMillis(),
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val target = _orderPickupBatches.value.find { it.batchOrderId == batchOrderId }
+        if (target == null) {
+            onResult?.invoke(false, "Pickup batch $batchOrderId not found.")
+            return
+        }
+        val arrivedAt = when {
+            (newStage == PickupMilestoneStage.ARRIVED_PICKUP_STATION || newStage == PickupMilestoneStage.READY_FOR_PICKUP) &&
+                target.arrivedStationAtMillis <= 0L -> nowMillis
+            else -> target.arrivedStationAtMillis
+        }
+        val updatedBatch = target.copy(
+            milestoneStage = newStage,
+            arrivedStationAtMillis = arrivedAt
+        )
+        val nextList = _orderPickupBatches.value.map {
+            if (it.batchOrderId == batchOrderId) updatedBatch else it
+        }
+        _orderPickupBatches.value = nextList
+        DeliveryZoneHelper.saveOrderPickupBatches(getApplication(), nextList)
+
+        val formattedAmt = "₦${String.format(Locale.US, "%,.0f", updatedBatch.totalDueWithLateFeeNaira)}"
+        val parentOrder = allOrders.value.find { it.orderId == updatedBatch.parentOrderId }
+        if (newStage == PickupMilestoneStage.CANCELLED_UNCOLLECTED) {
+            ShopNotificationHelper.notifyPickupAutoCancelled(
+                context = getApplication(),
+                batchOrderId = updatedBatch.batchOrderId,
+                stationName = updatedBatch.stationName
+            )
+            dispatchSupabasePushNotification(
+                title = "Order Cancelled, reorder products",
+                body = "Order Cancelled, reorder products — Package ${updatedBatch.batchOrderId} was not picked up at ${updatedBatch.stationName} after 5 working days and the additional 3-day holding window.",
+                category = "ORDER",
+                referenceId = updatedBatch.batchOrderId,
+                dedupKey = "pickup_cancel_${updatedBatch.batchOrderId}",
+                targetCustomerId = parentOrder?.customerId.orEmpty(),
+                targetPhone = parentOrder?.customerPhone.orEmpty(),
+                targetEmail = parentOrder?.customerEmail.orEmpty(),
+                audience = "CUSTOMER"
+            )
+            onResult?.invoke(true, "Order Cancelled, reorder products (${updatedBatch.batchOrderId})")
+        } else {
+            ShopNotificationHelper.notifyPickupStationMilestone(
+                context = getApplication(),
+                batchOrderId = updatedBatch.batchOrderId,
+                stageLabel = newStage.customerNoticeTitle,
+                stationName = updatedBatch.stationName,
+                stationState = updatedBatch.stationState,
+                paystackOneTimeAccount = updatedBatch.paystackOneTimeAccountNumber,
+                paystackBankName = updatedBatch.paystackOneTimeBankName,
+                amountText = formattedAmt,
+                isReadyForPickup = (newStage == PickupMilestoneStage.READY_FOR_PICKUP)
+            )
+            val pushPickupTitle = if (newStage == PickupMilestoneStage.READY_FOR_PICKUP) {
+                "Ready for Pickup: ${updatedBatch.batchOrderId}"
+            } else {
+                "${newStage.customerNoticeTitle} • ${updatedBatch.batchOrderId}"
+            }
+            val pushPickupBody = if (newStage == PickupMilestoneStage.READY_FOR_PICKUP) {
+                "Your package ID ${updatedBatch.batchOrderId} is READY at ${updatedBatch.stationName} (${updatedBatch.stationState}). Pay $formattedAmt via Paystack One-Time Acct before inspection."
+            } else {
+                "Package ${updatedBatch.batchOrderId} status: ${newStage.customerNoticeTitle} (${updatedBatch.stationName})."
+            }
+            dispatchSupabasePushNotification(
+                title = pushPickupTitle,
+                body = pushPickupBody,
+                category = "ORDER",
+                referenceId = updatedBatch.batchOrderId,
+                dedupKey = "pickup_stage_${updatedBatch.batchOrderId}_${newStage.customerNoticeTitle}_${updatedBatch.paystackOneTimeAccountNumber}",
+                targetCustomerId = parentOrder?.customerId.orEmpty(),
+                targetPhone = parentOrder?.customerPhone.orEmpty(),
+                targetEmail = parentOrder?.customerEmail.orEmpty(),
+                audience = "CUSTOMER"
+            )
+            onResult?.invoke(true, "${updatedBatch.batchOrderId}: ${newStage.label} (Customer notified!)")
+        }
+
+        // If Ready for Pickup & no Paystack one-time account assigned yet, try generating live one automatically
+        if (newStage == PickupMilestoneStage.READY_FOR_PICKUP && updatedBatch.paystackOneTimeAccountNumber.isBlank()) {
+            generatePaystackOneTimeAccountForBatch(updatedBatch.batchOrderId)
+        }
+    }
+
+    fun generatePaystackOneTimeAccountForBatch(
+        batchOrderId: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val batch = _orderPickupBatches.value.find { it.batchOrderId == batchOrderId } ?: run {
+            onResult?.invoke(false, "Batch $batchOrderId not found.")
+            return
+        }
+        val parentOrder = allOrders.value.find { it.orderId == batch.parentOrderId }
+        viewModelScope.launch {
+            val sbUrl = repository.supabaseSync.cleanUrl(_supabaseConfigState.value.url)
+            val sbKey = _supabaseConfigState.value.anonKey
+            val edgeOverride = _storeProfile.value.paystackEdgeFunctionBaseUrl
+            val res = paystackGateway.generateOneTimePickupAccount(
+                supabaseUrl = sbUrl,
+                supabaseAnonKey = sbKey,
+                overrideEdgeBaseUrl = edgeOverride,
+                parentOrderId = batch.parentOrderId,
+                batchOrderId = batch.batchOrderId,
+                amountNaira = batch.totalDueWithLateFeeNaira,
+                customerName = parentOrder?.customerName ?: _currentCustomer.value?.fullName.orEmpty(),
+                customerPhone = parentOrder?.customerPhone ?: _currentCustomer.value?.phoneNumber.orEmpty(),
+                supportEmail = _storeProfile.value.supportEmail
+            )
+            if (res.success && res.accountNumber.isNotBlank()) {
+                val updated = batch.copy(
+                    paystackOneTimeAccountNumber = res.accountNumber,
+                    paystackOneTimeBankName = res.bankName,
+                    paystackOneTimeAccountName = res.accountName,
+                    paystackOneTimeReference = res.reference,
+                    paystackAccountExpiresAt = res.expiresAt
+                )
+                val nextList = _orderPickupBatches.value.map {
+                    if (it.batchOrderId == batchOrderId) updated else it
+                }
+                _orderPickupBatches.value = nextList
+                DeliveryZoneHelper.saveOrderPickupBatches(getApplication(), nextList)
+
+                val formattedAmt = "₦${String.format(Locale.US, "%,.0f", updated.totalDueWithLateFeeNaira)}"
+                ShopNotificationHelper.notifyPickupStationMilestone(
+                    context = getApplication(),
+                    batchOrderId = updated.batchOrderId,
+                    stageLabel = updated.milestoneStage.customerNoticeTitle,
+                    stationName = updated.stationName,
+                    stationState = updated.stationState,
+                    paystackOneTimeAccount = updated.paystackOneTimeAccountNumber,
+                    paystackBankName = updated.paystackOneTimeBankName,
+                    amountText = formattedAmt,
+                    isReadyForPickup = true
+                )
+                onResult?.invoke(true, res.message)
+            } else {
+                onResult?.invoke(false, res.message)
+            }
+        }
+    }
+
+    fun confirmPickupBatchPaymentByAgent(
+        batchOrderId: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val batch = _orderPickupBatches.value.find { it.batchOrderId == batchOrderId } ?: run {
+            onResult?.invoke(false, "Package ID $batchOrderId not found.")
+            return
+        }
+        val updated = batch.copy(
+            isPaystackConfirmedByAgent = true,
+            milestoneStage = PickupMilestoneStage.PAID_AND_COLLECTED
+        )
+        val nextList = _orderPickupBatches.value.map {
+            if (it.batchOrderId == batchOrderId) updated else it
+        }
+        _orderPickupBatches.value = nextList
+        DeliveryZoneHelper.saveOrderPickupBatches(getApplication(), nextList)
+
+        ShopNotificationHelper.notifyPickupStationMilestone(
+            context = getApplication(),
+            batchOrderId = updated.batchOrderId,
+            stageLabel = PickupMilestoneStage.PAID_AND_COLLECTED.customerNoticeTitle,
+            stationName = updated.stationName,
+            stationState = updated.stationState,
+            paystackOneTimeAccount = updated.paystackOneTimeAccountNumber,
+            paystackBankName = updated.paystackOneTimeBankName,
+            amountText = "₦${String.format(Locale.US, "%,.0f", updated.totalDueWithLateFeeNaira)}",
+            isReadyForPickup = false
+        )
+
+        val siblingBatches = nextList.filter { it.parentOrderId == updated.parentOrderId }
+        if (siblingBatches.isNotEmpty() && siblingBatches.all { it.isPaystackConfirmedByAgent }) {
+            updateOrderStatus(
+                updated.parentOrderId,
+                OrderStatus.DELIVERED,
+                "All pickup batch(es) paid via Paystack one-time account & inspected at ${updated.stationName}"
+            )
+        }
+        onResult?.invoke(true, "Paystack payment confirmed by agent! Parcel $batchOrderId released for inspection & testing.")
+    }
+
+    fun evaluatePickupStationCountdownsNow(nowMillis: Long = System.currentTimeMillis()) {
+        viewModelScope.launch(Dispatchers.IO) {
+            PickupStationCountdownProcessor.evaluateAndNotifyAll(getApplication(), nowMillis)
+            withContext(Dispatchers.Main) {
+                refreshPickupStateFromPrefs()
+            }
+        }
     }
 }

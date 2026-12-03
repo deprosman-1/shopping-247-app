@@ -124,6 +124,10 @@ import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.SuccessGreen
 import com.example.util.ProductImageHelper
+import com.example.util.StoreCurrency
+import com.example.ui.components.ProductStandardCard
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as lazyRowItems
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
@@ -149,6 +153,8 @@ fun ProductDetailScreen(
     val lockedPartnerIds by viewModel.lockedPartnerIds.collectAsState()
     val allOrders by viewModel.allOrders.collectAsState()
     val currentCustomer by viewModel.currentCustomer.collectAsState()
+    val selectedCurrency by viewModel.selectedCurrency.collectAsState()
+    val allProductsList by viewModel.allProducts.collectAsState()
     val isDeliveredOrderedProduct = remember(product?.id, product?.title, allOrders, currentCustomer?.id) {
         product != null && viewModel.hasVerifiedDeliveredPurchaseForProduct(product)
     }
@@ -299,7 +305,9 @@ fun ProductDetailScreen(
                                         .orEmpty()
                                 }
                                 .ifBlank { DEPROS_DOWNLOAD_URL }
-                            val shareTargetUrl = viewModel.buildCustomerSyncLink(portalBase) ?: "${portalBase.trimEnd('/')}/?open_app=1"
+                            val baseShareUrl = viewModel.buildCustomerSyncLink(portalBase) ?: "${portalBase.trimEnd('/')}/?open_app=1"
+                            val sep = if (baseShareUrl.contains("?")) "&" else "?"
+                            val shareTargetUrl = "${baseShareUrl}${sep}product=${android.net.Uri.encode(product.id)}&q=${android.net.Uri.encode(product.title)}"
                             val shareProductMsg = buildString {
                                 append("🛍️ Check out ${product.title} at $storeTitle!\n")
                                 append("Price: ${nairaFormat.format(calculatedUnitPrice)}\n")
@@ -309,7 +317,7 @@ fun ProductDetailScreen(
                                 if (storeProfile.storeAddress.isNotBlank()) {
                                     append("📍 Location: ${storeProfile.storeAddress}\n")
                                 }
-                                append("\n📲 Open $storeTitle App & Store:\n$shareTargetUrl")
+                                append("\n🔗 Tap once to open ${product.title} in $storeTitle App:\n$shareTargetUrl")
                             }
 
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -935,6 +943,14 @@ fun ProductDetailScreen(
                                     }
                                 }
                                 val currentUnitPrice = appliedBargainPrice ?: calculatedUnitPrice
+                                if (selectedCurrency != StoreCurrency.NGN) {
+                                    Text(
+                                        text = "≈ ${viewModel.formatDisplayPrice(currentUnitPrice * quantity)} (${selectedCurrency.code})",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CyberCyan
+                                    )
+                                }
                                 val totalSavings = (product.basePrice * quantity) - (currentUnitPrice * quantity)
                                 if (totalSavings > 0) {
                                     Spacer(modifier = Modifier.height(2.dp))
@@ -1731,6 +1747,43 @@ fun ProductDetailScreen(
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
+
+                val similarProducts = remember(allProductsList, product.id, product.category) {
+                    allProductsList.filter { it.id != product.id && it.category.equals(product.category, ignoreCase = true) }.take(8)
+                }
+                if (similarProducts.isNotEmpty()) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("product_similar_items_section")
+                    ) {
+                        Text(
+                            text = "Similar Products You May Like",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Black,
+                            color = CyberCyan
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            lazyRowItems(similarProducts, key = { "sim_${it.id}" }) { sim ->
+                                ProductStandardCard(
+                                    product = sim,
+                                    promoDiscountPercent = viewModel.getEffectiveDiscountPercent(sim.category),
+                                    onClick = { viewModel.openProductDetails(sim) },
+                                    onAddToCart = {
+                                        viewModel.addToCart(it) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() }
+                                    },
+                                    priceFormatter = if (selectedCurrency == StoreCurrency.NGN) null else { amt -> viewModel.formatDisplayPrice(amt) },
+                                    modifier = Modifier.width(156.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
 
                 // Customer Product Reviews & Verified Purchase Ratings (Active ONLY on Delivered Ordered Products)
                 val allReviews by viewModel.productReviews.collectAsState()

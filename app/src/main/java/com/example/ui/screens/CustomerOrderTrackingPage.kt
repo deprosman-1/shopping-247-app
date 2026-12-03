@@ -77,7 +77,11 @@ import com.example.data.model.Order
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
 import com.example.data.model.StatusUpdate
+import com.example.data.model.OrderPickupBatch
+import com.example.data.model.PickupStationPolicy
+import com.example.ui.components.CustomerActivePickupBatchesSection
 import com.example.ui.components.OrderProgressStepper
+import com.example.ui.components.PickupStationConditionsAndReturnPolicyCard
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CodOrange
 import com.example.ui.theme.CyberCyan
@@ -101,8 +105,22 @@ fun CustomerOrderTrackingPage(
     val trackingState by viewModel.orderTrackingState.collectAsState()
     val scopedOrders by viewModel.customerScopedOrders.collectAsState()
     val isSupabaseConnected by viewModel.isSupabaseConnected.collectAsState()
+    val orderPickupBatches by viewModel.orderPickupBatches.collectAsState()
+    val pickupLateFeeNaira by viewModel.pickupLateFeeNaira.collectAsState()
+    val currentCustomer by viewModel.currentCustomer.collectAsState()
+    val scopedPickupBatches = remember(orderPickupBatches, scopedOrders, currentCustomer?.id) {
+        val scopedIds = scopedOrders.map { it.orderId }.toSet()
+        if (scopedIds.isNotEmpty()) {
+            orderPickupBatches.filter { it.parentOrderId in scopedIds }
+        } else if (currentCustomer == null) {
+            orderPickupBatches
+        } else {
+            emptyList()
+        }
+    }
 
     LaunchedEffect(Unit) {
+        viewModel.evaluatePickupStationCountdownsNow()
         if (!trackingState.hasActiveSearch) {
             viewModel.refreshCustomerOrderTracking()
         }
@@ -130,6 +148,8 @@ fun CustomerOrderTrackingPage(
         },
         onViewReceipt = { viewModel.showReceipt(it) },
         onBrowseStore = { viewModel.navigateToHome() },
+        pickupBatches = scopedPickupBatches,
+        pickupLateFeeNaira = pickupLateFeeNaira,
         modifier = modifier
     )
 }
@@ -147,7 +167,9 @@ fun CustomerOrderTrackingContent(
     onRefreshOrder: (String) -> Unit,
     onViewReceipt: (Order) -> Unit,
     onBrowseStore: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pickupBatches: List<OrderPickupBatch> = emptyList(),
+    pickupLateFeeNaira: Double = PickupStationPolicy.DEFAULT_LATE_PICKUP_FEE_NAIRA
 ) {
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
@@ -420,6 +442,18 @@ fun CustomerOrderTrackingContent(
                 )
             }
         }
+
+        if (pickupBatches.isNotEmpty()) {
+            CustomerActivePickupBatchesSection(
+                batches = pickupBatches,
+                lateFeeNaira = pickupLateFeeNaira
+            )
+        }
+
+        PickupStationConditionsAndReturnPolicyCard(
+            lateFeeNaira = pickupLateFeeNaira,
+            initiallyExpanded = false
+        )
 
         if (displayedOrders.isEmpty()) {
             Card(

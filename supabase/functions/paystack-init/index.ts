@@ -72,8 +72,95 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    const requestedAction = String(body.action ?? "").trim().toLowerCase();
     const requestedSplitMode = String(body.split_mode ?? metadata.split_mode ?? "STANDARD").trim().toUpperCase();
     const purpose = String(body.purpose ?? metadata.purpose ?? "ORDER_CHECKOUT").trim().toUpperCase();
+
+    if (requestedAction === "bank_transfer_one_time") {
+      const expiresAtIso = String(
+        body.account_expires_at ?? new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
+      ).trim();
+      const batchOrderId = String(body.batch_order_id ?? orderId ?? reference).trim();
+      const chargePayload: Record<string, unknown> = {
+        email,
+        amount: amountKobo,
+        currency: "NGN",
+        reference: reference || undefined,
+        bank_transfer: {
+          account_expires_at: expiresAtIso,
+        },
+        metadata: {
+          ...metadata,
+          order_id: orderId,
+          batch_order_id: batchOrderId,
+          purpose: "PICKUP_STATION_ONE_TIME_ACCOUNT",
+          customer_name: String(metadata.customer_name ?? body.customer_name ?? ""),
+          customer_phone: String(metadata.customer_phone ?? body.customer_phone ?? ""),
+          store_brand: "Odiya",
+        },
+      };
+
+      const chargeRes = await fetch("https://api.paystack.co/charge", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${paystackSecret}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(chargePayload),
+      });
+      const chargeJson = await chargeRes.json();
+      const d = chargeJson?.data ?? {};
+      const acctNum = String(d.account_number ?? d.bank_transfer?.account_number ?? "").trim();
+      const bankName = String(d.bank?.name ?? d.bank_name ?? "Paystack Titan / Wema").trim();
+      const acctName = String(d.account_name ?? `ODIYA PICKUP (${batchOrderId})`).trim();
+      const returnedRef = String(d.reference ?? reference ?? "").trim();
+      const returnedExpires = String(d.account_expires_at ?? expiresAtIso).trim();
+
+      const supabaseUrl = Deno.env.get("SUPABASE_URL");
+      const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+      if (chargeRes.ok && chargeJson?.status && returnedRef && supabaseUrl && serviceRoleKey) {
+        try {
+          const supabase = createClient(supabaseUrl, serviceRoleKey);
+          await supabase.from("paystack_transactions").upsert(
+            {
+              reference: returnedRef,
+              order_id: batchOrderId || orderId || returnedRef,
+              customer_phone: String(metadata.customer_phone ?? body.customer_phone ?? ""),
+              customer_name: String(metadata.customer_name ?? body.customer_name ?? ""),
+              amount_kobo: amountKobo,
+              amount_naira: amountKobo / 100,
+              currency: "NGN",
+              status: "pending_transfer",
+              payment_mode: "BANK_TRANSFER_ONE_TIME",
+              customer_email: email,
+              verified_by: "paystack_charge_dva_edge",
+            },
+            { onConflict: "reference" },
+          );
+        } catch (dbErr) {
+          console.warn("Non-fatal one-time account log error:", dbErr);
+        }
+      }
+
+      return new Response(
+        JSON.stringify({
+          ...chargeJson,
+          data: {
+            ...d,
+            account_number: acctNum,
+            bank_name: bankName,
+            account_name: acctName,
+            reference: returnedRef,
+            account_expires_at: returnedExpires,
+          },
+        }),
+        {
+          status: chargeRes.status,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
     const rawBearer = String(body.bearer ?? "account").trim().toLowerCase();
     const bearer = rawBearer === "subaccount" ? "subaccount" : "account";
 

@@ -254,6 +254,33 @@ CREATE TABLE IF NOT EXISTS public.store_profile (
     updated_at BIGINT DEFAULT 0
 );
 
+-- 1E. SUPABASE INSTANT PUSH NOTIFICATIONS TABLE (100% Supabase Realtime — No Firebase/FCM)
+CREATE TABLE IF NOT EXISTS public.customer_notifications (
+    id TEXT PRIMARY KEY,
+    target_customer_id TEXT DEFAULT '',
+    target_phone TEXT DEFAULT '',
+    target_email TEXT DEFAULT '',
+    audience TEXT DEFAULT 'CUSTOMER',
+    category TEXT DEFAULT 'GENERAL',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    reference_id TEXT DEFAULT '',
+    dedup_key TEXT DEFAULT '',
+    created_at BIGINT DEFAULT 0
+);
+ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS target_customer_id TEXT DEFAULT '';
+ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS target_phone TEXT DEFAULT '';
+ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS target_email TEXT DEFAULT '';
+ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS audience TEXT DEFAULT 'CUSTOMER';
+ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS category TEXT DEFAULT 'GENERAL';
+ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS title TEXT DEFAULT '';
+ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS body TEXT DEFAULT '';
+ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS reference_id TEXT DEFAULT '';
+ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS dedup_key TEXT DEFAULT '';
+ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS created_at BIGINT DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_customer_notifications_created ON public.customer_notifications(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_customer_notifications_target ON public.customer_notifications(target_customer_id);
+
 -- =============================================================================
 -- 2. LEAST-PRIVILEGE GRANTS & ROW LEVEL SECURITY (RLS) POLICIES
 -- =============================================================================
@@ -266,6 +293,7 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public.pre_orders TO anon, authenticated;
 GRANT SELECT ON TABLE public.paystack_transactions TO anon, authenticated;
 GRANT INSERT, SELECT ON TABLE public.app_security_telemetry TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.store_profile TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.customer_notifications TO anon, authenticated;
 
 -- Products: Public storefront catalog + Admin sync
 ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
@@ -345,6 +373,31 @@ DROP POLICY IF EXISTS "StoreProfile Read & Sync Access" ON public.store_profile;
 DROP POLICY IF EXISTS "StoreProfile Read & Upsert" ON public.store_profile;
 CREATE POLICY "StoreProfile Read & Upsert" ON public.store_profile
     FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+ALTER TABLE public.customer_notifications ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "CustomerNotifications Read Access" ON public.customer_notifications;
+DROP POLICY IF EXISTS "CustomerNotifications Insert Access" ON public.customer_notifications;
+DROP POLICY IF EXISTS "CustomerNotifications Update Access" ON public.customer_notifications;
+CREATE POLICY "CustomerNotifications Read Access" ON public.customer_notifications
+    FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "CustomerNotifications Insert Access" ON public.customer_notifications
+    FOR INSERT TO anon, authenticated WITH CHECK (true);
+CREATE POLICY "CustomerNotifications Update Access" ON public.customer_notifications
+    FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
+
+-- Enable Supabase Realtime instant postgres_changes streaming for orders & push notifications
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.customer_notifications;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.orders;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
 
 -- =============================================================================
 -- OPTIONAL STRICT SUPABASE-AUTH JWT UPGRADE (Run only if you migrate app

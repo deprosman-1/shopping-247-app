@@ -107,7 +107,8 @@ fun ProductStandardCard(
     isRestockWatched: Boolean = false,
     onToggleRestockWatch: (() -> Unit)? = null,
     isCatalogLocked: Boolean = false,
-    isDeliveredOrdered: Boolean = false
+    isDeliveredOrdered: Boolean = false,
+    priceFormatter: ((Double) -> String)? = null
 ) {
     val coroutineScope = rememberCoroutineScope()
     var addedFeedback by remember(product.id) { mutableStateOf(false) }
@@ -163,8 +164,12 @@ fun ProductStandardCard(
     val hasDistinctVariantPrices = remember(product.variantPrices) {
         product.variantPrices.map { it.amount }.distinct().size > 1
     }
-    val formattedDisplayPrice = remember(displayPrice) { formatNairaCompact(displayPrice) }
-    val formattedOriginalPrice = remember(product.basePrice) { formatNairaCompact(product.basePrice) }
+    val formattedDisplayPrice = remember(displayPrice, priceFormatter) {
+        priceFormatter?.invoke(displayPrice) ?: formatNairaCompact(displayPrice)
+    }
+    val formattedOriginalPrice = remember(product.basePrice, priceFormatter) {
+        priceFormatter?.invoke(product.basePrice) ?: formatNairaCompact(product.basePrice)
+    }
     val parsedPreviewColors = remember(effectiveColors) {
         effectiveColors.take(5).map { c ->
             c to try {
@@ -690,8 +695,10 @@ fun ProductStandardCard(
                             } else if (hasDistinctVariantPrices) {
                                 val minV = product.minVariantAmount() ?: displayPrice
                                 val maxV = product.maxVariantAmount() ?: displayPrice
+                                val minLabel = priceFormatter?.invoke(minV) ?: formatNairaCompact(minV)
+                                val maxLabel = priceFormatter?.invoke(maxV) ?: formatNairaCompact(maxV)
                                 Text(
-                                    text = "${formatNairaCompact(minV)}–${formatNairaCompact(maxV)}",
+                                    text = "$minLabel–$maxLabel",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.SemiBold,

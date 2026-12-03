@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
     private val pendingPaystackReference = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     private val pendingAppOpenSignal = kotlinx.coroutines.flow.MutableStateFlow(0L)
     private val pendingCatalogFilter = kotlinx.coroutines.flow.MutableStateFlow<Pair<String?, String?>?>(null)
+    private val pendingProductId = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     private val pendingOpenUpdateDialog = kotlinx.coroutines.flow.MutableStateFlow(0L)
     private val pendingWindowFocusSignal = kotlinx.coroutines.flow.MutableStateFlow(0L)
     private val isInPipModeState = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -188,6 +189,7 @@ class MainActivity : ComponentActivity() {
                     pendingPaystackReference = pendingPaystackReference,
                     pendingAppOpenSignal = pendingAppOpenSignal,
                     pendingCatalogFilter = pendingCatalogFilter,
+                    pendingProductId = pendingProductId,
                     pendingOpenUpdateDialog = pendingOpenUpdateDialog,
                     pendingWindowFocusSignal = pendingWindowFocusSignal,
                     isInPipModeFlow = isInPipModeState
@@ -342,7 +344,14 @@ class MainActivity : ComponentActivity() {
             val linkedSearch = (data.getQueryParameter("q") ?: data.getQueryParameter("search"))
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
-            if (linkedCategory != null || linkedSearch != null) {
+            val linkedProductId = (data.getQueryParameter("product")
+                ?: data.getQueryParameter("pid")
+                ?: data.getQueryParameter("product_id"))
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            if (!linkedProductId.isNullOrBlank()) {
+                pendingProductId.value = linkedProductId
+            } else if (linkedCategory != null || linkedSearch != null) {
                 pendingCatalogFilter.value = linkedCategory to linkedSearch
             }
             pendingAppOpenSignal.value = System.currentTimeMillis()
@@ -376,6 +385,7 @@ fun DeprosApp(
     pendingPaystackReference: kotlinx.coroutines.flow.MutableStateFlow<String?>? = null,
     pendingAppOpenSignal: kotlinx.coroutines.flow.MutableStateFlow<Long>? = null,
     pendingCatalogFilter: kotlinx.coroutines.flow.MutableStateFlow<Pair<String?, String?>?>? = null,
+    pendingProductId: kotlinx.coroutines.flow.MutableStateFlow<String?>? = null,
     pendingOpenUpdateDialog: kotlinx.coroutines.flow.MutableStateFlow<Long>? = null,
     pendingWindowFocusSignal: kotlinx.coroutines.flow.MutableStateFlow<Long>? = null,
     isInPipModeFlow: kotlinx.coroutines.flow.StateFlow<Boolean>? = null
@@ -486,6 +496,20 @@ fun DeprosApp(
             viewModel.selectCategory(cat)
             viewModel.setSearchQuery(q ?: "")
             viewModel.navigateToHome()
+        }
+    }
+
+    val incomingProductId = pendingProductId?.collectAsState()?.value
+    val allCatalogProducts by viewModel.allProducts.collectAsState()
+    LaunchedEffect(incomingProductId, allCatalogProducts) {
+        val pid = incomingProductId?.trim()
+        if (!pid.isNullOrBlank() && allCatalogProducts.isNotEmpty()) {
+            val matched = allCatalogProducts.firstOrNull { it.id.equals(pid, ignoreCase = true) }
+            if (matched != null) {
+                showFullScreenBrandSplash = false
+                pendingProductId?.value = null
+                viewModel.openProductDetails(matched)
+            }
         }
     }
 

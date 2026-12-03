@@ -93,7 +93,7 @@ object WebPortalExporter {
         val query = url.substring(qIdx + 1)
         val kept = query.split("&").filter { param ->
             val key = param.substringBefore("=").lowercase()
-            key.isNotBlank() && key !in setOf("sb_url", "sb_key", "open_app", "web", "ver", "build", "app_ver", "app_build")
+            key.isNotBlank() && key !in setOf("sb_url", "sb_key", "open_app", "web", "ver", "build", "app_ver", "app_build", "product", "pid", "product_id")
         }
         return if (kept.isEmpty()) base else "$base?${kept.joinToString("&")}"
     }
@@ -841,6 +841,14 @@ object WebPortalExporter {
   </style>
 </head>
 <body>
+  <div id="oneTapOpenStrip" style="display:none;position:sticky;top:0;z-index:95;background:linear-gradient(90deg,#0EA5E9,#16A34A);color:#FFFFFF;padding:10px 14px;box-shadow:0 4px 16px rgba(0,0,0,0.45);border-bottom:1.5px solid rgba(255,255,255,0.5);">
+    <div style="max-width:1040px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+      <a id="oneTapOpenBannerLink" href="#" style="flex:1;min-width:200px;color:#FFFFFF;text-decoration:none;font-weight:900;font-size:13.5px;display:flex;align-items:center;gap:8px;">
+        <span>🔗⚡ Tap Once to Open $safeHtmlName App Instantly &rarr;</span>
+      </a>
+      <button type="button" onclick="document.getElementById('oneTapOpenStrip').style.display='none'" style="background:rgba(0,0,0,0.28);color:#FFFFFF;border:1px solid rgba(255,255,255,0.35);border-radius:8px;padding:4px 10px;font-weight:900;font-size:12px;cursor:pointer;">✕</button>
+    </div>
+  </div>
   <div class="wrap">
     <div id="offlineBanner" class="offline-banner">
       ⚠️ No Internet Connection — Reconnect to browse live stock, complete Paystack checkout, or track orders.
@@ -941,6 +949,9 @@ object WebPortalExporter {
         </div>
         <div id="categoryChips" class="cats"></div>
         <div id="catalogContainer" class="empty">Connecting to live store inventory...</div>
+        <div id="catalogLoadMoreBox" style="display:none;text-align:center;margin-top:16px;">
+          <button id="loadMoreProductsBtn" type="button" class="btn btn-cyan" onclick="loadMoreCatalogProducts()">⬇️ Load More Products</button>
+        </div>
       </div>
     </section>
 
@@ -1185,12 +1196,16 @@ object WebPortalExporter {
     const cleanApkUrl = (typeof APK_DOWNLOAD_URL === "string" ? APK_DOWNLOAD_URL.trim() : "");
     const urlCatParam = (params.get("cat") || params.get("category") || "").trim();
     const urlSearchParam = (params.get("q") || params.get("search") || "").trim();
+    const urlProductParam = (params.get("product") || params.get("pid") || params.get("product_id") || "").trim();
     const DEFAULT_APK_FILENAME = "Odiya_Official.apk";
+    const oneTapStrip = document.getElementById("oneTapOpenStrip");
+    const oneTapBannerLink = document.getElementById("oneTapOpenBannerLink");
 
     if (isIOS) {
       apkBtn.style.display = "none";
       openBtn.style.display = "none";
       copyBtn.style.display = "none";
+      if (oneTapStrip) oneTapStrip.style.display = "none";
       installBtn.innerText = "📱 Install on iPhone (Safari)";
     } else if (cleanApkUrl && /^https?:\/\/[^\s<>]+$/i.test(cleanApkUrl) && !cleanApkUrl.includes("<")) {
       apkBtn.href = cleanApkUrl;
@@ -1203,6 +1218,7 @@ object WebPortalExporter {
     }
 
     function buildAppDeepLinks(catFilter, queryFilter) {
+      const productFilter = (arguments.length > 2 && arguments[2]) ? String(arguments[2]) : (urlProductParam || "");
       const extra = [];
       if (sbUrl && sbKey) {
         extra.push("sb_url=" + encodeURIComponent(sbUrl));
@@ -1213,6 +1229,9 @@ object WebPortalExporter {
       }
       if (queryFilter) {
         extra.push("q=" + encodeURIComponent(queryFilter));
+      }
+      if (productFilter) {
+        extra.push("product=" + encodeURIComponent(productFilter));
       }
       const queryStr = extra.length ? ("?" + extra.join("&")) : "";
       const pathVerb = (sbUrl && sbKey) ? "connect" : "open";
@@ -1227,6 +1246,8 @@ object WebPortalExporter {
         else fb.searchParams.delete("cat");
         if (queryFilter) fb.searchParams.set("q", queryFilter);
         else fb.searchParams.delete("q");
+        if (productFilter) fb.searchParams.set("product", productFilter);
+        else fb.searchParams.delete("product");
         webFallbackUrl = fb.toString();
       } catch (_) {}
       const fbSuffix = webFallbackUrl ? (";S.browser_fallback_url=" + encodeURIComponent(webFallbackUrl)) : "";
@@ -1234,11 +1255,15 @@ object WebPortalExporter {
       return { customSchemeLink: customScheme, androidIntentLink: intentUri };
     }
 
-    const initialDeepLinks = buildAppDeepLinks(urlCatParam, urlSearchParam);
+    const initialDeepLinks = buildAppDeepLinks(urlCatParam, urlSearchParam, urlProductParam);
     const customSchemeLink = initialDeepLinks.customSchemeLink;
     const androidIntentLink = initialDeepLinks.androidIntentLink;
+    const primaryNativeHref = isChromeAndroid ? androidIntentLink : customSchemeLink;
 
-    openBtn.href = (isChromeAndroid || isWebView) ? androidIntentLink : customSchemeLink;
+    openBtn.href = primaryNativeHref;
+    if (oneTapBannerLink) {
+      oneTapBannerLink.href = primaryNativeHref;
+    }
 
     function launchAndroidApkDownload() {
       if (cleanApkUrl && /^https?:\/\/[^\s<>]+$/i.test(cleanApkUrl)) {
@@ -1246,37 +1271,57 @@ object WebPortalExporter {
       }
     }
 
-    openBtn.addEventListener("click", function(e) {
-      if (isAndroid) {
-        e.preventDefault();
-        const activeCat = (typeof selectedCategory !== "undefined" ? selectedCategory : urlCatParam);
-        const searchEl = document.getElementById("searchBox");
-        const activeQ = searchEl ? searchEl.value.trim() : urlSearchParam;
-        const liveLinks = buildAppDeepLinks(activeCat, activeQ);
-        let leftPage = false;
-        const onHide = function() { if (document.hidden) leftPage = true; };
-        document.addEventListener("visibilitychange", onHide, { once: true });
-        try {
-          window.location.href = (isChromeAndroid || isWebView) ? liveLinks.androidIntentLink : liveLinks.customSchemeLink;
-        } catch (_) {}
-        if (!isChromeAndroid) {
-          setTimeout(function() {
-            if (!leftPage && !document.hidden) {
-              try { window.location.href = liveLinks.customSchemeLink; } catch (_) {}
-            }
-          }, 260);
-        }
+    function triggerHiddenSchemeAttempt(schemeUri) {
+      try {
+        const frame = document.createElement("iframe");
+        frame.style.display = "none";
+        frame.src = schemeUri;
+        document.body.appendChild(frame);
         setTimeout(function() {
-          document.removeEventListener("visibilitychange", onHide);
-          if (!leftPage && !document.hidden && statusNote) {
-            const dlCta = cleanApkUrl
-              ? ' <button type="button" class="btn btn-gold btn-sm" style="margin-top:8px;" onclick="launchAndroidApkDownload()">⬇️ Download &amp; Install ' + escapeHtml("$safeHtmlName") + ' APK Now</button>'
-              : '';
-            statusNote.innerHTML = "📲 <strong>$safeHtmlName App not installed or blocked by browser?</strong> Tap <strong>Download Android APK</strong> above to install directly, or tap <strong>Copy Store Sync Link</strong> and paste inside App &rarr; Account &rarr; Link Now." + dlCta;
-          }
-        }, 1250);
+          try { frame.remove(); } catch (_) {}
+        }, 1200);
+      } catch (_) {}
+    }
+
+    function handleOneTapNativeOpen(e) {
+      if (!isAndroid) return;
+      if (e) e.preventDefault();
+      const activeCat = (typeof selectedCategory !== "undefined" ? selectedCategory : urlCatParam);
+      const searchEl = document.getElementById("searchBox");
+      const activeQ = searchEl ? searchEl.value.trim() : urlSearchParam;
+      const liveLinks = buildAppDeepLinks(activeCat, activeQ, urlProductParam);
+      let leftPage = false;
+      const onHide = function() { if (document.hidden) leftPage = true; };
+      document.addEventListener("visibilitychange", onHide, { once: true });
+      const targetHref = isChromeAndroid ? liveLinks.androidIntentLink : liveLinks.customSchemeLink;
+      if (isWebView) {
+        triggerHiddenSchemeAttempt(liveLinks.customSchemeLink);
       }
-    });
+      try {
+        window.location.href = targetHref;
+      } catch (_) {}
+      if (!isChromeAndroid && !isWebView) {
+        setTimeout(function() {
+          if (!leftPage && !document.hidden) {
+            triggerHiddenSchemeAttempt(liveLinks.customSchemeLink);
+          }
+        }, 220);
+      }
+      setTimeout(function() {
+        document.removeEventListener("visibilitychange", onHide);
+        if (!leftPage && !document.hidden && statusNote) {
+          const dlCta = cleanApkUrl
+            ? ' <button type="button" class="btn btn-gold btn-sm" style="margin-top:8px;" onclick="launchAndroidApkDownload()">⬇️ Download &amp; Install ' + escapeHtml("$safeHtmlName") + ' APK Now</button>'
+            : '';
+          statusNote.innerHTML = "📲 <strong>$safeHtmlName App not installed yet on this phone?</strong> Tap <strong>Download Android APK</strong> above to install directly, or tap <strong>Copy Store Sync Link</strong> and paste inside App &rarr; Account &rarr; Link Now." + dlCta;
+        }
+      }, 1250);
+    }
+
+    openBtn.addEventListener("click", handleOneTapNativeOpen);
+    if (oneTapBannerLink) {
+      oneTapBannerLink.addEventListener("click", handleOneTapNativeOpen);
+    }
 
     const stayOnWeb = params.get("web") === "1";
     const isHttpsOrigin = window.location.protocol === "https:" || window.location.protocol === "http:";
@@ -1286,13 +1331,23 @@ object WebPortalExporter {
         : '';
       statusNote.innerHTML = "⬇️ <strong>Install / Update Mode:</strong> Tap <strong>Download Android APK</strong> above to download and install the latest $safeHtmlName APK, or tap <strong>Open $safeHtmlName App</strong> if already installed." + dlCta;
     }
-    const wantsAutoLaunch = params.get("open_app") === "1" || params.has("sb_url") || params.get("open") === "1";
+    const wantsAutoLaunch = params.get("open_app") === "1" || params.has("sb_url") || params.get("open") === "1" || params.has("product");
+    if (isAndroid && !window.AndroidBridge && wantsAutoLaunch && oneTapStrip) {
+      oneTapStrip.style.display = "block";
+    }
     if (isAndroid && isHttpsOrigin && !window.AndroidBridge && !stayOnWeb && wantsAutoLaunch) {
-      setTimeout(function() {
+      if (isWebView) {
+        triggerHiddenSchemeAttempt(customSchemeLink);
+      } else {
         try {
-          window.location.href = (isChromeAndroid || isWebView) ? androidIntentLink : customSchemeLink;
+          const autoAnchor = document.createElement("a");
+          autoAnchor.href = primaryNativeHref;
+          autoAnchor.style.display = "none";
+          document.body.appendChild(autoAnchor);
+          autoAnchor.click();
+          autoAnchor.remove();
         } catch (_) {}
-      }, 80);
+      }
     }
 
     if (!sbUrl || !sbKey) {
@@ -1577,32 +1632,61 @@ object WebPortalExporter {
       if (sbElInit) sbElInit.value = urlSearchParam;
     }
 
-    async function loadLiveCatalog() {
+    const CATALOG_PAGE_SIZE = 100;
+    let catalogOffset = 0;
+    let hasMoreCatalog = false;
+
+    async function loadLiveCatalog(reset) {
+      if (reset !== false) {
+        catalogOffset = 0;
+        allProducts = [];
+      }
       const container = document.getElementById("catalogContainer");
+      const loadMoreBox = document.getElementById("catalogLoadMoreBox");
+      const loadMoreBtn = document.getElementById("loadMoreProductsBtn");
       if (!sbUrl || !sbKey) {
         container.innerHTML = '<div class="empty">Store Cloud Link not attached yet. Open from your store link to shop live inventory.</div>';
         return;
       }
       try {
-        const res = await fetch(sbUrl + "/rest/v1/products?select=id,title,category,brand,available_brands,available_sizes,available_colors,base_price,discount_percent,stock_quantity,image_url,description,is_catalog_locked,partner_id,partner_name,partner_commission_percent&order=created_at.desc.nullslast&limit=100", {
+        if (loadMoreBtn) loadMoreBtn.disabled = true;
+        const res = await fetch(sbUrl + "/rest/v1/products?select=id,title,category,brand,available_brands,available_sizes,available_colors,base_price,discount_percent,stock_quantity,image_url,description,is_catalog_locked,partner_id,partner_name,partner_commission_percent&order=created_at.desc.nullslast&limit=" + CATALOG_PAGE_SIZE + "&offset=" + catalogOffset, {
           headers: sbHeaders()
         });
         if (!res.ok) throw new Error("HTTP " + res.status);
-        allProducts = await res.json();
-        try {
-          const pRes = await fetch(sbUrl + "/storage/v1/object/public/shop-receipts/partners_ledger.json?t=" + Date.now());
-          if (pRes.ok) {
-            const pJson = await pRes.json();
-            if (pJson && Array.isArray(pJson.organizations)) allPartners = pJson.organizations;
-          }
-        } catch (_) {}
+        const page = await res.json();
+        hasMoreCatalog = Array.isArray(page) && page.length >= CATALOG_PAGE_SIZE;
+        catalogOffset += (Array.isArray(page) ? page.length : 0);
+        if (Array.isArray(page)) {
+          page.forEach(function(item) {
+            if (!allProducts.some(function(ex) { return ex.id === item.id; })) {
+              allProducts.push(item);
+            }
+          });
+        }
+        if (loadMoreBox) loadMoreBox.style.display = hasMoreCatalog ? "block" : "none";
+        if (loadMoreBtn) loadMoreBtn.disabled = false;
+        if (allPartners.length === 0) {
+          try {
+            const pRes = await fetch(sbUrl + "/storage/v1/object/public/shop-receipts/partners_ledger.json?t=" + Date.now());
+            if (pRes.ok) {
+              const pJson = await pRes.json();
+              if (pJson && Array.isArray(pJson.organizations)) allPartners = pJson.organizations;
+            }
+          } catch (_) {}
+        }
         renderCategoryChips();
         renderProducts();
         renderWishlist();
         renderCart();
       } catch (err) {
+        if (loadMoreBtn) loadMoreBtn.disabled = false;
         container.innerHTML = '<div class="empty">Could not load live catalog (' + escapeHtml(err.message) + '). Check internet connection and refresh.</div>';
       }
+    }
+
+    function loadMoreCatalogProducts() {
+      loadLiveCatalog(false);
     }
 
     function renderCategoryChips() {

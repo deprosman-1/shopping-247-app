@@ -1,15 +1,24 @@
 package com.example.util
 
+import android.content.Context
 import com.example.data.model.DeliveryZoneOption
+import com.example.data.model.OrderPickupBatch
+import com.example.data.model.PickupStation
+import com.example.data.model.PickupStationPolicy
 
 object DeliveryZoneHelper {
+    private const val PREFS_NAME = "depros_admin_settings"
+    private const val KEY_PICKUP_STATIONS_JSON = "odiya_pickup_stations_json"
+    private const val KEY_LATE_PICKUP_FEE_NAIRA = "odiya_late_pickup_fee_naira"
+    private const val KEY_ORDER_PICKUP_BATCHES_JSON = "odiya_order_pickup_batches_json"
+
     val zones: List<DeliveryZoneOption> = listOf(
         DeliveryZoneOption(
             id = "zone_pickup",
-            zoneName = "In-Store Pickup (Odiya Hub)",
-            statesSummary = "Walk-in / Rider self-pickup",
+            zoneName = "Odiya Pickup Station Delivery",
+            statesSummary = "All Nigerian States & FCT Hubs (5 Working Days Hold + Paystack One-Time Acct)",
             fee = 0.0,
-            etaLabel = "Ready in 1–2 Hours"
+            etaLabel = "Pickup Station Notification"
         ),
         DeliveryZoneOption(
             id = "zone_lagos_mainland",
@@ -35,21 +44,21 @@ object DeliveryZoneHelper {
         DeliveryZoneOption(
             id = "zone_abuja",
             zoneName = "Abuja FCT Express",
-            statesSummary = "Wuse, Maitama, Garki, Gwarinpa, Kubwa, Lugbe",
+            statesSummary = "FCT Abuja (Wuse, Maitama, Garki, Gwarinpa, Kubwa, Lugbe)",
             fee = 4500.0,
             etaLabel = "24 Hours Next-Day Air/Van"
         ),
         DeliveryZoneOption(
             id = "zone_south_east_south",
             zoneName = "South-South & South-East Hub",
-            statesSummary = "Rivers (PH), Delta, Edo, Anambra, Enugu, Abia, Imo, Akwa Ibom",
+            statesSummary = "Rivers, Delta, Edo, Anambra, Enugu, Abia, Imo, Akwa Ibom, Cross River, Bayelsa, Ebonyi",
             fee = 5000.0,
             etaLabel = "24–48 Hours"
         ),
         DeliveryZoneOption(
             id = "zone_north",
             zoneName = "Northern Region Express",
-            statesSummary = "Kano, Kaduna, Plateau (Jos), Bauchi, Borno, Niger, Benue",
+            statesSummary = "Kano, Kaduna, Plateau, Bauchi, Borno, Niger, Benue, Sokoto, Katsina, Kogi, Adamawa, Taraba, Nasarawa, Gombe, Jigawa, Kebbi, Yobe, Zamfara",
             fee = 6000.0,
             etaLabel = "48–72 Hours"
         ),
@@ -61,6 +70,188 @@ object DeliveryZoneHelper {
             etaLabel = "3–5 Business Days"
         )
     )
+
+    val nigeriaRegionsAndStates: Map<String, List<String>> = linkedMapOf(
+        "Lagos Mainland" to listOf("Lagos"),
+        "Lagos Island & Lekki" to listOf("Lagos"),
+        "South-West" to listOf("Ogun", "Oyo", "Osun", "Ondo", "Ekiti", "Kwara"),
+        "Abuja FCT" to listOf("FCT Abuja"),
+        "South-South" to listOf("Rivers", "Delta", "Edo", "Akwa Ibom", "Cross River", "Bayelsa"),
+        "South-East" to listOf("Anambra", "Enugu", "Abia", "Imo", "Ebonyi"),
+        "North-Central" to listOf("Kogi", "Benue", "Niger", "Plateau", "Nasarawa"),
+        "North-West" to listOf("Kano", "Kaduna", "Katsina", "Sokoto", "Kebbi", "Jigawa", "Zamfara"),
+        "North-East" to listOf("Bauchi", "Borno", "Adamawa", "Taraba", "Gombe", "Yobe")
+    )
+
+    val allNigeriaStates: List<String> = listOf(
+        "Abia", "Adamawa", "Akwa Ibom", "Anambra", "Bauchi", "Bayelsa", "Benue", "Borno",
+        "Cross River", "Delta", "Ebonyi", "Edo", "Ekiti", "Enugu", "FCT Abuja", "Gombe",
+        "Imo", "Jigawa", "Kaduna", "Kano", "Katsina", "Kebbi", "Kogi", "Kwara", "Lagos",
+        "Nasarawa", "Niger", "Ogun", "Ondo", "Osun", "Oyo", "Plateau", "Rivers", "Sokoto",
+        "Taraba", "Yobe", "Zamfara"
+    )
+
+    val defaultPickupStations: List<PickupStation> = listOf(
+        PickupStation(
+            id = "stn_lagos_ikeja",
+            regionName = "Lagos Mainland",
+            state = "Lagos",
+            stationName = "ODIYA Ikeja Hub Station",
+            address = "18 Allen Avenue, Ikeja, Lagos",
+            contactPhone = "+2348000000101"
+        ),
+        PickupStation(
+            id = "stn_lagos_yaba",
+            regionName = "Lagos Mainland",
+            state = "Lagos",
+            stationName = "ODIYA Yaba / Surulere Hub",
+            address = "42 Commercial Avenue, Sabo, Yaba, Lagos",
+            contactPhone = "+2348000000102"
+        ),
+        PickupStation(
+            id = "stn_lagos_lekki",
+            regionName = "Lagos Island & Lekki",
+            state = "Lagos",
+            stationName = "ODIYA Lekki Phase 1 Station",
+            address = "Plot 12 Admiralty Way, Lekki Phase 1, Lagos",
+            contactPhone = "+2348000000103"
+        ),
+        PickupStation(
+            id = "stn_abuja_wuse",
+            regionName = "Abuja FCT",
+            state = "FCT Abuja",
+            stationName = "ODIYA Wuse II Central Station",
+            address = "88 Aminu Kano Crescent, Wuse II, Abuja",
+            contactPhone = "+2348000000104"
+        ),
+        PickupStation(
+            id = "stn_oyo_ibadan",
+            regionName = "South-West",
+            state = "Oyo",
+            stationName = "ODIYA Ibadan Ring Road Station",
+            address = "24 MKO Abiola Way (Ring Road), Ibadan, Oyo",
+            contactPhone = "+2348000000105"
+        ),
+        PickupStation(
+            id = "stn_ogun_abeokuta",
+            regionName = "South-West",
+            state = "Ogun",
+            stationName = "ODIYA Abeokuta Oke-Ilewo Hub",
+            address = "15 Lalubu Street, Oke-Ilewo, Abeokuta, Ogun",
+            contactPhone = "+2348000000106"
+        ),
+        PickupStation(
+            id = "stn_rivers_ph",
+            regionName = "South-South",
+            state = "Rivers",
+            stationName = "ODIYA Port Harcourt GRA Station",
+            address = "11 Aba Road, New GRA, Port Harcourt, Rivers",
+            contactPhone = "+2348000000107"
+        ),
+        PickupStation(
+            id = "stn_edo_benin",
+            regionName = "South-South",
+            state = "Edo",
+            stationName = "ODIYA Benin City Airport Road Hub",
+            address = "30 Airport Road, Oredo, Benin City, Edo",
+            contactPhone = "+2348000000108"
+        ),
+        PickupStation(
+            id = "stn_enugu_ind",
+            regionName = "South-East",
+            state = "Enugu",
+            stationName = "ODIYA Enugu Independence Layout Station",
+            address = "19 Okpara Avenue, Independence Layout, Enugu",
+            contactPhone = "+2348000000109"
+        ),
+        PickupStation(
+            id = "stn_anambra_awka",
+            regionName = "South-East",
+            state = "Anambra",
+            stationName = "ODIYA Awka & Onitsha Pickup Hub",
+            address = "44 Zik Avenue, Awka, Anambra",
+            contactPhone = "+2348000000110"
+        ),
+        PickupStation(
+            id = "stn_kano_nassarawa",
+            regionName = "North-West",
+            state = "Kano",
+            stationName = "ODIYA Kano Nassarawa GRA Station",
+            address = "14 Lamido Crescent, Nassarawa GRA, Kano",
+            contactPhone = "+2348000000111"
+        ),
+        PickupStation(
+            id = "stn_kaduna_barnawa",
+            regionName = "North-West",
+            state = "Kaduna",
+            stationName = "ODIYA Kaduna Central Pickup Station",
+            address = "22 Ahmadu Bello Way, Kaduna",
+            contactPhone = "+2348000000112"
+        ),
+        PickupStation(
+            id = "stn_plateau_jos",
+            regionName = "North-Central",
+            state = "Plateau",
+            stationName = "ODIYA Jos Ahmadu Bello Station",
+            address = "9 Ahmadu Bello Way, Jos, Plateau",
+            contactPhone = "+2348000000113"
+        ),
+        PickupStation(
+            id = "stn_bauchi_central",
+            regionName = "North-East",
+            state = "Bauchi",
+            stationName = "ODIYA Bauchi Central Pickup Hub",
+            address = "7 Maiduguri Road, GRA, Bauchi",
+            contactPhone = "+2348000000114"
+        )
+    )
+
+    fun regionForState(state: String): String {
+        return nigeriaRegionsAndStates.entries
+            .firstOrNull { (_, states) -> states.any { it.equals(state.trim(), ignoreCase = true) } }
+            ?.key ?: "South-West"
+    }
+
+    fun loadPickupStations(context: Context): List<PickupStation> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PICKUP_STATIONS_JSON, null)
+        val decoded = PickupStation.decodeListFromJson(raw)
+        return decoded.ifEmpty { defaultPickupStations }
+    }
+
+    fun savePickupStations(context: Context, stations: List<PickupStation>) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PICKUP_STATIONS_JSON, PickupStation.encodeListToJson(stations))
+            .apply()
+    }
+
+    fun loadLatePickupFeeNaira(context: Context): Double {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getFloat(KEY_LATE_PICKUP_FEE_NAIRA, PickupStationPolicy.DEFAULT_LATE_PICKUP_FEE_NAIRA.toFloat())
+            .toDouble()
+        return raw.coerceAtLeast(0.0)
+    }
+
+    fun saveLatePickupFeeNaira(context: Context, feeNaira: Double) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_LATE_PICKUP_FEE_NAIRA, feeNaira.coerceAtLeast(0.0).toFloat())
+            .apply()
+    }
+
+    fun loadOrderPickupBatches(context: Context): List<OrderPickupBatch> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_ORDER_PICKUP_BATCHES_JSON, null)
+        return OrderPickupBatch.decodeListFromJson(raw)
+    }
+
+    fun saveOrderPickupBatches(context: Context, batches: List<OrderPickupBatch>) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_ORDER_PICKUP_BATCHES_JSON, OrderPickupBatch.encodeListToJson(batches))
+            .apply()
+    }
 
     fun findByName(name: String?): DeliveryZoneOption {
         if (name.isNullOrBlank()) return zones[1]

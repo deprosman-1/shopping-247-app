@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -115,6 +116,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.automirrored.filled.Send
+import com.example.ui.components.AdminOrderPickupBatchControlsCard
+import com.example.ui.components.AdminPickupStationsManagementSection
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -123,6 +126,7 @@ import androidx.compose.material3.FilterChipDefaults
 import com.example.ui.components.QuickEditProductDialog
 import com.example.ui.components.SizeSelectionBox
 import com.example.ui.components.VariantPriceMatrixEditor
+import com.example.ui.components.ZoomableImageDialog
 import com.example.util.WhatsAppHelper
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -163,6 +167,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -242,7 +247,7 @@ fun AdminControlRoomScreen(
 ) {
     val context = LocalContext.current
     val initialAdminTab by viewModel.adminSelectedTab.collectAsState()
-    var selectedTab by remember(initialAdminTab) { mutableIntStateOf(initialAdminTab) }
+    var selectedTab by rememberSaveable(initialAdminTab) { mutableIntStateOf(initialAdminTab) }
     // 0 = Live Store Catalog Cloud Uploads, 1 = Customer Order Files, 2 = Payment Receipts, 3 = Sales Analytics,
     // 4 = Supabase Cloud, 5 = Delivery Options, 6 = Promo Activation, 7 = Pre-Orders, 8 = Store & Security,
     // 9 = Partners, 10 = Returns/Reviews/Support, 11 = Live Audio/Video, 12 = Expiry & Low Stock, 13 = Add New Products
@@ -6792,6 +6797,20 @@ private fun AdminFullOrderAndReceiptBlock(
                 }
             }
 
+            val allOrderBatches by viewModel.orderPickupBatches.collectAsState()
+            val chosenPickupStation by viewModel.selectedPickupStation.collectAsState()
+            val pickupLateFeeNaira by viewModel.pickupLateFeeNaira.collectAsState()
+            val batchesForThisOrder = remember(allOrderBatches, order.orderId) {
+                allOrderBatches.filter { it.parentOrderId == order.orderId }
+            }
+            AdminOrderPickupBatchControlsCard(
+                order = order,
+                batches = batchesForThisOrder,
+                selectedPickupStation = chosenPickupStation,
+                lateFeeNaira = pickupLateFeeNaira,
+                viewModel = viewModel
+            )
+
             AdminOrderWorkflowActionsRow(
                 order = order,
                 viewModel = viewModel,
@@ -8023,20 +8042,27 @@ private fun SupabaseCloudTab(
                                 }
                                 .testTag("admin_qr_link_card")
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                                Text(
-                                    text = if (liveWebCustomerLink != null) "Store Web Link (Tap once to open)" else "Store App Link (Tap once to open)",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = CyberCyan
-                                )
-                                Text(
-                                    text = qrTarget,
-                                    fontSize = 10.5.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Default.Link, contentDescription = "Store Link", tint = CyberCyan, modifier = Modifier.size(18.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (liveWebCustomerLink != null) "Store Web Link (Tap once to open)" else "Store App Link (Tap once to open)",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CyberCyan
+                                    )
+                                    Text(
+                                        text = qrTarget,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
 
@@ -8053,20 +8079,27 @@ private fun SupabaseCloudTab(
                                     }
                                     .testTag("admin_direct_app_link_card")
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                                    Text(
-                                        text = "Direct App Link (Tap once to open ODIYA)",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SuccessGreen
-                                    )
-                                    Text(
-                                        text = directAppLink,
-                                        fontSize = 10.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Default.Link, contentDescription = "Direct App Link", tint = SuccessGreen, modifier = Modifier.size(18.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Direct App Link (Tap once to open ODIYA)",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SuccessGreen
+                                        )
+                                        Text(
+                                            text = directAppLink,
+                                            fontSize = 10.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -9697,6 +9730,9 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
     val context = LocalContext.current
     val deliveryOptions by viewModel.deliveryOptions.collectAsState()
     val flatShippingConfig by viewModel.flatShippingFeeConfig.collectAsState()
+    val pickupStations by viewModel.pickupStations.collectAsState()
+    val pickupLateFeeNaira by viewModel.pickupLateFeeNaira.collectAsState()
+    val vatPercent by viewModel.vatPercent.collectAsState()
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
             maximumFractionDigits = 0
@@ -9878,6 +9914,53 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
                     }
                 }
             }
+        }
+
+        item {
+            var vatInput by remember(vatPercent) { mutableStateOf(vatPercent.toString()) }
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "INTERNATIONAL CHECKOUT VAT / TAX (%)",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp,
+                        color = CyberCyan
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = vatInput,
+                            onValueChange = { vatInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("VAT % (0 for Tax-Exempt)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f).testTag("admin_vat_percent_input")
+                        )
+                        Button(
+                            onClick = {
+                                val pct = vatInput.toDoubleOrNull() ?: 0.0
+                                viewModel.updateVatPercent(pct)
+                                Toast.makeText(context, "VAT updated to ${String.format(Locale.US, "%.1f", pct)}%", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.height(52.dp).testTag("admin_save_vat_button")
+                        ) {
+                            Text("Save VAT", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            AdminPickupStationsManagementSection(
+                viewModel = viewModel,
+                pickupStations = pickupStations,
+                lateFeeNaira = pickupLateFeeNaira
+            )
         }
     }
 }
@@ -11919,6 +12002,13 @@ private fun AdminPreOrderItemCard(
                 }
 
                 if (req.photoUrl.isNotBlank()) {
+                    var fullScreenPreOrderMedia by remember(req.id) { mutableStateOf<String?>(null) }
+                    val lowerUrl = req.photoUrl.lowercase()
+                    val isVideo = lowerUrl.endsWith(".mp4") || lowerUrl.contains(".mp4?") ||
+                        lowerUrl.endsWith(".mov") || lowerUrl.contains(".mov?") ||
+                        lowerUrl.endsWith(".webm") || lowerUrl.contains(".webm?") ||
+                        lowerUrl.endsWith(".mkv") || lowerUrl.endsWith(".3gp") ||
+                        lowerUrl.contains("video/")
                     Spacer(modifier = Modifier.height(8.dp))
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -11926,14 +12016,19 @@ private fun AdminPreOrderItemCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(110.dp)
+                            .testTag("admin_preorder_media_${req.id}")
                             .clickable {
-                                try {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(req.photoUrl)).apply {
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                if (isVideo) {
+                                    try {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(req.photoUrl)).apply {
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(intent)
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "Could not open attached video", Toast.LENGTH_SHORT).show()
                                     }
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "Could not open attached media", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    fullScreenPreOrderMedia = req.photoUrl
                                 }
                             }
                     ) {
@@ -11950,10 +12045,21 @@ private fun AdminPreOrderItemCard(
                                 modifier = Modifier.size(40.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play/View Media", tint = Color.White)
+                                    Icon(
+                                        imageVector = if (isVideo) Icons.Default.PlayArrow else Icons.Default.Fullscreen,
+                                        contentDescription = if (isVideo) "Play Video" else "View Full Screen Image",
+                                        tint = Color.White
+                                    )
                                 }
                             }
                         }
+                    }
+                    fullScreenPreOrderMedia?.let { previewUrl ->
+                        ZoomableImageDialog(
+                            imageUrl = previewUrl,
+                            title = "${req.productName} (${req.brandName})",
+                            onDismiss = { fullScreenPreOrderMedia = null }
+                        )
                     }
                 }
 
@@ -12993,7 +13099,164 @@ private fun AdminSecuritySettingsTab(
             }
         }
 
-        // NEW PRODUCT PHONE-LINE ALERT BROADCASTER (SIGNED-UP PHONES)
+        // SUPABASE INSTANT PUSH NOTIFICATIONS (100% SUPABASE REALTIME)
+        item {
+            val realtimePushOnline by viewModel.isSupabasePushRealtimeConnected.collectAsState()
+            val supabaseConnected by viewModel.isSupabaseConnected.collectAsState()
+            var customPushTitle by remember { mutableStateOf("") }
+            var customPushMessage by remember { mutableStateOf("") }
+            var customPushPhone by remember { mutableStateOf("") }
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.5.dp, SuccessGreen.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_supabase_instant_push_card")
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "SUPABASE INSTANT PUSH NOTIFICATIONS",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Black,
+                                color = SuccessGreen
+                            )
+                            Text(
+                                text = "Powered 100% by Supabase Realtime WebSockets & Postgres",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (realtimePushOnline) SuccessGreen.copy(alpha = 0.16f) else AccentGold.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (realtimePushOnline) "LIVE SUPABASE WS" else if (supabaseConnected) "SUPABASE READY" else "OFFLINE QUEUED",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (realtimePushOnline) SuccessGreen else AccentGold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            "Test Push" to ("ODIYA Supabase Push Live" to "Live push notification test successful via Supabase Realtime!"),
+                            "Flash Promo" to ("ODIYA Flash Promo Live!" to "Enjoy limited-time discounts across all categories. Open ODIYA now to shop."),
+                            "New Stock" to ("Fresh Arrivals Just Landed!" to "New quality items are now live in the catalog. Tap to explore and order."),
+                            "Pickup Notice" to ("ODIYA Pickup Reminder" to "Orders ready at ODIYA Pickup Stations can be paid via Paystack one-time account before inspection.")
+                        ).forEach { (chipLabel, templatePair) ->
+                            FilterChip(
+                                selected = customPushTitle == templatePair.first,
+                                onClick = {
+                                    customPushTitle = templatePair.first
+                                    customPushMessage = templatePair.second
+                                },
+                                label = { Text(chipLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                modifier = Modifier.testTag("admin_push_template_${chipLabel.lowercase().replace(" ", "_")}")
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = customPushTitle,
+                        onValueChange = { customPushTitle = it },
+                        label = { Text("Push Notification Title") },
+                        placeholder = { Text("Type any push title or tap a quick template above") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_supabase_push_title_input")
+                    )
+
+                    OutlinedTextField(
+                        value = customPushMessage,
+                        onValueChange = { customPushMessage = it },
+                        label = { Text("Push Message Body") },
+                        placeholder = { Text("Enter message to push instantly via Supabase...") },
+                        minLines = 2,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_supabase_push_message_input")
+                    )
+
+                    OutlinedTextField(
+                        value = customPushPhone,
+                        onValueChange = { customPushPhone = it },
+                        label = { Text("Target Customer Phone (Optional — leave blank for All)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_supabase_push_phone_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                viewModel.sendCustomSupabasePushBroadcast(
+                                    title = customPushTitle,
+                                    message = customPushMessage,
+                                    targetPhone = customPushPhone
+                                ) { ok, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    if (ok) {
+                                        customPushTitle = ""
+                                        customPushMessage = ""
+                                        customPushPhone = ""
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SuccessGreen,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("admin_send_supabase_push_button")
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = "Send Supabase Push", modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Send Supabase Push", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.syncSupabasePushNotificationsNow { count, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("admin_sync_supabase_push_button")
+                        ) {
+                            Text("Pull Cloud", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // NEW PRODUCT PHONE-LINE ALERT BROADCASTER (SIGNED-UP PHONES VIA SUPABASE)
         item {
             val signedUpPhones = remember(viewModel.allCustomers.collectAsState().value) {
                 viewModel.getSignedUpCustomerPhones()
@@ -13013,7 +13276,7 @@ private fun AdminSecuritySettingsTab(
                         color = CyberCyan
                     )
                     Text(
-                        text = "${signedUpPhones.size} registered phone line(s) active. Dispatch push notifications + 1-tap SMS to customer lines.",
+                        text = "${signedUpPhones.size} registered phone line(s) active. Dispatch Supabase instant push notifications + 1-tap SMS to customer lines.",
                         style = MaterialTheme.typography.bodySmall,
                         fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -13035,7 +13298,7 @@ private fun AdminSecuritySettingsTab(
                             onClick = {
                                 latestProduct?.let {
                                     viewModel.broadcastNewProductAlert(it)
-                                    Toast.makeText(context, "📢 Sent New Product alert for '${it.title}' to ${signedUpPhones.size} phone line(s)!", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, "📢 Sent Supabase Push alert for '${it.title}' to ${signedUpPhones.size} phone line(s)!", Toast.LENGTH_LONG).show()
                                 }
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -13044,7 +13307,7 @@ private fun AdminSecuritySettingsTab(
                                 .height(48.dp)
                                 .testTag("admin_broadcast_new_product_button")
                         ) {
-                            Text("Push Phone Alert", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                            Text("Supabase Push Alert", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
                         }
                         OutlinedButton(
                             enabled = latestProduct != null && signedUpPhones.isNotEmpty(),

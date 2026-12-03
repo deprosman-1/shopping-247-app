@@ -86,6 +86,82 @@ async function notifyWithWhatsAppAndSmsFallback(toPhone: string, message: string
   }
 }
 
+async function publishSupabaseInstantPush(
+  supabase: ReturnType<typeof createClient>,
+  supabaseUrl: string,
+  serviceRoleKey: string,
+  params: {
+    id: string;
+    targetCustomerId?: string;
+    targetPhone?: string;
+    targetEmail?: string;
+    audience?: string;
+    category: string;
+    title: string;
+    body: string;
+    referenceId: string;
+    dedupKey: string;
+  },
+) {
+  const nowMs = Date.now();
+  try {
+    await supabase.from("customer_notifications").upsert(
+      {
+        id: params.id,
+        target_customer_id: params.targetCustomerId ?? "",
+        target_phone: params.targetPhone ?? "",
+        target_email: params.targetEmail ?? "",
+        audience: params.audience ?? "CUSTOMER",
+        category: params.category,
+        title: params.title,
+        body: params.body,
+        reference_id: params.referenceId,
+        dedup_key: params.dedupKey,
+        created_at: nowMs,
+      },
+      { onConflict: "id" },
+    );
+  } catch {
+    // Non-fatal if customer_notifications migration hasn't been executed yet
+  }
+  try {
+    await fetch(`${supabaseUrl.replace(/\/$/, "")}/realtime/v1/api/broadcast`, {
+      method: "POST",
+      headers: {
+        apikey: serviceRoleKey,
+        Authorization: `Bearer ${serviceRoleKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messages: [
+          {
+            topic: "depros_live_calls",
+            event: "call_signal",
+            payload: {
+              type: "SUPABASE_PUSH",
+              roomId: "global_push",
+              senderId: "paystack_webhook",
+              id: params.id,
+              targetCustomerId: params.targetCustomerId ?? "",
+              targetPhone: params.targetPhone ?? "",
+              targetEmail: params.targetEmail ?? "",
+              audience: params.audience ?? "CUSTOMER",
+              category: params.category,
+              title: params.title,
+              body: params.body,
+              referenceId: params.referenceId,
+              dedupKey: params.dedupKey,
+              createdAt: nowMs,
+            },
+          },
+        ],
+      }),
+    });
+  } catch {
+    // Non-fatal realtime broadcast failure
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
@@ -199,7 +275,7 @@ Deno.serve(async (req: Request) => {
       const nowMs = Date.now();
       const { data: existingOrder } = await supabase
         .from("orders")
-        .select("status_updates_json, total_amount, payment_status, status, customer_name, customer_phone, stock_decremented")
+        .select("customer_id, status_updates_json, total_amount, payment_status, status, customer_name, customer_phone, stock_decremented")
         .eq("order_id", orderId)
         .maybeSingle();
 
@@ -268,12 +344,25 @@ Deno.serve(async (req: Request) => {
       }
 
       if (!alreadyPaid) {
+        const custId = String(existingOrder?.customer_id ?? data?.metadata?.customer_id ?? "");
         const custName = String(existingOrder?.customer_name ?? data?.metadata?.customer_name ?? "Customer");
         const custPhone = String(existingOrder?.customer_phone ?? data?.metadata?.customer_phone ?? "");
         const adminPhone = Deno.env.get("ADMIN_WHATSAPP_NUMBER")?.trim() || "";
         const formattedAmt = `₦${Math.round(amountNaira).toLocaleString("en-NG")}`;
 
         await Promise.all([
+          publishSupabaseInstantPush(supabase, supabaseUrl, serviceRoleKey, {
+            id: `pay_ok_${orderId}`,
+            targetCustomerId: custId,
+            targetPhone: custPhone,
+            targetEmail: txCustomerEmail,
+            audience: "CUSTOMER",
+            category: "PAYMENT",
+            title: `ORDER & PAYMENT CONFIRMED (${orderId})`,
+            body: `Hi ${custName}, your Paystack payment of ${formattedAmt} (${channel}) is confirmed! Ref: ${reference}.`,
+            referenceId: orderId,
+            dedupKey: `pay_ok_${orderId}`,
+          }),
           notifyWithWhatsAppAndSmsFallback(
             custPhone,
             `ODIYA: Hi ${custName}, your payment of ${formattedAmt} for Order ${orderId} (Ref: ${reference}) is confirmed! Your items are being prepared for dispatch.`,
@@ -295,6 +384,17 @@ Deno.serve(async (req: Request) => {
             verification_note: `Paystack payment attempt failed (${channel}) • Ref ${reference}. Customer may retry or use OPay/Moniepoint Transfer.`,
           })
           .eq("order_id", orderId);
+        await publishSupabaseInstantPush(supabase, supabaseUrl, serviceRoleKey, {
+          id: `pay_fail_${orderId}_${nowMs}`,
+          targetPhone: String(data?.metadata?.customer_phone ?? data?.customer?.phone ?? ""),
+          targetEmail: txCustomerEmail,
+          audience: "CUSTOMER",
+          category: "PAYMENT",
+          title: `Payment Attempt Pending (${orderId})`,
+          body: `Paystack payment attempt (${channel}) did not complete. Tap to retry or pay via OPay/Moniepoint Transfer.`,
+          referenceId: orderId,
+          dedupKey: `pay_fail_${orderId}_${reference}`,
+        });
       } catch {
         // Non-fatal on older schemas
       }

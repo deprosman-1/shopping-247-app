@@ -165,6 +165,49 @@ object ShopNotificationHelper {
         }
     }
 
+    fun deliverSupabasePushNotification(
+        context: Context,
+        id: String = "",
+        dedupKey: String = "",
+        title: String,
+        body: String,
+        category: String = "GENERAL",
+        referenceId: String = ""
+    ) {
+        val cleanTitle = title.trim()
+        val cleanBody = body.trim()
+        if (cleanTitle.isBlank()) return
+        val resolvedDedup = dedupKey.ifBlank {
+            id.ifBlank { "sb_${category}_${cleanTitle.hashCode()}_${cleanBody.hashCode()}" }
+        }
+        val alreadyExists = synchronized(lock) {
+            readNotificationsFromPrefs(context).any { it.dedupKey == resolvedDedup }
+        }
+        recordCustomerNotification(
+            context = context,
+            dedupKey = resolvedDedup,
+            title = cleanTitle,
+            body = cleanBody,
+            category = category,
+            referenceId = referenceId
+        )
+        if (!alreadyExists && hasNotificationPermission(context)) {
+            ensureChannels(context)
+            val channel = if (category == "PROMO" || category == "NEW_PRODUCT" || category == "RESTOCK") {
+                CHANNEL_PROMOS
+            } else {
+                CHANNEL_ORDERS
+            }
+            postNotification(
+                context = context,
+                channelId = channel,
+                notificationId = resolvedDedup.hashCode(),
+                title = cleanTitle,
+                body = cleanBody
+            )
+        }
+    }
+
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -245,6 +288,98 @@ object ShopNotificationHelper {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
         postNotification(context, CHANNEL_ORDERS, orderId.hashCode(), title, body)
+    }
+
+    fun notifyPickupStationMilestone(
+        context: Context,
+        batchOrderId: String,
+        stageLabel: String,
+        stationName: String,
+        stationState: String,
+        paystackOneTimeAccount: String = "",
+        paystackBankName: String = "",
+        amountText: String = "",
+        isReadyForPickup: Boolean = false
+    ) {
+        val cleanStation = if (stationState.isNotBlank()) "$stationName ($stationState)" else stationName
+        val title = if (isReadyForPickup) {
+            "Ready for Pickup: $batchOrderId"
+        } else {
+            "$stageLabel • $batchOrderId"
+        }
+        val paymentSuffix = if (paystackOneTimeAccount.isNotBlank()) {
+            " Present Package ID $batchOrderId at station & pay $amountText via Paystack One-Time Acct: $paystackOneTimeAccount ($paystackBankName) before inspection."
+        } else {
+            ""
+        }
+        val body = if (isReadyForPickup) {
+            "Your package ID $batchOrderId is READY for pickup at your selected ODIYA station: $cleanStation. 5 working days free pickup window starts today.$paymentSuffix"
+        } else {
+            "Package $batchOrderId status: $stageLabel (Destination: $cleanStation).$paymentSuffix"
+        }
+        recordCustomerNotification(
+            context = context,
+            dedupKey = "pickup_stage_${batchOrderId}_${stageLabel}_${paystackOneTimeAccount}",
+            title = title,
+            body = body,
+            category = "ORDER",
+            referenceId = batchOrderId
+        )
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        postNotification(context, CHANNEL_ORDERS, ("pickup_$batchOrderId").hashCode(), title, body)
+    }
+
+    fun notifyPickupWorkingDaysRemaining(
+        context: Context,
+        batchOrderId: String,
+        stationName: String,
+        daysRemaining: Int,
+        inGracePeriod: Boolean = false,
+        lateFeeText: String = ""
+    ) {
+        val title = if (inGracePeriod) {
+            "Extended Pickup Grace ($daysRemaining day(s) left) • $batchOrderId"
+        } else {
+            "Pickup Reminder: $daysRemaining Working Day(s) Left • $batchOrderId"
+        }
+        val body = if (inGracePeriod) {
+            "5 working days have elapsed for Package $batchOrderId at $stationName. Additional 3-day grace window active with $lateFeeText holding fee. Remaining: $daysRemaining day(s) before automatic cancellation."
+        } else {
+            "Package $batchOrderId is waiting at $stationName. $daysRemaining working day(s) remaining inside your 5-working-day pickup window. Present Package ID $batchOrderId & pay via Paystack one-time account before inspection."
+        }
+        val keyDayBucket = "${inGracePeriod}_$daysRemaining"
+        recordCustomerNotification(
+            context = context,
+            dedupKey = "pickup_cd_${batchOrderId}_$keyDayBucket",
+            title = title,
+            body = body,
+            category = "ORDER",
+            referenceId = batchOrderId
+        )
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        postNotification(context, CHANNEL_ORDERS, ("pickup_cd_${batchOrderId}_$keyDayBucket").hashCode(), title, body)
+    }
+
+    fun notifyPickupAutoCancelled(
+        context: Context,
+        batchOrderId: String,
+        stationName: String
+    ) {
+        val title = "Order Cancelled, reorder products"
+        val body = "Order Cancelled, reorder products — Package $batchOrderId was not picked up at $stationName after 5 working days and the additional 3-day holding window."
+        recordCustomerNotification(
+            context = context,
+            dedupKey = "pickup_cancel_$batchOrderId",
+            title = title,
+            body = body,
+            category = "ORDER",
+            referenceId = batchOrderId
+        )
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        postNotification(context, CHANNEL_ORDERS, ("pickup_cancel_$batchOrderId").hashCode(), title, body)
     }
 
     fun notifyPromoActivated(

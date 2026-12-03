@@ -219,6 +219,31 @@ fun ReturnRefundRequestDialog(
                         )
                     }
                 }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF052E16),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFDE047).copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("return_refund_odiya_policy_card")
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "ODIYA RETURN POLICY (24H WINDOW • 30 WORKING DAYS)",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFFFDE047)
+                        )
+                        com.example.data.model.PickupStationPolicy.RETURN_POLICY_RULES.forEach { rule ->
+                            Text(
+                                text = "• $rule",
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = "Select Return / Refund Reason:",
                     fontWeight = FontWeight.Black,

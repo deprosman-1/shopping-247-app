@@ -32,6 +32,20 @@ import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
+data class SupabasePushNotificationDto(
+    val id: String,
+    val targetCustomerId: String = "",
+    val targetPhone: String = "",
+    val targetEmail: String = "",
+    val audience: String = "ALL",
+    val category: String = "GENERAL",
+    val title: String = "",
+    val body: String = "",
+    val referenceId: String = "",
+    val dedupKey: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 class SupabaseSyncService(
     private var config: SupabaseConfig = SupabaseConfig()
 ) {
@@ -1338,6 +1352,30 @@ class SupabaseSyncService(
             ALTER TABLE public.forwarded_receipts ADD COLUMN IF NOT EXISTS payment_reference TEXT DEFAULT '';
             ALTER TABLE public.forwarded_receipts ADD COLUMN IF NOT EXISTS cloud_document_url TEXT DEFAULT '';
 
+            CREATE TABLE IF NOT EXISTS public.customer_notifications (
+                id TEXT PRIMARY KEY,
+                target_customer_id TEXT DEFAULT '',
+                target_phone TEXT DEFAULT '',
+                target_email TEXT DEFAULT '',
+                audience TEXT DEFAULT 'CUSTOMER',
+                category TEXT DEFAULT 'GENERAL',
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                reference_id TEXT DEFAULT '',
+                dedup_key TEXT DEFAULT '',
+                created_at BIGINT DEFAULT 0
+            );
+            ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS target_customer_id TEXT DEFAULT '';
+            ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS target_phone TEXT DEFAULT '';
+            ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS target_email TEXT DEFAULT '';
+            ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS audience TEXT DEFAULT 'CUSTOMER';
+            ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS category TEXT DEFAULT 'GENERAL';
+            ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS title TEXT DEFAULT '';
+            ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS body TEXT DEFAULT '';
+            ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS reference_id TEXT DEFAULT '';
+            ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS dedup_key TEXT DEFAULT '';
+            ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS created_at BIGINT DEFAULT 0;
+
             -- 2. GRANTS & LEAST-PRIVILEGE ROW LEVEL SECURITY (RLS) POLICIES
             GRANT USAGE ON SCHEMA public TO anon, authenticated;
             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.products TO anon, authenticated;
@@ -1347,6 +1385,7 @@ class SupabaseSyncService(
             GRANT SELECT, INSERT, UPDATE ON TABLE public.pre_orders TO anon, authenticated;
             GRANT SELECT, INSERT, UPDATE ON TABLE public.store_profile TO anon, authenticated;
             GRANT SELECT, INSERT, UPDATE ON TABLE public.forwarded_receipts TO anon, authenticated;
+            GRANT SELECT, INSERT, UPDATE ON TABLE public.customer_notifications TO anon, authenticated;
             GRANT SELECT ON TABLE public.paystack_transactions TO anon, authenticated;
             GRANT INSERT, SELECT ON TABLE public.app_security_telemetry TO anon, authenticated;
 
@@ -1408,6 +1447,27 @@ class SupabaseSyncService(
             DROP POLICY IF EXISTS "Telemetry Insert Only" ON public.app_security_telemetry;
             CREATE POLICY "Telemetry Read & Insert" ON public.app_security_telemetry FOR SELECT TO anon, authenticated USING (true);
             CREATE POLICY "Telemetry Insert Only" ON public.app_security_telemetry FOR INSERT TO anon, authenticated WITH CHECK (true);
+
+            ALTER TABLE public.customer_notifications ENABLE ROW LEVEL SECURITY;
+            DROP POLICY IF EXISTS "CustomerNotifications Read Access" ON public.customer_notifications;
+            DROP POLICY IF EXISTS "CustomerNotifications Insert Access" ON public.customer_notifications;
+            DROP POLICY IF EXISTS "CustomerNotifications Update Access" ON public.customer_notifications;
+            CREATE POLICY "CustomerNotifications Read Access" ON public.customer_notifications FOR SELECT TO anon, authenticated USING (true);
+            CREATE POLICY "CustomerNotifications Insert Access" ON public.customer_notifications FOR INSERT TO anon, authenticated WITH CHECK (true);
+            CREATE POLICY "CustomerNotifications Update Access" ON public.customer_notifications FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
+
+            DO $$
+            BEGIN
+                ALTER PUBLICATION supabase_realtime ADD TABLE public.customer_notifications;
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END $$;
+            DO $$
+            BEGIN
+                ALTER PUBLICATION supabase_realtime ADD TABLE public.orders;
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END $$;
 
             -- 3. SUPABASE STORAGE BUCKETS INITIALIZATION
             INSERT INTO storage.buckets (id, name, public) 
@@ -1696,7 +1756,7 @@ class SupabaseSyncService(
             var offset = 0
             var useOrder = true
 
-            while (offset < 5000) {
+            while (offset < 100_000) {
                 val orderParam = if (useOrder) "&order=created_at.desc.nullslast" else ""
                 val request = Request.Builder()
                     .url("$baseUrl/rest/v1/customers?select=*$orderParam&limit=$pageSize&offset=$offset")
@@ -2023,7 +2083,7 @@ class SupabaseSyncService(
             var offset = 0
             var useOrder = true
 
-            while (offset < 5000) {
+            while (offset < 100_000) {
                 val orderParam = if (useOrder) "&order=created_at.desc.nullslast" else ""
                 val url = "$baseUrl/rest/v1/orders?select=*$orderParam&limit=$pageSize&offset=$offset"
                 val request = Request.Builder()
@@ -3507,5 +3567,173 @@ class SupabaseSyncService(
             Log.e("SupabaseSyncService", "syncForwardedReceiptsWithCloud failed", e)
             Result.failure(e)
         }
+    }
+
+    private fun pushDtoToJson(item: SupabasePushNotificationDto, isSnakeCase: Boolean): JSONObject {
+        return JSONObject().apply {
+            put("id", item.id)
+            put(if (isSnakeCase) "target_customer_id" else "targetCustomerId", item.targetCustomerId)
+            put(if (isSnakeCase) "target_phone" else "targetPhone", item.targetPhone)
+            put(if (isSnakeCase) "target_email" else "targetEmail", item.targetEmail)
+            put("audience", item.audience)
+            put("category", item.category)
+            put("title", item.title)
+            put("body", item.body)
+            put(if (isSnakeCase) "reference_id" else "referenceId", item.referenceId)
+            put(if (isSnakeCase) "dedup_key" else "dedupKey", item.dedupKey)
+            put(if (isSnakeCase) "created_at" else "createdAt", item.createdAt)
+        }
+    }
+
+    private fun parsePushDtoJson(obj: JSONObject, isSnakeCase: Boolean): SupabasePushNotificationDto? {
+        val id = obj.optString("id", "").trim()
+        val title = obj.optString("title", "").trim()
+        if (title.isBlank()) return null
+        val createdKey = if (isSnakeCase) "created_at" else "createdAt"
+        val created = obj.optLong(createdKey, 0L).takeIf { it > 0L }
+            ?: obj.optString(createdKey, "").toLongOrNull()
+            ?: System.currentTimeMillis()
+        return SupabasePushNotificationDto(
+            id = id.ifBlank { "push_${title.hashCode()}_$created" },
+            targetCustomerId = obj.optString(if (isSnakeCase) "target_customer_id" else "targetCustomerId", ""),
+            targetPhone = obj.optString(if (isSnakeCase) "target_phone" else "targetPhone", ""),
+            targetEmail = obj.optString(if (isSnakeCase) "target_email" else "targetEmail", ""),
+            audience = obj.optString("audience", "ALL"),
+            category = obj.optString("category", "GENERAL"),
+            title = title,
+            body = obj.optString("body", ""),
+            referenceId = obj.optString(if (isSnakeCase) "reference_id" else "referenceId", ""),
+            dedupKey = obj.optString(if (isSnakeCase) "dedup_key" else "dedupKey", ""),
+            createdAt = created
+        )
+    }
+
+    suspend fun pushNotificationToCloud(notification: SupabasePushNotificationDto): Result<Boolean> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) {
+            return@withContext Result.failure(Exception(validationErr))
+        }
+        val baseUrl = cleanUrl(config.url)
+        var anySuccess = false
+
+        // 1. Primary: Insert into Postgres public.customer_notifications (triggers Supabase Realtime postgres_changes)
+        try {
+            val rowJson = pushDtoToJson(notification, isSnakeCase = true).toString()
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/customer_notifications?on_conflict=id")
+                .addSupabaseAuthHeaders()
+                .header("Content-Type", "application/json")
+                .header("Prefer", "resolution=merge-duplicates,return=minimal")
+                .post(rowJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful || resp.code in 200..204) {
+                    anySuccess = true
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("SupabaseSyncService", "customer_notifications insert fallback: ${e.message}")
+        }
+
+        // 2. Mirror: Append to system/customer_notifications_feed.json in Supabase Storage
+        try {
+            val existing = fetchStoragePushFeed(baseUrl).getOrDefault(emptyList())
+            val merged = (listOf(notification) + existing.filterNot {
+                it.id == notification.id || (notification.dedupKey.isNotBlank() && it.dedupKey == notification.dedupKey)
+            }).sortedByDescending { it.createdAt }.take(100)
+            val arr = JSONArray()
+            merged.forEach { arr.put(pushDtoToJson(it, isSnakeCase = false)) }
+            val bytes = arr.toString().toByteArray(Charsets.UTF_8)
+            val mediaType = "application/json".toMediaType()
+            for (bucket in listOf("product-media", "shop-receipts")) {
+                try {
+                    val req = Request.Builder()
+                        .url("$baseUrl/storage/v1/object/$bucket/system/customer_notifications_feed.json")
+                        .addSupabaseAuthHeaders()
+                        .header("Content-Type", "application/json")
+                        .header("x-upsert", "true")
+                        .post(bytes.toRequestBody(mediaType))
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful || resp.code in 200..201) {
+                            anySuccess = true
+                        }
+                    }
+                    if (anySuccess) break
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        Result.success(anySuccess)
+    }
+
+    private fun fetchStoragePushFeed(baseUrl: String): Result<List<SupabasePushNotificationDto>> {
+        val ts = System.currentTimeMillis()
+        val objectPath = "system/customer_notifications_feed.json"
+        val candidates = listOf(
+            "$baseUrl/storage/v1/object/public/product-media/$objectPath?t=$ts" to false,
+            "$baseUrl/storage/v1/object/public/shop-receipts/$objectPath?t=$ts" to false,
+            "$baseUrl/storage/v1/object/product-media/$objectPath?t=$ts" to true,
+            "$baseUrl/storage/v1/object/shop-receipts/$objectPath?t=$ts" to true
+        )
+        for ((url, useAuth) in candidates) {
+            try {
+                val rb = Request.Builder().url(url).get()
+                if (useAuth) rb.addSupabaseAuthHeaders()
+                client.newCall(rb.build()).execute().use { resp ->
+                    val body = resp.body?.string()?.trim().orEmpty()
+                    if (resp.isSuccessful && body.startsWith("[")) {
+                        val arr = JSONArray(body)
+                        val list = (0 until arr.length()).mapNotNull { i ->
+                            parsePushDtoJson(arr.optJSONObject(i) ?: return@mapNotNull null, isSnakeCase = false)
+                        }
+                        return Result.success(list)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return Result.success(emptyList())
+    }
+
+    suspend fun fetchNotificationsFromCloud(sinceMillis: Long = 0L): Result<List<SupabasePushNotificationDto>> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) {
+            return@withContext Result.failure(Exception(validationErr))
+        }
+        val baseUrl = cleanUrl(config.url)
+        val mergedById = linkedMapOf<String, SupabasePushNotificationDto>()
+
+        // 1. Primary: Read from public.customer_notifications
+        try {
+            val sinceFilter = if (sinceMillis > 0L) "&created_at=gte.$sinceMillis" else ""
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/customer_notifications?select=*&order=created_at.desc&limit=100$sinceFilter")
+                .addSupabaseAuthHeaders()
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string()?.trim().orEmpty()
+                if (resp.isSuccessful && body.startsWith("[")) {
+                    val arr = JSONArray(body)
+                    for (i in 0 until arr.length()) {
+                        val item = parsePushDtoJson(arr.optJSONObject(i) ?: continue, isSnakeCase = true) ?: continue
+                        mergedById[item.id] = item
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        // 2. Fallback/Mirror: Read from Storage JSON feed
+        fetchStoragePushFeed(baseUrl).getOrDefault(emptyList()).forEach { item ->
+            if (sinceMillis <= 0L || item.createdAt >= sinceMillis) {
+                mergedById.putIfAbsent(item.id, item)
+            }
+        }
+
+        Result.success(mergedById.values.sortedByDescending { it.createdAt })
     }
 }

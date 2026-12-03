@@ -20,6 +20,16 @@ data class PaystackInitResult(
     val message: String = ""
 )
 
+data class PaystackOneTimeAccountResult(
+    val success: Boolean,
+    val accountNumber: String = "",
+    val bankName: String = "",
+    val accountName: String = "",
+    val reference: String = "",
+    val expiresAt: String = "",
+    val message: String = ""
+)
+
 data class PaystackVerifyResult(
     val success: Boolean,
     val status: String = "",
@@ -495,6 +505,97 @@ class PaystackGatewayService {
                 success = false,
                 reference = ref,
                 message = "Network timeout reaching Paystack Edge Function: ${e.message ?: "Check internet connection"}"
+            )
+        }
+    }
+
+    suspend fun generateOneTimePickupAccount(
+        supabaseUrl: String,
+        supabaseAnonKey: String,
+        overrideEdgeBaseUrl: String,
+        parentOrderId: String,
+        batchOrderId: String,
+        amountNaira: Double,
+        customerName: String,
+        customerPhone: String,
+        supportEmail: String
+    ): PaystackOneTimeAccountResult = withContext(Dispatchers.IO) {
+        if (amountNaira <= 0.0) {
+            return@withContext PaystackOneTimeAccountResult(false, message = "Batch amount must be greater than ₦0.")
+        }
+        val edgeBase = resolveEdgeBaseUrl(supabaseUrl, overrideEdgeBaseUrl)
+        if (edgeBase.isBlank() || supabaseAnonKey.isBlank()) {
+            return@withContext PaystackOneTimeAccountResult(
+                success = false,
+                message = "Connect Supabase Cloud URL & Anon Key and deploy 'paystack-init' first to issue a live Paystack one-time account."
+            )
+        }
+        val ref = generatePaystackReference(batchOrderId)
+        val amountKobo = (amountNaira * 100.0).toLong().coerceAtLeast(100L)
+        val safeEmail = buildCustomerReceiptEmail(customerPhone, supportEmail, ref)
+        val initUrl = "$edgeBase/paystack-init"
+        if (!AppDefenseManager.isTrustedHttpsUrl(initUrl)) {
+            return@withContext PaystackOneTimeAccountResult(false, message = "Paystack endpoint must use strict HTTPS.")
+        }
+
+        val payload = JSONObject().apply {
+            put("action", "bank_transfer_one_time")
+            put("order_id", parentOrderId)
+            put("batch_order_id", batchOrderId)
+            put("reference", ref)
+            put("amount", amountKobo)
+            put("email", safeEmail)
+            put("customer_name", AppDefenseManager.sanitizeTextInput(customerName, 80))
+            put("customer_phone", AppDefenseManager.sanitizeTextInput(customerPhone, 32))
+            put("metadata", JSONObject().apply {
+                put("order_id", parentOrderId)
+                put("batch_order_id", batchOrderId)
+                put("customer_name", AppDefenseManager.sanitizeTextInput(customerName, 80))
+                put("customer_phone", AppDefenseManager.sanitizeTextInput(customerPhone, 32))
+                put("store_brand", "Odiya")
+            })
+        }
+
+        try {
+            val req = Request.Builder()
+                .url(initUrl)
+                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
+                .header("apikey", supabaseAnonKey.trim())
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                val dataObj = json.optJSONObject("data") ?: JSONObject()
+                val acctNum = dataObj.optString("account_number").trim()
+                val bankName = dataObj.optString("bank_name").ifBlank {
+                    dataObj.optJSONObject("bank")?.optString("name").orEmpty()
+                }.ifBlank { "Paystack Bank Transfer" }
+                val acctName = dataObj.optString("account_name").ifBlank { "ODIYA PICKUP ($batchOrderId)" }
+                val returnedRef = dataObj.optString("reference").ifBlank { ref }
+                val expiresAt = dataObj.optString("account_expires_at").trim()
+                if (!resp.isSuccessful || !json.optBoolean("status", false) || acctNum.isBlank()) {
+                    val msg = json.optString("message").ifBlank {
+                        "Paystack one-time transfer account unavailable right now (HTTP ${resp.code})."
+                    }
+                    return@withContext PaystackOneTimeAccountResult(false, reference = returnedRef, message = msg)
+                }
+                PaystackOneTimeAccountResult(
+                    success = true,
+                    accountNumber = acctNum,
+                    bankName = bankName,
+                    accountName = acctName,
+                    reference = returnedRef,
+                    expiresAt = expiresAt,
+                    message = "One-time Paystack account $acctNum ($bankName) ready for $batchOrderId."
+                )
+            }
+        } catch (e: Exception) {
+            PaystackOneTimeAccountResult(
+                success = false,
+                reference = ref,
+                message = "Network error generating Paystack one-time account: ${e.message ?: "Retry"}"
             )
         }
     }

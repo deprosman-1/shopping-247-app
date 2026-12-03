@@ -77,6 +77,7 @@ import com.example.data.model.AdminBargainConfig
 import com.example.data.model.CartItem
 import com.example.ui.components.DualAxisScrollContainer
 import com.example.util.ProductImageHelper
+import com.example.util.StoreCurrency
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -90,6 +91,7 @@ fun CartScreen(
     val subtotal by viewModel.cartSubtotal.collectAsState()
     val isWideDualAxisMode by viewModel.isWideDualAxisMode.collectAsState()
     val flatShippingConfig by viewModel.flatShippingFeeConfig.collectAsState()
+    val selectedCurrency by viewModel.selectedCurrency.collectAsState()
     val deliveryFee = when {
         cartItems.isEmpty() -> 0.0
         flatShippingConfig.isActive -> flatShippingConfig.amount
@@ -171,6 +173,14 @@ fun CartScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (selectedCurrency != StoreCurrency.NGN) {
+                                    Text(
+                                        text = "≈ ${viewModel.formatDisplayPrice(total)}",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = CyberCyan
+                                    )
+                                }
                             }
                             Button(
                                 onClick = { viewModel.navigateTo(AppScreen.CHECKOUT) },

@@ -33,6 +33,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
@@ -205,6 +207,20 @@ fun ShareAppDialog(
         }
     }
 
+    val clickableHttpShareUrl = remember(customUrl, includeCloudCreds, hasCloudCreds, savedSbUrl, savedSbKey, effectiveLatestCode, effectiveLatestName) {
+        val httpBase = com.example.util.WebPortalExporter.normalizePortalUrl(customUrl)
+            .takeIf { it.isNotBlank() && !com.example.util.WebPortalExporter.isDirectApkReleaseUrl(it) }
+            ?: DEPROS_DOWNLOAD_URL
+        com.example.util.WebPortalExporter.buildVersionedShareUrl(
+            baseUrl = httpBase,
+            sbUrl = savedSbUrl,
+            sbKey = savedSbKey,
+            includeCloudCreds = includeCloudCreds && hasCloudCreds,
+            versionCode = effectiveLatestCode,
+            versionName = effectiveLatestName
+        )
+    }
+
     val activeShareUrl = remember(rawShareUrl, includeCloudCreds, hasCloudCreds, savedSbUrl, savedSbKey, linkMode, effectiveLatestCode, effectiveLatestName) {
         val isDirectApkLink = com.example.util.WebPortalExporter.isDirectApkReleaseUrl(rawShareUrl)
         if (linkMode == 1 || !rawShareUrl.startsWith("http", ignoreCase = true) || isDirectApkLink) {
@@ -221,24 +237,22 @@ fun ShareAppDialog(
         }
     }
 
-    val shareTextPayload = remember(activeShareUrl, directConnectUrl, linkMode, storeProfile, effectiveVersionBadge) {
-        val isLiveWeb = activeShareUrl.startsWith("http", ignoreCase = true)
+    val shareTextPayload = remember(activeShareUrl, clickableHttpShareUrl, directConnectUrl, linkMode, storeProfile, effectiveVersionBadge) {
+        val primaryOpenUrl = if (activeShareUrl.startsWith("http", ignoreCase = true)) activeShareUrl else clickableHttpShareUrl
         buildString {
             append("🛍️ ${storeName.uppercase()} ($effectiveVersionBadge)\n${storeProfile.tagline}\n")
             val allPhones = listOf(storeProfile.phoneNumber, storeProfile.secondaryPhoneNumber).filter { it.isNotBlank() }.joinToString(" / ")
             if (allPhones.isNotBlank()) append("📞 Phone: $allPhones\n")
             if (storeProfile.storeAddress.isNotBlank()) append("📍 Address: ${storeProfile.storeAddress}\n")
             append("\n")
-            if (isLiveWeb) {
-                append("📲 Open $storeName App or Web Storefront ($effectiveVersionBadge):\n$activeShareUrl\n\n")
-            }
+            append("🔗 Tap once to open $storeName App ($effectiveVersionBadge):\n$primaryOpenUrl\n\n")
             if (directConnectUrl.contains("sb_url=")) {
-                append("🔗 Direct App Sync Link (for installed APK):\n$directConnectUrl\n\n")
+                append("⚡ Installed APK Direct Sync Link:\n$directConnectUrl\n\n")
             }
             append("📱 ALREADY HAVE $storeName INSTALLED?\n")
-            append("Tap the link above to open the app automatically — or copy this message and paste it into: $storeName → Account → Link Now!\n\n")
+            append("Tap the link above to open the app in 1 click — or copy this message and paste it into: $storeName → Account → Link Now!\n\n")
             append("📦 NEW CUSTOMER?\n")
-            append("Tap the link above to browse live or download the latest official Android APK ($effectiveVersionBadge).")
+            append("Tap the link above to browse live or download the official Android APK ($effectiveVersionBadge).")
         }
     }
 
@@ -361,7 +375,110 @@ fun ShareAppDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Top 1-Click App Link Card (Always visible immediately without scrolling)
+                val topOpenableUrl = if (activeShareUrl.startsWith("http", ignoreCase = true)) activeShareUrl else clickableHttpShareUrl
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CyberCyan.copy(alpha = 0.12f),
+                    border = BorderStroke(1.5.dp, CyberCyan.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("share_one_click_link_hero_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Link,
+                                contentDescription = "One-Click App Link Icon",
+                                tint = CyberCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "1-CLICK APP LINK (SINGLE TAP TO OPEN)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                color = CyberCyan
+                            )
+                        }
+                        Text(
+                            text = topOpenableUrl,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    com.example.util.WebPortalExporter.openSingleClickLinkOrQr(context, activeShareUrl)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color.White),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1.2f)
+                                    .height(48.dp)
+                                    .testTag("share_open_link_one_click_button")
+                            ) {
+                                Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Open 1-Click", fontSize = 11.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("$storeName 1-Click Link", topOpenableUrl))
+                                    Toast.makeText(context, "🔗 1-Click App Link Copied!", Toast.LENGTH_SHORT).show()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .height(48.dp)
+                                    .testTag("share_top_copy_link_button")
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Copy", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                            Button(
+                                onClick = {
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "$storeName - 1-Click App Link")
+                                        putExtra(Intent.EXTRA_TEXT, shareTextPayload)
+                                    }
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share 1-Click App Link"))
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("share_top_share_link_button")
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Share", fontSize = 11.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // Unified QR Code + Download Links + Share Container
                 Card(
@@ -690,6 +807,13 @@ fun ShareAppDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        Icon(
+                            imageVector = Icons.Default.Link,
+                            contentDescription = "Shareable App Link",
+                            tint = CyberCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Shareable Link (Tap once to open)",
@@ -743,6 +867,13 @@ fun ShareAppDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            Icon(
+                                imageVector = Icons.Default.Link,
+                                contentDescription = "Direct App Link",
+                                tint = SuccessGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Direct App Link (Tap once to open $storeName)",
@@ -812,10 +943,11 @@ fun ShareAppDialog(
                 // BROADCAST APP INVITE TO ADMIN, CUSTOMER WHATSAPP & SOCIALS
                 Button(
                     onClick = {
+                        val broadcastUrl = if (activeShareUrl.startsWith("http", ignoreCase = true)) activeShareUrl else clickableHttpShareUrl
                         val broadcastText = "🚀 *INVITATION TO JOIN $storeName ($effectiveVersionBadge)*\n\n" +
                             "Hello friends, customers & partners! You're invited to install and use *${storeName}* ($effectiveVersionBadge) — your always-on digital store with live catalog browsing, instant pre-orders, secure offline/online payments (Paystack, OPay, Moniepoint, PalmPay, POS), and real-time delivery tracking.\n\n" +
-                            "📲 *Download & Open Portal:* $activeShareUrl\n\n" +
-                            "Tap the link above or open the app to shop anytime!"
+                            "🔗 *Tap once to Open App or Download ($effectiveVersionBadge):*\n$broadcastUrl\n\n" +
+                            "Tap the link above to open ${storeName} in 1 single click!"
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_SUBJECT, "$storeName App Invite & Summary")
