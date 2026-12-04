@@ -1174,6 +1174,12 @@ class SupabaseSyncService(
             ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_status TEXT DEFAULT 'pending';
             ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS order_items_json TEXT DEFAULT '';
             ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS stock_decremented BOOLEAN DEFAULT FALSE;
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS escrow_status TEXT DEFAULT 'NONE';
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS escrow_amount NUMERIC DEFAULT 0;
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS escrow_release_at BIGINT DEFAULT 0;
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS buyer_confirmed_delivery_at BIGINT DEFAULT 0;
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS wallet_amount_used NUMERIC DEFAULT 0;
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS saved_card_last4 TEXT DEFAULT '';
             ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS created_at BIGINT;
 
             CREATE TABLE IF NOT EXISTS public.order_items (
@@ -1376,6 +1382,76 @@ class SupabaseSyncService(
             ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS dedup_key TEXT DEFAULT '';
             ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS created_at BIGINT DEFAULT 0;
 
+            -- 1F. SAVED TOKENIZED CARDS, ESCROW LEDGER & USER WALLETS
+            CREATE TABLE IF NOT EXISTS public.saved_payment_cards (
+                id TEXT PRIMARY KEY,
+                customer_id TEXT NOT NULL,
+                customer_email TEXT NOT NULL,
+                customer_phone TEXT DEFAULT '',
+                authorization_code TEXT NOT NULL,
+                card_brand TEXT DEFAULT 'Card',
+                last4 TEXT NOT NULL,
+                exp_month TEXT DEFAULT '',
+                exp_year TEXT DEFAULT '',
+                bank_name TEXT DEFAULT '',
+                signature TEXT DEFAULT '',
+                is_default BOOLEAN DEFAULT FALSE,
+                created_at BIGINT DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_saved_cards_customer ON public.saved_payment_cards(customer_id);
+            CREATE INDEX IF NOT EXISTS idx_saved_cards_phone ON public.saved_payment_cards(customer_phone);
+
+            CREATE TABLE IF NOT EXISTS public.escrow_ledger (
+                id TEXT PRIMARY KEY,
+                order_id TEXT NOT NULL UNIQUE,
+                customer_id TEXT NOT NULL,
+                customer_phone TEXT DEFAULT '',
+                partner_id TEXT DEFAULT '',
+                partner_name TEXT DEFAULT '',
+                gross_amount NUMERIC NOT NULL DEFAULT 0,
+                platform_fee_amount NUMERIC DEFAULT 0,
+                vendor_payout_amount NUMERIC DEFAULT 0,
+                payment_reference TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'HELD',
+                held_at BIGINT DEFAULT 0,
+                release_after_at BIGINT DEFAULT 0,
+                released_at BIGINT DEFAULT 0,
+                refunded_at BIGINT DEFAULT 0,
+                note TEXT DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_escrow_status_release ON public.escrow_ledger(status, release_after_at);
+            CREATE INDEX IF NOT EXISTS idx_escrow_customer ON public.escrow_ledger(customer_id);
+
+            CREATE TABLE IF NOT EXISTS public.user_wallets (
+                customer_id TEXT PRIMARY KEY,
+                customer_email TEXT DEFAULT '',
+                customer_phone TEXT DEFAULT '',
+                balance_naira NUMERIC NOT NULL DEFAULT 0,
+                locked_escrow_naira NUMERIC NOT NULL DEFAULT 0,
+                updated_at BIGINT DEFAULT 0
+            );
+            ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS customer_email TEXT DEFAULT '';
+            ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS customer_phone TEXT DEFAULT '';
+            ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS balance_naira NUMERIC DEFAULT 0;
+            ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS locked_escrow_naira NUMERIC DEFAULT 0;
+            ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS updated_at BIGINT DEFAULT 0;
+
+            CREATE TABLE IF NOT EXISTS public.wallet_transactions (
+                id TEXT PRIMARY KEY,
+                customer_id TEXT NOT NULL,
+                order_id TEXT DEFAULT '',
+                type TEXT NOT NULL,
+                amount_naira NUMERIC NOT NULL DEFAULT 0,
+                reference TEXT DEFAULT '',
+                status TEXT DEFAULT 'COMPLETED',
+                bank_name TEXT DEFAULT '',
+                account_number TEXT DEFAULT '',
+                account_name TEXT DEFAULT '',
+                note TEXT DEFAULT '',
+                created_at BIGINT DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_wallet_tx_customer ON public.wallet_transactions(customer_id, created_at DESC);
+
             -- 2. GRANTS & LEAST-PRIVILEGE ROW LEVEL SECURITY (RLS) POLICIES
             GRANT USAGE ON SCHEMA public TO anon, authenticated;
             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.products TO anon, authenticated;
@@ -1388,6 +1464,10 @@ class SupabaseSyncService(
             GRANT SELECT, INSERT, UPDATE ON TABLE public.customer_notifications TO anon, authenticated;
             GRANT SELECT ON TABLE public.paystack_transactions TO anon, authenticated;
             GRANT INSERT, SELECT ON TABLE public.app_security_telemetry TO anon, authenticated;
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.saved_payment_cards TO anon, authenticated;
+            GRANT SELECT, INSERT, UPDATE ON TABLE public.escrow_ledger TO anon, authenticated;
+            GRANT SELECT, INSERT, UPDATE ON TABLE public.user_wallets TO anon, authenticated;
+            GRANT SELECT, INSERT, UPDATE ON TABLE public.wallet_transactions TO anon, authenticated;
 
             ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
             DROP POLICY IF EXISTS "Public Read & Sync Access on products" ON public.products;
@@ -1456,6 +1536,26 @@ class SupabaseSyncService(
             CREATE POLICY "CustomerNotifications Insert Access" ON public.customer_notifications FOR INSERT TO anon, authenticated WITH CHECK (true);
             CREATE POLICY "CustomerNotifications Update Access" ON public.customer_notifications FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
 
+            ALTER TABLE public.saved_payment_cards ENABLE ROW LEVEL SECURITY;
+            DROP POLICY IF EXISTS "SavedCards Access" ON public.saved_payment_cards;
+            CREATE POLICY "SavedCards Access" ON public.saved_payment_cards FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+            ALTER TABLE public.escrow_ledger ENABLE ROW LEVEL SECURITY;
+            DROP POLICY IF EXISTS "EscrowLedger Read Access" ON public.escrow_ledger;
+            DROP POLICY IF EXISTS "EscrowLedger Upsert Access" ON public.escrow_ledger;
+            DROP POLICY IF EXISTS "EscrowLedger Update Access" ON public.escrow_ledger;
+            CREATE POLICY "EscrowLedger Read Access" ON public.escrow_ledger FOR SELECT TO anon, authenticated USING (true);
+            CREATE POLICY "EscrowLedger Upsert Access" ON public.escrow_ledger FOR INSERT TO anon, authenticated WITH CHECK (true);
+            CREATE POLICY "EscrowLedger Update Access" ON public.escrow_ledger FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
+
+            ALTER TABLE public.user_wallets ENABLE ROW LEVEL SECURITY;
+            DROP POLICY IF EXISTS "UserWallets Access" ON public.user_wallets;
+            CREATE POLICY "UserWallets Access" ON public.user_wallets FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+            ALTER TABLE public.wallet_transactions ENABLE ROW LEVEL SECURITY;
+            DROP POLICY IF EXISTS "WalletTransactions Access" ON public.wallet_transactions;
+            CREATE POLICY "WalletTransactions Access" ON public.wallet_transactions FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
             DO $$
             BEGIN
                 ALTER PUBLICATION supabase_realtime ADD TABLE public.customer_notifications;
@@ -1465,6 +1565,18 @@ class SupabaseSyncService(
             DO $$
             BEGIN
                 ALTER PUBLICATION supabase_realtime ADD TABLE public.orders;
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END $$;
+            DO $$
+            BEGIN
+                ALTER PUBLICATION supabase_realtime ADD TABLE public.escrow_ledger;
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END $$;
+            DO $$
+            BEGIN
+                ALTER PUBLICATION supabase_realtime ADD TABLE public.user_wallets;
             EXCEPTION WHEN OTHERS THEN
                 NULL;
             END $$;
@@ -1573,6 +1685,107 @@ class SupabaseSyncService(
             $$;
 
             GRANT EXECUTE ON FUNCTION public.decrement_stock_for_paid_order(TEXT, TEXT) TO anon, authenticated, service_role;
+
+            CREATE OR REPLACE FUNCTION public.release_escrow_for_order(
+                p_order_id TEXT,
+                p_reason TEXT DEFAULT 'Buyer confirmed delivery'
+            )
+            RETURNS JSONB
+            LANGUAGE plpgsql
+            SECURITY DEFINER
+            AS $$
+            DECLARE
+                v_escrow RECORD;
+                v_now BIGINT := (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT;
+            BEGIN
+                SELECT * INTO v_escrow FROM public.escrow_ledger WHERE order_id = p_order_id FOR UPDATE;
+                IF NOT FOUND THEN RETURN jsonb_build_object('ok', false, 'reason', 'escrow_not_found'); END IF;
+                IF v_escrow.status = 'RELEASED' THEN RETURN jsonb_build_object('ok', true, 'already_released', true, 'order_id', p_order_id); END IF;
+                IF v_escrow.status = 'REFUNDED' THEN RETURN jsonb_build_object('ok', false, 'reason', 'already_refunded', 'order_id', p_order_id); END IF;
+
+                UPDATE public.escrow_ledger
+                SET status = 'RELEASED', released_at = v_now, note = COALESCE(NULLIF(p_reason, ''), 'Escrow released to merchant')
+                WHERE order_id = p_order_id;
+
+                UPDATE public.orders
+                SET escrow_status = 'RELEASED',
+                    buyer_confirmed_delivery_at = CASE WHEN buyer_confirmed_delivery_at = 0 THEN v_now ELSE buyer_confirmed_delivery_at END,
+                    status = CASE WHEN status IN ('CONFIRMED', 'VERIFIED', 'OUT_FOR_DELIVERY') THEN 'DELIVERED' ELSE status END
+                WHERE order_id = p_order_id;
+
+                UPDATE public.user_wallets
+                SET locked_escrow_naira = GREATEST(0, COALESCE(locked_escrow_naira, 0) - COALESCE(v_escrow.gross_amount, 0)),
+                    updated_at = v_now
+                WHERE customer_id = v_escrow.customer_id;
+
+                RETURN jsonb_build_object('ok', true, 'order_id', p_order_id, 'released_at', v_now);
+            END;
+            $$;
+            GRANT EXECUTE ON FUNCTION public.release_escrow_for_order(TEXT, TEXT) TO anon, authenticated, service_role;
+
+            CREATE OR REPLACE FUNCTION public.credit_wallet_refund(
+                p_customer_id TEXT,
+                p_order_id TEXT,
+                p_amount NUMERIC,
+                p_ref TEXT DEFAULT '',
+                p_note TEXT DEFAULT 'Order refund credited to wallet'
+            )
+            RETURNS JSONB
+            LANGUAGE plpgsql
+            SECURITY DEFINER
+            AS $$
+            DECLARE
+                v_now BIGINT := (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT;
+                v_tx_id TEXT := 'WTX-' || SUBSTRING(MD5(COALESCE(p_order_id, '') || COALESCE(p_ref, '') || v_now::TEXT), 1, 10);
+                v_new_balance NUMERIC;
+            BEGIN
+                IF COALESCE(p_customer_id, '') = '' OR COALESCE(p_amount, 0) <= 0 THEN
+                    RETURN jsonb_build_object('ok', false, 'reason', 'invalid_customer_or_amount');
+                END IF;
+                INSERT INTO public.user_wallets (customer_id, balance_naira, locked_escrow_naira, updated_at)
+                VALUES (p_customer_id, p_amount, 0, v_now)
+                ON CONFLICT (customer_id) DO UPDATE
+                SET balance_naira = COALESCE(public.user_wallets.balance_naira, 0) + p_amount,
+                    locked_escrow_naira = GREATEST(0, COALESCE(public.user_wallets.locked_escrow_naira, 0) - p_amount),
+                    updated_at = v_now
+                RETURNING balance_naira INTO v_new_balance;
+
+                INSERT INTO public.wallet_transactions (id, customer_id, order_id, type, amount_naira, reference, status, note, created_at)
+                VALUES (v_tx_id, p_customer_id, COALESCE(p_order_id, ''), 'REFUND_CREDIT', p_amount, COALESCE(NULLIF(p_ref, ''), v_tx_id), 'COMPLETED', COALESCE(p_note, 'Refund credit'), v_now);
+
+                UPDATE public.escrow_ledger SET status = 'REFUNDED', refunded_at = v_now WHERE order_id = p_order_id AND status IN ('HELD', 'DELIVERY_CONFIRMED', 'DISPUTED');
+                UPDATE public.orders SET escrow_status = 'REFUNDED' WHERE order_id = p_order_id;
+                RETURN jsonb_build_object('ok', true, 'customer_id', p_customer_id, 'new_balance', v_new_balance, 'tx_id', v_tx_id);
+            END;
+            $$;
+            GRANT EXECUTE ON FUNCTION public.credit_wallet_refund(TEXT, TEXT, NUMERIC, TEXT, TEXT) TO anon, authenticated, service_role;
+
+            CREATE OR REPLACE FUNCTION public.debit_wallet_for_order(
+                p_customer_id TEXT,
+                p_order_id TEXT,
+                p_amount NUMERIC,
+                p_ref TEXT DEFAULT ''
+            )
+            RETURNS JSONB
+            LANGUAGE plpgsql
+            SECURITY DEFINER
+            AS $$
+            DECLARE
+                v_wallet RECORD;
+                v_now BIGINT := (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT;
+                v_tx_id TEXT := 'WDB-' || SUBSTRING(MD5(COALESCE(p_order_id, '') || COALESCE(p_ref, '') || v_now::TEXT), 1, 10);
+            BEGIN
+                SELECT * INTO v_wallet FROM public.user_wallets WHERE customer_id = p_customer_id FOR UPDATE;
+                IF NOT FOUND OR COALESCE(v_wallet.balance_naira, 0) < COALESCE(p_amount, 0) THEN
+                    RETURN jsonb_build_object('ok', false, 'reason', 'insufficient_wallet_balance');
+                END IF;
+                UPDATE public.user_wallets SET balance_naira = COALESCE(balance_naira, 0) - p_amount, updated_at = v_now WHERE customer_id = p_customer_id;
+                INSERT INTO public.wallet_transactions (id, customer_id, order_id, type, amount_naira, reference, status, note, created_at)
+                VALUES (v_tx_id, p_customer_id, COALESCE(p_order_id, ''), 'ORDER_DEBIT', p_amount, COALESCE(NULLIF(p_ref, ''), v_tx_id), 'COMPLETED', 'Paid order using ODIYA Wallet balance', v_now);
+                RETURN jsonb_build_object('ok', true, 'tx_id', v_tx_id, 'remaining_balance', v_wallet.balance_naira - p_amount);
+            END;
+            $$;
+            GRANT EXECUTE ON FUNCTION public.debit_wallet_for_order(TEXT, TEXT, NUMERIC, TEXT) TO anon, authenticated, service_role;
 
             -- 6. FORCE POSTGREST SCHEMA CACHE RELOAD
             NOTIFY pgrst, 'reload schema';
@@ -3735,5 +3948,291 @@ class SupabaseSyncService(
         }
 
         Result.success(mergedById.values.sortedByDescending { it.createdAt })
+    }
+
+    /**
+     * Checks live Supabase `orders` + `paystack_transactions` tables to determine whether
+     * Paystack / Bank webhook / Admin has genuinely confirmed that ODIYA's account was credited.
+     * Returns Triple(isConfirmedCredited, resolvedStatusLabel, resolvedReference).
+     */
+    suspend fun verifyOrderCreditStatusInCloud(
+        orderId: String,
+        paymentReference: String
+    ): Result<Triple<Boolean, String, String>> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) {
+            return@withContext Result.failure(Exception(validationErr))
+        }
+        val baseUrl = cleanUrl(config.url)
+        try {
+            // 1. Check `paystack_transactions` by reference or order_id
+            val cleanRef = paymentReference.trim()
+            val cleanOrderId = orderId.trim()
+            if (cleanRef.isNotBlank()) {
+                val url = "$baseUrl/rest/v1/paystack_transactions?reference=eq.${java.net.URLEncoder.encode(cleanRef, "UTF-8")}&select=status,reference,channel&limit=1"
+                val req = Request.Builder().url(url).addSupabaseAuthHeaders().get().build()
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string()?.trim().orEmpty()
+                    if (resp.isSuccessful && body.startsWith("[")) {
+                        val arr = JSONArray(body)
+                        if (arr.length() > 0) {
+                            val row = arr.getJSONObject(0)
+                            val st = row.optString("status", "").lowercase()
+                            if (st == "success") {
+                                return@withContext Result.success(Triple(true, "paid", cleanRef))
+                            }
+                            if (st in setOf("failed", "reversed", "abandoned")) {
+                                return@withContext Result.success(Triple(false, st, cleanRef))
+                            }
+                        }
+                    }
+                }
+            }
+            // 2. Check `orders` table by order_id
+            if (cleanOrderId.isNotBlank()) {
+                val url = "$baseUrl/rest/v1/orders?order_id=eq.${java.net.URLEncoder.encode(cleanOrderId, "UTF-8")}&select=status,payment_status,payment_reference,verification_note&limit=1"
+                val req = Request.Builder().url(url).addSupabaseAuthHeaders().get().build()
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string()?.trim().orEmpty()
+                    if (resp.isSuccessful && body.startsWith("[")) {
+                        val arr = JSONArray(body)
+                        if (arr.length() > 0) {
+                            val row = arr.getJSONObject(0)
+                            val payStatus = row.optString("payment_status", "").lowercase()
+                            val ordStatus = row.optString("status", "").uppercase()
+                            val note = row.optString("verification_note", "")
+                            val refOut = row.optString("payment_reference", cleanRef).ifBlank { cleanRef }
+                            val isPaid = payStatus == "paid" ||
+                                ordStatus in setOf("CONFIRMED", "VERIFIED", "OUT_FOR_DELIVERY", "DELIVERED") ||
+                                note.contains("ORDER & PAYMENT CONFIRMED", ignoreCase = true) ||
+                                note.contains("ODIYA Credited", ignoreCase = true) ||
+                                note.contains("Paystack Verified", ignoreCase = true)
+                            if (isPaid) {
+                                return@withContext Result.success(Triple(true, "paid", refOut))
+                            }
+                            if (payStatus in setOf("failed", "reversed")) {
+                                return@withContext Result.success(Triple(false, payStatus, refOut))
+                            }
+                        }
+                    }
+                }
+            }
+            Result.success(Triple(false, "pending", cleanRef))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertSavedPaymentCardToCloud(card: com.example.data.model.SavedPaymentCard): Result<Boolean> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val payload = JSONObject().apply {
+                put("id", card.id)
+                put("customer_id", card.customerId)
+                put("customer_email", card.customerEmail)
+                put("customer_phone", card.customerPhone)
+                put("authorization_code", card.authorizationCode)
+                put("card_brand", card.cardBrand)
+                put("last4", card.last4)
+                put("exp_month", card.expMonth)
+                put("exp_year", card.expYear)
+                put("bank_name", card.bankName)
+                put("signature", card.signature)
+                put("is_default", card.isDefault)
+                put("created_at", card.createdAt)
+            }
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/saved_payment_cards?on_conflict=id")
+                .addSupabaseAuthHeaders()
+                .header("Content-Type", "application/json")
+                .header("Prefer", "resolution=merge-duplicates,return=minimal")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp -> Result.success(resp.isSuccessful) }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSavedPaymentCardFromCloud(cardId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/saved_payment_cards?id=eq.${java.net.URLEncoder.encode(cardId, "UTF-8")}")
+                .addSupabaseAuthHeaders()
+                .delete()
+                .build()
+            client.newCall(req).execute().use { resp -> Result.success(resp.isSuccessful) }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchSavedPaymentCardsFromCloud(customerId: String, customerPhone: String): Result<List<com.example.data.model.SavedPaymentCard>> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val filter = when {
+                customerId.isNotBlank() && customerPhone.isNotBlank() ->
+                    "or=(customer_id.eq.${java.net.URLEncoder.encode(customerId, "UTF-8")},customer_phone.eq.${java.net.URLEncoder.encode(customerPhone, "UTF-8")})&"
+                customerId.isNotBlank() ->
+                    "customer_id=eq.${java.net.URLEncoder.encode(customerId, "UTF-8")}&"
+                else -> ""
+            }
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/saved_payment_cards?${filter}select=*&order=created_at.desc&limit=20")
+                .addSupabaseAuthHeaders()
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string()?.trim().orEmpty()
+                if (!resp.isSuccessful || !body.startsWith("[")) return@withContext Result.success(emptyList())
+                val arr = JSONArray(body)
+                val list = (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val code = o.optString("authorization_code", "")
+                    val l4 = o.optString("last4", "")
+                    if (code.isBlank() || l4.isBlank()) return@mapNotNull null
+                    com.example.data.model.SavedPaymentCard(
+                        id = o.optString("id"),
+                        customerId = o.optString("customer_id"),
+                        customerEmail = o.optString("customer_email"),
+                        customerPhone = o.optString("customer_phone"),
+                        authorizationCode = code,
+                        cardBrand = o.optString("card_brand", "Card"),
+                        last4 = l4,
+                        expMonth = o.optString("exp_month", ""),
+                        expYear = o.optString("exp_year", ""),
+                        bankName = o.optString("bank_name", ""),
+                        signature = o.optString("signature", ""),
+                        isDefault = o.optBoolean("is_default", false),
+                        createdAt = o.optLong("created_at", System.currentTimeMillis())
+                    )
+                }
+                Result.success(list)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertEscrowEntryToCloud(entry: com.example.data.model.EscrowLedgerEntry): Result<Boolean> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val payload = JSONObject().apply {
+                put("id", entry.id)
+                put("order_id", entry.orderId)
+                put("customer_id", entry.customerId)
+                put("customer_phone", entry.customerPhone)
+                put("partner_id", entry.partnerId)
+                put("partner_name", entry.partnerName)
+                put("gross_amount", entry.grossAmount)
+                put("platform_fee_amount", entry.platformFeeAmount)
+                put("vendor_payout_amount", entry.vendorPayoutAmount)
+                put("payment_reference", entry.paymentReference)
+                put("status", entry.status.name)
+                put("held_at", entry.heldAt)
+                put("release_after_at", entry.releaseAfterAt)
+                put("released_at", entry.releasedAt)
+                put("refunded_at", entry.refundedAt)
+                put("note", entry.note)
+            }
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/escrow_ledger?on_conflict=order_id")
+                .addSupabaseAuthHeaders()
+                .header("Content-Type", "application/json")
+                .header("Prefer", "resolution=merge-duplicates,return=minimal")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp -> Result.success(resp.isSuccessful) }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun callSupabaseRpc(fnName: String, params: JSONObject): Result<JSONObject> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/rpc/$fnName")
+                .addSupabaseAuthHeaders()
+                .header("Content-Type", "application/json")
+                .post(params.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string()?.trim().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(Exception("RPC $fnName HTTP ${resp.code}: $raw"))
+                }
+                val json = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                Result.success(json)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncWalletStateToCloud(
+        wallet: com.example.data.model.UserWallet,
+        latestTx: com.example.data.model.WalletTransaction? = null
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val wPayload = JSONObject().apply {
+                put("customer_id", wallet.customerId)
+                put("customer_email", wallet.customerEmail)
+                put("customer_phone", wallet.customerPhone)
+                put("balance_naira", wallet.balanceNaira)
+                put("locked_escrow_naira", wallet.lockedEscrowNaira)
+                put("updated_at", wallet.updatedAt)
+            }
+            val wReq = Request.Builder()
+                .url("$baseUrl/rest/v1/user_wallets?on_conflict=customer_id")
+                .addSupabaseAuthHeaders()
+                .header("Content-Type", "application/json")
+                .header("Prefer", "resolution=merge-duplicates,return=minimal")
+                .post(wPayload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(wReq).execute().close()
+
+            if (latestTx != null) {
+                val txPayload = JSONObject().apply {
+                    put("id", latestTx.id)
+                    put("customer_id", latestTx.customerId)
+                    put("order_id", latestTx.orderId)
+                    put("type", latestTx.type.name)
+                    put("amount_naira", latestTx.amountNaira)
+                    put("reference", latestTx.reference)
+                    put("status", latestTx.status)
+                    put("bank_name", latestTx.bankName)
+                    put("account_number", latestTx.accountNumber)
+                    put("account_name", latestTx.accountName)
+                    put("note", latestTx.note)
+                    put("created_at", latestTx.createdAt)
+                }
+                val txReq = Request.Builder()
+                    .url("$baseUrl/rest/v1/wallet_transactions?on_conflict=id")
+                    .addSupabaseAuthHeaders()
+                    .header("Content-Type", "application/json")
+                    .header("Prefer", "resolution=merge-duplicates,return=minimal")
+                    .post(txPayload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                client.newCall(txReq).execute().close()
+            }
+            Result.success(true)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 }

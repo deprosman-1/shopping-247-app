@@ -271,8 +271,10 @@ Deno.serve(async (req: Request) => {
       await supabase.from("paystack_transactions").upsert(baseWebhookRow, { onConflict: "reference" });
     }
 
+    const nowMs = Date.now();
     if (eventName === "charge.success" && orderId && purpose !== "PARTNER_HOSTING_FEE") {
-      const nowMs = Date.now();
+      const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+      const releaseAt = nowMs + sevenDaysMs;
       const { data: existingOrder } = await supabase
         .from("orders")
         .select("customer_id, status_updates_json, total_amount, payment_status, status, customer_name, customer_phone, stock_decremented")
@@ -300,7 +302,7 @@ Deno.serve(async (req: Request) => {
       const splitTag = partnerNetKobo > 0
         ? ` • Split: ODIYA ₦${Math.round(odiyaShareKobo / 100).toLocaleString("en-NG")} / Partner ₦${Math.round(partnerNetKobo / 100).toLocaleString("en-NG")}`
         : "";
-      const note = `Paystack webhook verified (${channel}) • ₦${amountNaira.toLocaleString("en-NG")} • Ref ${reference}${splitTag}`;
+      const note = `ORDER & PAYMENT CONFIRMED — Paystack webhook (${channel}) • ₦${amountNaira.toLocaleString("en-NG")} • Ref ${reference}${splitTag} • Held in Escrow`;
       const newEntry = `CONFIRMED|${nowMs}|${note}`;
       const nextUpdates = existingUpdates
         ? (existingUpdates.includes(reference) ? existingUpdates : `${existingUpdates};${newEntry}`)
@@ -314,6 +316,9 @@ Deno.serve(async (req: Request) => {
         payment_tier: "paystack",
         payment_provider: "paystack",
         payment_status: "paid",
+        escrow_status: "HELD",
+        escrow_amount: amountNaira,
+        escrow_release_at: releaseAt,
       };
       const { error: orderUpdateErr } = await supabase
         .from("orders")
@@ -321,7 +326,7 @@ Deno.serve(async (req: Request) => {
         .eq("order_id", orderId);
 
       if (orderUpdateErr) {
-        // Fallback for older DB schema before payment_tier/payment_status columns are applied
+        // Fallback for older DB schema before payment_tier/payment_status/escrow columns are applied
         await supabase
           .from("orders")
           .update({
@@ -331,6 +336,63 @@ Deno.serve(async (req: Request) => {
             status_updates_json: nextUpdates,
           })
           .eq("order_id", orderId);
+      }
+
+      const custId = String(existingOrder?.customer_id ?? data?.metadata?.customer_id ?? "");
+      const custName = String(existingOrder?.customer_name ?? data?.metadata?.customer_name ?? "Customer");
+      const custPhone = String(existingOrder?.customer_phone ?? data?.metadata?.customer_phone ?? "");
+
+      // Save reusable tokenized card authorization (no PAN/CVV stored)
+      const auth = data?.authorization;
+      if (data?.metadata?.save_card !== false && channel === "card" && auth?.reusable && auth?.authorization_code && auth?.last4) {
+        try {
+          const sig = String(auth.signature ?? auth.authorization_code);
+          const cardId = `CARD-${sig.replace(/[^A-Za-z0-9]/g, "").slice(0, 14)}`;
+          await supabase.from("saved_payment_cards").upsert(
+            {
+              id: cardId,
+              customer_id: custId || custPhone || txCustomerEmail,
+              customer_email: txCustomerEmail,
+              customer_phone: custPhone,
+              authorization_code: String(auth.authorization_code),
+              card_brand: String(auth.brand ?? auth.card_type ?? "Card").trim(),
+              last4: String(auth.last4).slice(-4),
+              exp_month: String(auth.exp_month ?? ""),
+              exp_year: String(auth.exp_year ?? ""),
+              bank_name: String(auth.bank ?? ""),
+              signature: String(auth.signature ?? ""),
+              created_at: nowMs,
+            },
+            { onConflict: "id" },
+          );
+        } catch {
+          // Non-fatal saved card upsert error
+        }
+      }
+
+      // Lock verified funds in Escrow Ledger until buyer confirms delivery or return window expires
+      try {
+        await supabase.from("escrow_ledger").upsert(
+          {
+            id: `ESC-${orderId}`,
+            order_id: orderId,
+            customer_id: custId || custPhone || "guest",
+            customer_phone: custPhone,
+            partner_id: partnerId,
+            partner_name: partnerName,
+            gross_amount: amountNaira,
+            platform_fee_amount: odiyaShareKobo / 100,
+            vendor_payout_amount: partnerNetKobo > 0 ? partnerNetKobo / 100 : amountNaira,
+            payment_reference: reference,
+            status: "HELD",
+            held_at: nowMs,
+            release_after_at: releaseAt,
+            note: "Funds locked in ODIYA Escrow via webhook until delivery confirmation",
+          },
+          { onConflict: "order_id" },
+        );
+      } catch {
+        // Non-fatal escrow upsert error
       }
 
       // Atomically decrement product stock once for this order
@@ -344,9 +406,6 @@ Deno.serve(async (req: Request) => {
       }
 
       if (!alreadyPaid) {
-        const custId = String(existingOrder?.customer_id ?? data?.metadata?.customer_id ?? "");
-        const custName = String(existingOrder?.customer_name ?? data?.metadata?.customer_name ?? "Customer");
-        const custPhone = String(existingOrder?.customer_phone ?? data?.metadata?.customer_phone ?? "");
         const adminPhone = Deno.env.get("ADMIN_WHATSAPP_NUMBER")?.trim() || "";
         const formattedAmt = `₦${Math.round(amountNaira).toLocaleString("en-NG")}`;
 
@@ -359,13 +418,13 @@ Deno.serve(async (req: Request) => {
             audience: "CUSTOMER",
             category: "PAYMENT",
             title: `ORDER & PAYMENT CONFIRMED (${orderId})`,
-            body: `Hi ${custName}, your Paystack payment of ${formattedAmt} (${channel}) is confirmed! Ref: ${reference}.`,
+            body: `Hi ${custName}, ODIYA account credited ${formattedAmt} (${channel})! Funds held safely in Escrow until you confirm delivery. Ref: ${reference}.`,
             referenceId: orderId,
             dedupKey: `pay_ok_${orderId}`,
           }),
           notifyWithWhatsAppAndSmsFallback(
             custPhone,
-            `ODIYA: Hi ${custName}, your payment of ${formattedAmt} for Order ${orderId} (Ref: ${reference}) is confirmed! Your items are being prepared for dispatch.`,
+            `ODIYA: Hi ${custName}, your payment of ${formattedAmt} for Order ${orderId} (Ref: ${reference}) is confirmed and held in Escrow until delivery!`,
           ),
           adminPhone
             ? notifyWithWhatsAppAndSmsFallback(
@@ -390,8 +449,8 @@ Deno.serve(async (req: Request) => {
           targetEmail: txCustomerEmail,
           audience: "CUSTOMER",
           category: "PAYMENT",
-          title: `Payment Attempt Pending (${orderId})`,
-          body: `Paystack payment attempt (${channel}) did not complete. Tap to retry or pay via OPay/Moniepoint Transfer.`,
+          title: `Payment Attempt Failed / Pending (${orderId})`,
+          body: `ODIYA account not credited yet (${channel}). Tap to retry or use OPay/Moniepoint Transfer.`,
           referenceId: orderId,
           dedupKey: `pay_fail_${orderId}_${reference}`,
         });

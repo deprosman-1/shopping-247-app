@@ -30,13 +30,33 @@ data class PaystackOneTimeAccountResult(
     val message: String = ""
 )
 
+data class PaystackAuthorizationToken(
+    val authorizationCode: String = "",
+    val cardBrand: String = "",
+    val last4: String = "",
+    val expMonth: String = "",
+    val expYear: String = "",
+    val bankName: String = "",
+    val signature: String = "",
+    val reusable: Boolean = false
+)
+
 data class PaystackVerifyResult(
     val success: Boolean,
     val status: String = "",
     val amountNaira: Double = 0.0,
     val reference: String = "",
     val channel: String = "",
-    val message: String = ""
+    val message: String = "",
+    val customerEmail: String = "",
+    val authorizationToken: PaystackAuthorizationToken? = null
+)
+
+data class EscrowActionResult(
+    val success: Boolean,
+    val message: String = "",
+    val reference: String = "",
+    val remainingBalance: Double? = null
 )
 
 data class PaystackCheckoutUiState(
@@ -642,13 +662,33 @@ class PaystackGatewayService {
                             val amountKobo = dataObj.optDouble("amount", 0.0)
                             val channel = dataObj.optString("channel", "paystack")
                             if (status == "success") {
+                                val authObj = dataObj.optJSONObject("authorization")
+                                val custEmail = dataObj.optJSONObject("customer")?.optString("email", "").orEmpty()
+                                val token = if (authObj != null &&
+                                    authObj.optBoolean("reusable", false) &&
+                                    authObj.optString("authorization_code", "").isNotBlank() &&
+                                    authObj.optString("last4", "").isNotBlank()
+                                ) {
+                                    PaystackAuthorizationToken(
+                                        authorizationCode = authObj.optString("authorization_code"),
+                                        cardBrand = authObj.optString("brand").ifBlank { authObj.optString("card_type", "Card") }.trim(),
+                                        last4 = authObj.optString("last4").takeLast(4),
+                                        expMonth = authObj.optString("exp_month"),
+                                        expYear = authObj.optString("exp_year"),
+                                        bankName = authObj.optString("bank"),
+                                        signature = authObj.optString("signature"),
+                                        reusable = true
+                                    )
+                                } else null
                                 return@withContext PaystackVerifyResult(
                                     success = true,
                                     status = "success",
                                     amountNaira = amountKobo / 100.0,
                                     reference = cleanRef,
                                     channel = channel,
-                                    message = "Paystack payment verified ($channel)!"
+                                    message = "Paystack payment verified ($channel)!",
+                                    customerEmail = custEmail,
+                                    authorizationToken = token
                                 )
                             }
                             if (status.isNotBlank()) {
@@ -801,6 +841,154 @@ class PaystackGatewayService {
                 success = false,
                 message = "Could not reach paystack-subaccount Edge Function: ${e.message ?: "Network error"}"
             )
+        }
+    }
+
+    suspend fun chargeSavedCardAuthorization(
+        supabaseUrl: String,
+        supabaseAnonKey: String,
+        overrideEdgeBaseUrl: String,
+        orderId: String,
+        authorizationCode: String,
+        customerId: String,
+        customerEmail: String,
+        customerName: String,
+        customerPhone: String,
+        amountNaira: Double,
+        reference: String
+    ): PaystackVerifyResult = withContext(Dispatchers.IO) {
+        val edgeBase = resolveEdgeBaseUrl(supabaseUrl, overrideEdgeBaseUrl)
+        if (edgeBase.isBlank() || supabaseAnonKey.isBlank()) {
+            return@withContext PaystackVerifyResult(
+                success = false,
+                status = "config_missing",
+                reference = reference,
+                channel = "card",
+                message = "Supabase connection required to charge saved card via Paystack."
+            )
+        }
+        val endpoint = "$edgeBase/paystack-init"
+        if (!AppDefenseManager.isTrustedHttpsUrl(endpoint)) {
+            return@withContext PaystackVerifyResult(false, status = "error", reference = reference, message = "Endpoint must use HTTPS.")
+        }
+        val amountKobo = Math.round(amountNaira * 100.0).coerceAtLeast(100L)
+        val safeEmail = customerEmail.takeIf { it.contains("@") }
+            ?: formatOdiyaCustomerEmail(customerPhone, reference)
+        val payload = JSONObject().apply {
+            put("action", "charge_authorization")
+            put("authorization_code", authorizationCode.trim())
+            put("order_id", orderId)
+            put("customer_id", customerId)
+            put("email", safeEmail)
+            put("amount", amountKobo)
+            put("reference", reference)
+            put("customer_name", customerName)
+            put("customer_phone", customerPhone)
+            put("metadata", JSONObject().apply {
+                put("order_id", orderId)
+                put("customer_id", customerId)
+                put("customer_name", customerName)
+                put("customer_phone", customerPhone)
+                put("customer_email", safeEmail)
+                put("payment_mode", "SAVED_CARD_ONE_CLICK")
+            })
+        }
+        try {
+            val req = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
+                .header("apikey", supabaseAnonKey.trim())
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                val dataObj = json.optJSONObject("data") ?: JSONObject()
+                val st = dataObj.optString("status", "").lowercase()
+                val retRef = dataObj.optString("reference", reference).ifBlank { reference }
+                if (resp.isSuccessful && json.optBoolean("status", false) && st == "success") {
+                    return@withContext PaystackVerifyResult(
+                        success = true,
+                        status = "success",
+                        amountNaira = amountNaira,
+                        reference = retRef,
+                        channel = "card",
+                        message = "1-Click Saved Card payment confirmed & locked in ODIYA Escrow!",
+                        customerEmail = safeEmail
+                    )
+                }
+                PaystackVerifyResult(
+                    success = false,
+                    status = st.ifBlank { "pending" },
+                    reference = retRef,
+                    channel = "card",
+                    message = json.optString("message").ifBlank { "Saved card charge was not completed (status: ${st.ifBlank { "pending" }})." }
+                )
+            }
+        } catch (e: Exception) {
+            PaystackVerifyResult(
+                success = false,
+                status = "network_error",
+                reference = reference,
+                channel = "card",
+                message = e.message ?: "Network error during 1-click card charge."
+            )
+        }
+    }
+
+    suspend fun callEscrowEndpoint(
+        supabaseUrl: String,
+        supabaseAnonKey: String,
+        overrideEdgeBaseUrl: String,
+        action: String,
+        orderId: String = "",
+        customerId: String = "",
+        amountNaira: Double = 0.0,
+        reason: String = "",
+        bankName: String = "",
+        accountNumber: String = "",
+        accountName: String = ""
+    ): EscrowActionResult = withContext(Dispatchers.IO) {
+        val edgeBase = resolveEdgeBaseUrl(supabaseUrl, overrideEdgeBaseUrl)
+        if (edgeBase.isBlank() || supabaseAnonKey.isBlank()) {
+            return@withContext EscrowActionResult(false, message = "Offline mode — escrow/wallet change queued locally.")
+        }
+        val endpoint = "$edgeBase/paystack-escrow"
+        if (!AppDefenseManager.isTrustedHttpsUrl(endpoint)) {
+            return@withContext EscrowActionResult(false, message = "Escrow endpoint requires HTTPS.")
+        }
+        val payload = JSONObject().apply {
+            put("action", action)
+            if (orderId.isNotBlank()) put("order_id", orderId)
+            if (customerId.isNotBlank()) put("customer_id", customerId)
+            if (amountNaira > 0.0) put("amount_naira", amountNaira)
+            if (reason.isNotBlank()) put("reason", reason)
+            if (bankName.isNotBlank()) put("bank_name", bankName)
+            if (accountNumber.isNotBlank()) put("account_number", accountNumber)
+            if (accountName.isNotBlank()) put("account_name", accountName)
+        }
+        try {
+            val req = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
+                .header("apikey", supabaseAnonKey.trim())
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                val ok = resp.isSuccessful && json.optBoolean("status", false)
+                EscrowActionResult(
+                    success = ok,
+                    message = json.optString("message").ifBlank { if (ok) "Escrow action completed" else "HTTP ${resp.code}" },
+                    reference = json.optString("reference", ""),
+                    remainingBalance = if (json.has("remaining_balance")) json.optDouble("remaining_balance") else null
+                )
+            }
+        } catch (e: Exception) {
+            EscrowActionResult(false, message = e.message ?: "Network error contacting paystack-escrow")
         }
     }
 

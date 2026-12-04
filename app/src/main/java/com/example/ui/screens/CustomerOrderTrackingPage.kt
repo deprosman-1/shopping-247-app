@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
@@ -73,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import com.example.MainViewModel
 import com.example.OrderTrackingFilter
 import com.example.data.model.CreditVerificationStatus
+import com.example.data.model.EscrowStatus
 import com.example.data.model.Order
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
@@ -148,6 +150,11 @@ fun CustomerOrderTrackingPage(
         },
         onViewReceipt = { viewModel.showReceipt(it) },
         onBrowseStore = { viewModel.navigateToHome() },
+        onConfirmDeliveryEscrow = { orderId ->
+            viewModel.confirmOrderDeliveryAndReleaseEscrow(orderId) { _, msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        },
         pickupBatches = scopedPickupBatches,
         pickupLateFeeNaira = pickupLateFeeNaira,
         modifier = modifier
@@ -168,6 +175,7 @@ fun CustomerOrderTrackingContent(
     onViewReceipt: (Order) -> Unit,
     onBrowseStore: () -> Unit,
     modifier: Modifier = Modifier,
+    onConfirmDeliveryEscrow: (String) -> Unit = {},
     pickupBatches: List<OrderPickupBatch> = emptyList(),
     pickupLateFeeNaira: Double = PickupStationPolicy.DEFAULT_LATE_PICKUP_FEE_NAIRA
 ) {
@@ -525,7 +533,8 @@ fun CustomerOrderTrackingContent(
                     nairaFormat = nairaFormat,
                     dateFormat = dateFormat,
                     onRefreshOrder = { onRefreshOrder(order.orderId) },
-                    onViewReceipt = { onViewReceipt(order) }
+                    onViewReceipt = { onViewReceipt(order) },
+                    onConfirmDeliveryEscrow = { onConfirmDeliveryEscrow(order.orderId) }
                 )
             }
         }
@@ -573,7 +582,8 @@ private fun TrackedOrderDetailCard(
     nairaFormat: NumberFormat,
     dateFormat: SimpleDateFormat,
     onRefreshOrder: () -> Unit,
-    onViewReceipt: () -> Unit
+    onViewReceipt: () -> Unit,
+    onConfirmDeliveryEscrow: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val statusColor = when (order.status) {
@@ -585,6 +595,8 @@ private fun TrackedOrderDetailCard(
     }
     val paymentColor = when (order.paymentMethod) {
         PaymentMethod.PAYSTACK -> PaystackTeal
+        PaymentMethod.SAVED_CARD -> PaystackTeal
+        PaymentMethod.WALLET -> CyberCyan
         PaymentMethod.OPAY -> OPayGreen
         PaymentMethod.MONIEPOINT -> MoniepointBlue
         PaymentMethod.PALMPAY -> PalmPayPurple
@@ -711,6 +723,35 @@ private fun TrackedOrderDetailCard(
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = creditColor
+                        )
+                    }
+                }
+            }
+
+            if (order.escrowStatus != EscrowStatus.NONE) {
+                val escrowColor = when (order.escrowStatus) {
+                    EscrowStatus.HELD -> AccentGold
+                    EscrowStatus.DELIVERY_CONFIRMED, EscrowStatus.RELEASED -> SuccessGreen
+                    EscrowStatus.REFUNDED -> CyberCyan
+                    EscrowStatus.DISPUTED -> Color(0xFFDC2626)
+                    EscrowStatus.NONE -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = escrowColor.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, escrowColor.copy(alpha = 0.4f))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Security, contentDescription = null, tint = escrowColor, modifier = Modifier.size(13.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Escrow: ${order.escrowStatus.label}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = escrowColor
                         )
                     }
                 }
@@ -890,6 +931,22 @@ private fun TrackedOrderDetailCard(
                     Icon(Icons.Default.Receipt, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("View Receipt", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (order.escrowStatus == EscrowStatus.HELD && order.status != OrderStatus.CANCELLED) {
+                Button(
+                    onClick = onConfirmDeliveryEscrow,
+                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("tracking_confirm_delivery_release_escrow_${order.orderId}")
+                ) {
+                    Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Confirm Delivery & Release Escrow", fontSize = 12.sp, fontWeight = FontWeight.Black)
                 }
             }
         }

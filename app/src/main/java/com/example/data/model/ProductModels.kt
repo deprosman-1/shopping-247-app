@@ -368,6 +368,8 @@ data class CartItem(
 
 enum class PaymentMethod(val title: String, val subtitle: String) {
     PAYSTACK("Paystack Checkout", "Instant Card, Bank Transfer, USSD & OPay via Paystack"),
+    SAVED_CARD("Saved Card (1-Click)", "Paystack tokenized card checkout without re-entering card details"),
+    WALLET("ODIYA Wallet Balance", "Pay seamlessly using refunded / internal wallet credit"),
     OPAY("OPay Transfer", "Direct transfer to official OPay Merchant Account"),
     MONIEPOINT("Moniepoint MFB", "Fast transfer to Moniepoint Commercial Account"),
     PALMPAY("PalmPay Wallet", "Direct instant transfer to official ODIYA PalmPay Account"),
@@ -424,7 +426,13 @@ data class Order(
     val partnerCommissionAmount: Double = 0.0,
     val partnerNetPayout: Double = 0.0,
     val isCreditAlertConfirmed: Boolean = false,
-    val creditVerificationStatus: CreditVerificationStatus = CreditVerificationStatus.PENDING_CREDIT
+    val creditVerificationStatus: CreditVerificationStatus = CreditVerificationStatus.PENDING_CREDIT,
+    val escrowStatus: EscrowStatus = EscrowStatus.NONE,
+    val escrowAmount: Double = 0.0,
+    val escrowReleaseAt: Long = 0L,
+    val buyerConfirmedDeliveryAt: Long = 0L,
+    val walletAmountUsed: Double = 0.0,
+    val savedCardLast4: String = ""
 )
 
 data class SupabaseConfig(

@@ -116,6 +116,12 @@ ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_provider TEXT DEFAULT
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_status TEXT DEFAULT 'pending';
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS order_items_json TEXT DEFAULT '';
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS stock_decremented BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS escrow_status TEXT DEFAULT 'NONE';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS escrow_amount NUMERIC DEFAULT 0;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS escrow_release_at BIGINT DEFAULT 0;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS buyer_confirmed_delivery_at BIGINT DEFAULT 0;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS wallet_amount_used NUMERIC DEFAULT 0;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS saved_card_last4 TEXT DEFAULT '';
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS created_at BIGINT;
 
 -- 1A-2. STRUCTURED ORDER LINE ITEMS (Linked to Orders & Products)
@@ -208,6 +214,8 @@ ALTER TABLE public.paystack_transactions ADD COLUMN IF NOT EXISTS odiya_commissi
 ALTER TABLE public.paystack_transactions ADD COLUMN IF NOT EXISTS hosting_fee_kobo BIGINT DEFAULT 0;
 ALTER TABLE public.paystack_transactions ADD COLUMN IF NOT EXISTS partner_net_kobo BIGINT DEFAULT 0;
 ALTER TABLE public.paystack_transactions ADD COLUMN IF NOT EXISTS split_breakdown_json TEXT DEFAULT '';
+ALTER TABLE public.paystack_transactions ADD COLUMN IF NOT EXISTS customer_email TEXT DEFAULT '';
+ALTER TABLE public.paystack_transactions ADD COLUMN IF NOT EXISTS payment_mode TEXT DEFAULT 'ALL_CHANNELS';
 
 CREATE TABLE IF NOT EXISTS public.app_security_telemetry (
     id TEXT PRIMARY KEY,
@@ -251,8 +259,32 @@ CREATE TABLE IF NOT EXISTS public.store_profile (
     paystack_public_key TEXT DEFAULT '',
     paystack_callback_url TEXT DEFAULT 'depros://paystack-callback',
     paystack_edge_function_base_url TEXT DEFAULT '',
+    paystack_card_payment_enabled BOOLEAN DEFAULT TRUE,
+    paystack_accepted_card_brands TEXT DEFAULT 'Mastercard, Verve, Visa',
+    paystack_preferred_channels TEXT DEFAULT 'card,bank,bank_transfer,ussd,qr,payattitude',
     updated_at BIGINT DEFAULT 0
 );
+
+ALTER TABLE public.store_profile ADD COLUMN IF NOT EXISTS paystack_card_payment_enabled BOOLEAN DEFAULT TRUE;
+ALTER TABLE public.store_profile ADD COLUMN IF NOT EXISTS paystack_accepted_card_brands TEXT DEFAULT 'Mastercard, Verve, Visa';
+ALTER TABLE public.store_profile ADD COLUMN IF NOT EXISTS paystack_preferred_channels TEXT DEFAULT 'card,bank,bank_transfer,ussd,qr,payattitude';
+
+CREATE TABLE IF NOT EXISTS public.forwarded_receipts (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    customer_id TEXT DEFAULT '',
+    customer_name TEXT DEFAULT '',
+    customer_phone TEXT DEFAULT '',
+    portal_title TEXT DEFAULT '',
+    format TEXT DEFAULT 'PDF',
+    amount NUMERIC DEFAULT 0,
+    account_label TEXT DEFAULT '',
+    payment_reference TEXT DEFAULT '',
+    cloud_document_url TEXT DEFAULT '',
+    forwarded_at BIGINT DEFAULT 0
+);
+ALTER TABLE public.forwarded_receipts ADD COLUMN IF NOT EXISTS payment_reference TEXT DEFAULT '';
+ALTER TABLE public.forwarded_receipts ADD COLUMN IF NOT EXISTS cloud_document_url TEXT DEFAULT '';
 
 -- 1E. SUPABASE INSTANT PUSH NOTIFICATIONS TABLE (100% Supabase Realtime — No Firebase/FCM)
 CREATE TABLE IF NOT EXISTS public.customer_notifications (
@@ -281,6 +313,78 @@ ALTER TABLE public.customer_notifications ADD COLUMN IF NOT EXISTS created_at BI
 CREATE INDEX IF NOT EXISTS idx_customer_notifications_created ON public.customer_notifications(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_customer_notifications_target ON public.customer_notifications(target_customer_id);
 
+-- 1F. SAVED TOKENIZED CARDS (Zero raw PAN/CVV stored — Paystack authorization_code only)
+CREATE TABLE IF NOT EXISTS public.saved_payment_cards (
+    id TEXT PRIMARY KEY,
+    customer_id TEXT NOT NULL,
+    customer_email TEXT NOT NULL,
+    customer_phone TEXT DEFAULT '',
+    authorization_code TEXT NOT NULL,
+    card_brand TEXT DEFAULT 'Card',
+    last4 TEXT NOT NULL,
+    exp_month TEXT DEFAULT '',
+    exp_year TEXT DEFAULT '',
+    bank_name TEXT DEFAULT '',
+    signature TEXT DEFAULT '',
+    is_default BOOLEAN DEFAULT FALSE,
+    created_at BIGINT DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_saved_cards_customer ON public.saved_payment_cards(customer_id);
+CREATE INDEX IF NOT EXISTS idx_saved_cards_phone ON public.saved_payment_cards(customer_phone);
+
+-- 1G. JUMIAPAY-STYLE ESCROW LEDGER (Locks verified buyer funds until delivery confirmation or return window expiry)
+CREATE TABLE IF NOT EXISTS public.escrow_ledger (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL UNIQUE,
+    customer_id TEXT NOT NULL,
+    customer_phone TEXT DEFAULT '',
+    partner_id TEXT DEFAULT '',
+    partner_name TEXT DEFAULT '',
+    gross_amount NUMERIC NOT NULL DEFAULT 0,
+    platform_fee_amount NUMERIC DEFAULT 0,
+    vendor_payout_amount NUMERIC DEFAULT 0,
+    payment_reference TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'HELD',
+    held_at BIGINT DEFAULT 0,
+    release_after_at BIGINT DEFAULT 0,
+    released_at BIGINT DEFAULT 0,
+    refunded_at BIGINT DEFAULT 0,
+    note TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_escrow_status_release ON public.escrow_ledger(status, release_after_at);
+CREATE INDEX IF NOT EXISTS idx_escrow_customer ON public.escrow_ledger(customer_id);
+
+-- 1H. IN-APP USER WALLETS & WALLET TRANSACTIONS (Refund credits, reuse at checkout, and bank withdrawals)
+CREATE TABLE IF NOT EXISTS public.user_wallets (
+    customer_id TEXT PRIMARY KEY,
+    customer_email TEXT DEFAULT '',
+    customer_phone TEXT DEFAULT '',
+    balance_naira NUMERIC NOT NULL DEFAULT 0,
+    locked_escrow_naira NUMERIC NOT NULL DEFAULT 0,
+    updated_at BIGINT DEFAULT 0
+);
+ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS customer_email TEXT DEFAULT '';
+ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS customer_phone TEXT DEFAULT '';
+ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS balance_naira NUMERIC DEFAULT 0;
+ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS locked_escrow_naira NUMERIC DEFAULT 0;
+ALTER TABLE public.user_wallets ADD COLUMN IF NOT EXISTS updated_at BIGINT DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS public.wallet_transactions (
+    id TEXT PRIMARY KEY,
+    customer_id TEXT NOT NULL,
+    order_id TEXT DEFAULT '',
+    type TEXT NOT NULL,
+    amount_naira NUMERIC NOT NULL DEFAULT 0,
+    reference TEXT DEFAULT '',
+    status TEXT DEFAULT 'COMPLETED',
+    bank_name TEXT DEFAULT '',
+    account_number TEXT DEFAULT '',
+    account_name TEXT DEFAULT '',
+    note TEXT DEFAULT '',
+    created_at BIGINT DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_tx_customer ON public.wallet_transactions(customer_id, created_at DESC);
+
 -- =============================================================================
 -- 2. LEAST-PRIVILEGE GRANTS & ROW LEVEL SECURITY (RLS) POLICIES
 -- =============================================================================
@@ -293,7 +397,12 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public.pre_orders TO anon, authenticated;
 GRANT SELECT ON TABLE public.paystack_transactions TO anon, authenticated;
 GRANT INSERT, SELECT ON TABLE public.app_security_telemetry TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.store_profile TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.forwarded_receipts TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.customer_notifications TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.saved_payment_cards TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.escrow_ledger TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.user_wallets TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.wallet_transactions TO anon, authenticated;
 
 -- Products: Public storefront catalog + Admin sync
 ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
@@ -374,6 +483,11 @@ DROP POLICY IF EXISTS "StoreProfile Read & Upsert" ON public.store_profile;
 CREATE POLICY "StoreProfile Read & Upsert" ON public.store_profile
     FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
+ALTER TABLE public.forwarded_receipts ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "ForwardedReceipts Read & Sync Access" ON public.forwarded_receipts;
+CREATE POLICY "ForwardedReceipts Read & Sync Access" ON public.forwarded_receipts
+    FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
 ALTER TABLE public.customer_notifications ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "CustomerNotifications Read Access" ON public.customer_notifications;
 DROP POLICY IF EXISTS "CustomerNotifications Insert Access" ON public.customer_notifications;
@@ -385,6 +499,32 @@ CREATE POLICY "CustomerNotifications Insert Access" ON public.customer_notificat
 CREATE POLICY "CustomerNotifications Update Access" ON public.customer_notifications
     FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
 
+ALTER TABLE public.saved_payment_cards ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "SavedCards Access" ON public.saved_payment_cards;
+CREATE POLICY "SavedCards Access" ON public.saved_payment_cards
+    FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+ALTER TABLE public.escrow_ledger ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "EscrowLedger Read Access" ON public.escrow_ledger;
+DROP POLICY IF EXISTS "EscrowLedger Upsert Access" ON public.escrow_ledger;
+CREATE POLICY "EscrowLedger Read Access" ON public.escrow_ledger
+    FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "EscrowLedger Upsert Access" ON public.escrow_ledger
+    FOR INSERT TO anon, authenticated WITH CHECK (true);
+DROP POLICY IF EXISTS "EscrowLedger Update Access" ON public.escrow_ledger;
+CREATE POLICY "EscrowLedger Update Access" ON public.escrow_ledger
+    FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
+
+ALTER TABLE public.user_wallets ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "UserWallets Access" ON public.user_wallets;
+CREATE POLICY "UserWallets Access" ON public.user_wallets
+    FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+ALTER TABLE public.wallet_transactions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "WalletTransactions Access" ON public.wallet_transactions;
+CREATE POLICY "WalletTransactions Access" ON public.wallet_transactions
+    FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
 -- Enable Supabase Realtime instant postgres_changes streaming for orders & push notifications
 DO $$
 BEGIN
@@ -395,6 +535,18 @@ END $$;
 DO $$
 BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.orders;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.escrow_ledger;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.user_wallets;
 EXCEPTION WHEN OTHERS THEN
     NULL;
 END $$;
@@ -527,6 +679,155 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.decrement_stock_for_paid_order(TEXT, TEXT) TO anon, authenticated, service_role;
+
+-- 5B. ATOMIC ESCROW RELEASE RPC (Runs when Buyer confirms delivery or return window expires)
+CREATE OR REPLACE FUNCTION public.release_escrow_for_order(
+    p_order_id TEXT,
+    p_reason TEXT DEFAULT 'Buyer confirmed delivery'
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_escrow RECORD;
+    v_now BIGINT := (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT;
+BEGIN
+    SELECT * INTO v_escrow
+    FROM public.escrow_ledger
+    WHERE order_id = p_order_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('ok', false, 'reason', 'escrow_not_found');
+    END IF;
+
+    IF v_escrow.status = 'RELEASED' THEN
+        RETURN jsonb_build_object('ok', true, 'already_released', true, 'order_id', p_order_id);
+    END IF;
+
+    IF v_escrow.status = 'REFUNDED' THEN
+        RETURN jsonb_build_object('ok', false, 'reason', 'already_refunded', 'order_id', p_order_id);
+    END IF;
+
+    UPDATE public.escrow_ledger
+    SET status = 'RELEASED',
+        released_at = v_now,
+        note = COALESCE(NULLIF(p_reason, ''), 'Escrow released to merchant')
+    WHERE order_id = p_order_id;
+
+    UPDATE public.orders
+    SET escrow_status = 'RELEASED',
+        buyer_confirmed_delivery_at = CASE WHEN buyer_confirmed_delivery_at = 0 THEN v_now ELSE buyer_confirmed_delivery_at END,
+        status = CASE WHEN status IN ('CONFIRMED', 'VERIFIED', 'OUT_FOR_DELIVERY') THEN 'DELIVERED' ELSE status END
+    WHERE order_id = p_order_id;
+
+    UPDATE public.user_wallets
+    SET locked_escrow_naira = GREATEST(0, COALESCE(locked_escrow_naira, 0) - COALESCE(v_escrow.gross_amount, 0)),
+        updated_at = v_now
+    WHERE customer_id = v_escrow.customer_id;
+
+    RETURN jsonb_build_object(
+        'ok', true,
+        'order_id', p_order_id,
+        'released_at', v_now,
+        'vendor_payout_amount', v_escrow.vendor_payout_amount
+    );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.release_escrow_for_order(TEXT, TEXT) TO anon, authenticated, service_role;
+
+-- 5C. ATOMIC WALLET REFUND CREDIT RPC (Credits internal user wallet on cancellation or return)
+CREATE OR REPLACE FUNCTION public.credit_wallet_refund(
+    p_customer_id TEXT,
+    p_order_id TEXT,
+    p_amount NUMERIC,
+    p_ref TEXT DEFAULT '',
+    p_note TEXT DEFAULT 'Order refund credited to wallet'
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_now BIGINT := (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT;
+    v_tx_id TEXT := 'WTX-' || SUBSTRING(MD5(COALESCE(p_order_id, '') || COALESCE(p_ref, '') || v_now::TEXT), 1, 10);
+    v_new_balance NUMERIC;
+BEGIN
+    IF COALESCE(p_customer_id, '') = '' OR COALESCE(p_amount, 0) <= 0 THEN
+        RETURN jsonb_build_object('ok', false, 'reason', 'invalid_customer_or_amount');
+    END IF;
+
+    INSERT INTO public.user_wallets (customer_id, balance_naira, locked_escrow_naira, updated_at)
+    VALUES (p_customer_id, p_amount, 0, v_now)
+    ON CONFLICT (customer_id) DO UPDATE
+    SET balance_naira = COALESCE(public.user_wallets.balance_naira, 0) + p_amount,
+        locked_escrow_naira = GREATEST(0, COALESCE(public.user_wallets.locked_escrow_naira, 0) - p_amount),
+        updated_at = v_now
+    RETURNING balance_naira INTO v_new_balance;
+
+    INSERT INTO public.wallet_transactions (
+        id, customer_id, order_id, type, amount_naira, reference, status, note, created_at
+    ) VALUES (
+        v_tx_id, p_customer_id, COALESCE(p_order_id, ''), 'REFUND_CREDIT', p_amount,
+        COALESCE(NULLIF(p_ref, ''), v_tx_id), 'COMPLETED', COALESCE(p_note, 'Refund credit'), v_now
+    );
+
+    UPDATE public.escrow_ledger
+    SET status = 'REFUNDED',
+        refunded_at = v_now,
+        note = COALESCE(p_note, 'Refunded to customer wallet')
+    WHERE order_id = p_order_id AND status IN ('HELD', 'DELIVERY_CONFIRMED', 'DISPUTED');
+
+    UPDATE public.orders
+    SET escrow_status = 'REFUNDED'
+    WHERE order_id = p_order_id;
+
+    RETURN jsonb_build_object('ok', true, 'customer_id', p_customer_id, 'new_balance', v_new_balance, 'tx_id', v_tx_id);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.credit_wallet_refund(TEXT, TEXT, NUMERIC, TEXT, TEXT) TO anon, authenticated, service_role;
+
+-- 5D. ATOMIC WALLET CHECKOUT DEBIT RPC
+CREATE OR REPLACE FUNCTION public.debit_wallet_for_order(
+    p_customer_id TEXT,
+    p_order_id TEXT,
+    p_amount NUMERIC,
+    p_ref TEXT DEFAULT ''
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_wallet RECORD;
+    v_now BIGINT := (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT;
+    v_tx_id TEXT := 'WDB-' || SUBSTRING(MD5(COALESCE(p_order_id, '') || COALESCE(p_ref, '') || v_now::TEXT), 1, 10);
+BEGIN
+    SELECT * INTO v_wallet FROM public.user_wallets WHERE customer_id = p_customer_id FOR UPDATE;
+    IF NOT FOUND OR COALESCE(v_wallet.balance_naira, 0) < COALESCE(p_amount, 0) THEN
+        RETURN jsonb_build_object('ok', false, 'reason', 'insufficient_wallet_balance');
+    END IF;
+
+    UPDATE public.user_wallets
+    SET balance_naira = COALESCE(balance_naira, 0) - p_amount,
+        updated_at = v_now
+    WHERE customer_id = p_customer_id;
+
+    INSERT INTO public.wallet_transactions (
+        id, customer_id, order_id, type, amount_naira, reference, status, note, created_at
+    ) VALUES (
+        v_tx_id, p_customer_id, COALESCE(p_order_id, ''), 'ORDER_DEBIT', p_amount,
+        COALESCE(NULLIF(p_ref, ''), v_tx_id), 'COMPLETED', 'Paid order using ODIYA Wallet balance', v_now
+    );
+
+    RETURN jsonb_build_object('ok', true, 'tx_id', v_tx_id, 'remaining_balance', v_wallet.balance_naira - p_amount);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.debit_wallet_for_order(TEXT, TEXT, NUMERIC, TEXT) TO anon, authenticated, service_role;
 
 -- 6. FORCE POSTGREST SCHEMA CACHE RELOAD
 NOTIFY pgrst, 'reload schema';

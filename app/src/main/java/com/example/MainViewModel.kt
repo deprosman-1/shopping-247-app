@@ -15,6 +15,8 @@ import com.example.data.model.Customer
 import com.example.data.model.CustomerDeliveryInfo
 import com.example.data.model.DeliveryOption
 import com.example.data.model.DeliveryZoneOption
+import com.example.data.model.EscrowLedgerEntry
+import com.example.data.model.EscrowStatus
 import com.example.data.model.ForwardedReceiptLog
 import com.example.data.model.HostingPeriodUnit
 import com.example.data.model.LoyaltyAccount
@@ -23,6 +25,11 @@ import com.example.data.model.OfflineQueuedAction
 import com.example.data.model.Order
 import com.example.data.model.OrderPickupBatch
 import com.example.data.model.OrderStatus
+import com.example.data.model.PersistedCheckoutSnapshot
+import com.example.data.model.SavedPaymentCard
+import com.example.data.model.UserWallet
+import com.example.data.model.WalletTransaction
+import com.example.data.model.WalletTransactionType
 import com.example.data.model.PartnerAgreementStatus
 import com.example.data.model.PartnerFolderTransaction
 import com.example.data.model.PartnerOrganization
@@ -104,6 +111,7 @@ enum class AppScreen {
 enum class CustomerAccountDestination {
     MENU,
     WELCOME_PROFILE,
+    WALLET,
     INBOX,
     PRE_ORDER,
     ORDER_TRACKING,
@@ -512,17 +520,197 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _detailColor = MutableStateFlow(ProductColor("Default", "#1E40AF"))
     val detailColor: StateFlow<ProductColor> = _detailColor.asStateFlow()
 
-    // Cart State
-    private val _cartItems = MutableStateFlow<List<CartItem>>(emptyList())
+    // Durable Cart Persistence (survives OPay/Moniepoint/PalmPay app switches & ACTION_SEND cold-start)
+    private fun loadPersistedCartItems(): List<CartItem> {
+        val raw = adminPrefs.getString("persisted_cart_items_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val pObj = obj.optJSONObject("product") ?: return@mapNotNull null
+                val colors = mutableListOf<ProductColor>()
+                val colArr = pObj.optJSONArray("availableColors")
+                if (colArr != null) {
+                    for (ci in 0 until colArr.length()) {
+                        val co = colArr.optJSONObject(ci) ?: continue
+                        colors.add(ProductColor(co.optString("name", "Default"), co.optString("hex", co.optString("hexColor", "#1E40AF"))))
+                    }
+                }
+                val product = Product(
+                    id = pObj.optString("id", ""),
+                    title = pObj.optString("title", "ODIYA Product"),
+                    category = pObj.optString("category", "General"),
+                    brand = pObj.optString("brand", "ODIYA"),
+                    availableBrands = pObj.optString("availableBrands", "").split(",").map { it.trim() }.filter { it.isNotBlank() },
+                    availableSizes = pObj.optString("availableSizes", "Standard").split(",").map { it.trim() }.filter { it.isNotBlank() },
+                    availableColors = colors,
+                    basePrice = pObj.optDouble("basePrice", 0.0),
+                    costPrice = pObj.optDouble("costPrice", -1.0),
+                    discountPercent = pObj.optInt("discountPercent", 0),
+                    stockQuantity = pObj.optInt("stockQuantity", 10).coerceAtLeast(1),
+                    imageUrl = pObj.optString("imageUrl", ""),
+                    description = pObj.optString("description", ""),
+                    partnerId = pObj.optString("partnerId", ""),
+                    partnerName = pObj.optString("partnerName", ""),
+                    partnerCommissionPercent = pObj.optDouble("partnerCommissionPercent", 0.0),
+                    partnerBatchId = pObj.optString("partnerBatchId", ""),
+                    isCatalogLocked = pObj.optBoolean("isCatalogLocked", false)
+                )
+                if (product.id.isBlank()) return@mapNotNull null
+                val selColorObj = obj.optJSONObject("selectedColor")
+                CartItem(
+                    cartItemId = obj.optString("cartItemId", UUID.randomUUID().toString()),
+                    product = product,
+                    selectedBrand = obj.optString("selectedBrand", product.brand),
+                    selectedSize = obj.optString("selectedSize", "Standard"),
+                    selectedColor = ProductColor(
+                        name = selColorObj?.optString("name", "Default") ?: "Default",
+                        hex = selColorObj?.optString("hex", selColorObj.optString("hexColor", "#1E40AF")) ?: "#1E40AF"
+                    ),
+                    unitPrice = obj.optDouble("unitPrice", product.basePrice),
+                    originalPrice = obj.optDouble("originalPrice", product.basePrice),
+                    isBargained = obj.optBoolean("isBargained", false),
+                    bargainNote = obj.optString("bargainNote", ""),
+                    quantity = obj.optInt("quantity", 1).coerceAtLeast(1)
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun persistCartItems(items: List<CartItem>) {
+        if (items.isEmpty()) {
+            adminPrefs.edit().remove("persisted_cart_items_json").apply()
+            return
+        }
+        val arr = JSONArray()
+        items.forEach { item ->
+            val pObj = JSONObject().apply {
+                put("id", item.product.id)
+                put("title", item.product.title)
+                put("category", item.product.category)
+                put("brand", item.product.brand)
+                put("availableBrands", item.product.availableBrands.joinToString(","))
+                put("availableSizes", item.product.availableSizes.joinToString(","))
+                val cArr = JSONArray()
+                item.product.availableColors.forEach { c ->
+                    cArr.put(JSONObject().apply {
+                        put("name", c.name)
+                        put("hex", c.hex)
+                    })
+                }
+                put("availableColors", cArr)
+                put("basePrice", item.product.basePrice)
+                put("discountPercent", item.product.discountPercent)
+                put("stockQuantity", item.product.stockQuantity)
+                put("imageUrl", item.product.imageUrl)
+                put("description", item.product.description)
+                put("costPrice", item.product.costPrice)
+                put("partnerId", item.product.partnerId)
+                put("partnerName", item.product.partnerName)
+                put("partnerCommissionPercent", item.product.partnerCommissionPercent)
+                put("partnerBatchId", item.product.partnerBatchId)
+                put("isCatalogLocked", item.product.isCatalogLocked)
+            }
+            arr.put(JSONObject().apply {
+                put("cartItemId", item.cartItemId)
+                put("product", pObj)
+                put("selectedBrand", item.selectedBrand)
+                put("selectedSize", item.selectedSize)
+                put("selectedColor", JSONObject().apply {
+                    put("name", item.selectedColor.name)
+                    put("hex", item.selectedColor.hex)
+                })
+                put("unitPrice", item.unitPrice)
+                put("originalPrice", item.originalPrice)
+                put("isBargained", item.isBargained)
+                put("bargainNote", item.bargainNote)
+                put("quantity", item.quantity)
+            })
+        }
+        adminPrefs.edit().putString("persisted_cart_items_json", arr.toString()).apply()
+    }
+
+    // Cart State (hydrated synchronously from persisted storage so returning from bank apps never shows 0 items)
+    private val _cartItems = MutableStateFlow(loadPersistedCartItems())
     val cartItems: StateFlow<List<CartItem>> = _cartItems.asStateFlow()
+
+    fun reloadPersistedCartIfEmpty(): List<CartItem> {
+        if (_cartItems.value.isNotEmpty()) return _cartItems.value
+        val restored = loadPersistedCartItems()
+        if (restored.isNotEmpty()) {
+            _cartItems.value = restored
+        }
+        return restored
+    }
 
     val cartTotalCount: StateFlow<Int> = combine(_cartItems) { items ->
         items.first().sumOf { it.quantity }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), _cartItems.value.sumOf { it.quantity })
 
     val cartSubtotal: StateFlow<Double> = combine(_cartItems) { items ->
         items.first().sumOf { it.unitPrice * it.quantity }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), _cartItems.value.sumOf { it.unitPrice * it.quantity })
+
+    // Active Checkout Snapshot Persistence (survives OPay/Moniepoint/PalmPay & Share->ODIYA trips)
+    private fun loadPersistedCheckoutSnapshot(): PersistedCheckoutSnapshot {
+        val raw = adminPrefs.getString("checkout_snapshot_json", null) ?: return PersistedCheckoutSnapshot()
+        return try {
+            val obj = JSONObject(raw)
+            PersistedCheckoutSnapshot(
+                stepName = obj.optString("stepName", ""),
+                paymentMethodName = obj.optString("paymentMethodName", PaymentMethod.PAYSTACK.name),
+                paymentReference = obj.optString("paymentReference", ""),
+                senderName = obj.optString("senderName", ""),
+                pendingOrderId = obj.optString("pendingOrderId", ""),
+                deliveryConditionId = obj.optString("deliveryConditionId", ""),
+                deliveryZoneId = obj.optString("deliveryZoneId", ""),
+                receiptUri = obj.optString("receiptUri", ""),
+                useWalletBalance = obj.optBoolean("useWalletBalance", false),
+                walletAppliedNaira = obj.optDouble("walletAppliedNaira", 0.0),
+                selectedSavedCardId = obj.optString("selectedSavedCardId", ""),
+                saveCardForFuture = obj.optBoolean("saveCardForFuture", true),
+                updatedAtMillis = obj.optLong("updatedAtMillis", 0L)
+            )
+        } catch (_: Exception) {
+            PersistedCheckoutSnapshot()
+        }
+    }
+
+    private fun persistCheckoutSnapshot(snapshot: PersistedCheckoutSnapshot) {
+        val obj = JSONObject().apply {
+            put("stepName", snapshot.stepName)
+            put("paymentMethodName", snapshot.paymentMethodName)
+            put("paymentReference", snapshot.paymentReference)
+            put("senderName", snapshot.senderName)
+            put("pendingOrderId", snapshot.pendingOrderId)
+            put("deliveryConditionId", snapshot.deliveryConditionId)
+            put("deliveryZoneId", snapshot.deliveryZoneId)
+            put("receiptUri", snapshot.receiptUri)
+            put("useWalletBalance", snapshot.useWalletBalance)
+            put("walletAppliedNaira", snapshot.walletAppliedNaira)
+            put("selectedSavedCardId", snapshot.selectedSavedCardId)
+            put("saveCardForFuture", snapshot.saveCardForFuture)
+            put("updatedAtMillis", snapshot.updatedAtMillis)
+        }
+        adminPrefs.edit().putString("checkout_snapshot_json", obj.toString()).apply()
+    }
+
+    private val _checkoutSnapshot = MutableStateFlow(loadPersistedCheckoutSnapshot())
+    val checkoutSnapshot: StateFlow<PersistedCheckoutSnapshot> = _checkoutSnapshot.asStateFlow()
+
+    fun updateCheckoutSnapshot(transform: (PersistedCheckoutSnapshot) -> PersistedCheckoutSnapshot) {
+        val updated = transform(_checkoutSnapshot.value).copy(updatedAtMillis = System.currentTimeMillis())
+        _checkoutSnapshot.value = updated
+        persistCheckoutSnapshot(updated)
+    }
+
+    fun clearCheckoutSnapshot() {
+        val blank = PersistedCheckoutSnapshot()
+        _checkoutSnapshot.value = blank
+        adminPrefs.edit().remove("checkout_snapshot_json").apply()
+    }
 
     // Per-Order ODIYA Credit-Alert Verification States (Persisted locally & overlaid on Room orders)
     private fun loadOrderCreditStates(): Map<String, Pair<Boolean, CreditVerificationStatus>> {
@@ -568,12 +756,316 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistOrderCreditStates(updated)
     }
 
+    // Durable Escrow, Wallet, and Saved Tokenized Card States (JumiaPay architecture)
+    private data class OrderEscrowMeta(
+        val escrowStatus: EscrowStatus = EscrowStatus.NONE,
+        val escrowAmount: Double = 0.0,
+        val escrowReleaseAt: Long = 0L,
+        val buyerConfirmedDeliveryAt: Long = 0L,
+        val walletAmountUsed: Double = 0.0,
+        val savedCardLast4: String = ""
+    )
+
+    private fun loadOrderEscrowMetaMap(): Map<String, OrderEscrowMeta> {
+        val raw = adminPrefs.getString("order_escrow_meta_json", null) ?: return emptyMap()
+        return try {
+            val root = JSONObject(raw)
+            val out = mutableMapOf<String, OrderEscrowMeta>()
+            root.keys().forEach { ordId ->
+                val o = root.optJSONObject(ordId) ?: return@forEach
+                val st = EscrowStatus.entries.firstOrNull { it.name == o.optString("escrowStatus", "NONE") }
+                    ?: EscrowStatus.NONE
+                out[ordId] = OrderEscrowMeta(
+                    escrowStatus = st,
+                    escrowAmount = o.optDouble("escrowAmount", 0.0),
+                    escrowReleaseAt = o.optLong("escrowReleaseAt", 0L),
+                    buyerConfirmedDeliveryAt = o.optLong("buyerConfirmedDeliveryAt", 0L),
+                    walletAmountUsed = o.optDouble("walletAmountUsed", 0.0),
+                    savedCardLast4 = o.optString("savedCardLast4", "")
+                )
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun persistOrderEscrowMetaMap(map: Map<String, OrderEscrowMeta>) {
+        val root = JSONObject()
+        map.forEach { (ordId, m) ->
+            root.put(ordId, JSONObject().apply {
+                put("escrowStatus", m.escrowStatus.name)
+                put("escrowAmount", m.escrowAmount)
+                put("escrowReleaseAt", m.escrowReleaseAt)
+                put("buyerConfirmedDeliveryAt", m.buyerConfirmedDeliveryAt)
+                put("walletAmountUsed", m.walletAmountUsed)
+                put("savedCardLast4", m.savedCardLast4)
+            })
+        }
+        adminPrefs.edit().putString("order_escrow_meta_json", root.toString()).apply()
+    }
+
+    private val _orderEscrowMetaMap = MutableStateFlow(loadOrderEscrowMetaMap())
+
+    private fun setOrderEscrowMeta(orderId: String, meta: OrderEscrowMeta) {
+        val next = _orderEscrowMetaMap.value.toMutableMap()
+        next[orderId] = meta
+        _orderEscrowMetaMap.value = next
+        persistOrderEscrowMetaMap(next)
+    }
+
+    private fun resolveGuestStableId(): String {
+        val existing = adminPrefs.getString("persistent_guest_customer_id", null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = "guest-${UUID.randomUUID().toString().take(8)}"
+        adminPrefs.edit().putString("persistent_guest_customer_id", created).apply()
+        return created
+    }
+
+    fun resolveOrLinkCheckoutCustomerProfile(
+        name: String = "",
+        phone: String = "",
+        email: String = ""
+    ): Triple<String, String, String> {
+        val cur = @Suppress("UNNECESSARY_SAFE_CALL") (_currentCustomer?.value)
+        val savedPhonePref = adminPrefs.getString("saved_cust_phone", "") ?: ""
+        val savedNamePref = adminPrefs.getString("saved_cust_name", "") ?: ""
+        val savedPhone = @Suppress("UNNECESSARY_SAFE_CALL") (_savedDeliveryInfo?.value?.phoneNumber) ?: savedPhonePref
+        val savedName = @Suppress("UNNECESSARY_SAFE_CALL") (_savedDeliveryInfo?.value?.fullName) ?: savedNamePref
+        val cleanPhone = phone.trim().ifBlank { cur?.phoneNumber ?: savedPhone }.trim()
+        val cleanName = name.trim().ifBlank { cur?.fullName ?: savedName }.trim()
+        val cleanEmail = email.trim()
+            .ifBlank { cur?.email.orEmpty() }
+            .ifBlank {
+                com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail(
+                    customerPhone = cleanPhone,
+                    referenceOrFallback = cur?.id ?: resolveGuestStableId()
+                )
+            }
+        val phoneDigits = cleanPhone.filter { it.isDigit() }
+        val resolvedId = cur?.id?.takeIf { it.isNotBlank() }
+            ?: if (phoneDigits.length >= 7) {
+                "cust_${phoneDigits.takeLast(10)}"
+            } else {
+                resolveGuestStableId()
+            }
+        return Triple(resolvedId, cleanEmail, cleanPhone)
+    }
+
+    private fun loadSavedPaymentCards(): List<SavedPaymentCard> {
+        val raw = adminPrefs.getString("saved_payment_cards_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val auth = o.optString("authorizationCode", "")
+                if (auth.isBlank()) return@mapNotNull null
+                SavedPaymentCard(
+                    id = o.optString("id", UUID.randomUUID().toString()),
+                    customerId = o.optString("customerId", ""),
+                    customerEmail = o.optString("customerEmail", ""),
+                    customerPhone = o.optString("customerPhone", ""),
+                    authorizationCode = auth,
+                    cardBrand = o.optString("cardBrand", o.optString("brand", "Card")),
+                    last4 = o.optString("last4", "0000"),
+                    expMonth = o.optString("expMonth", "12"),
+                    expYear = o.optString("expYear", "2029"),
+                    bankName = o.optString("bankName", ""),
+                    signature = o.optString("signature", ""),
+                    isDefault = o.optBoolean("isDefault", false),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun persistSavedPaymentCards(list: List<SavedPaymentCard>) {
+        val arr = JSONArray()
+        list.forEach { c ->
+            arr.put(JSONObject().apply {
+                put("id", c.id)
+                put("customerId", c.customerId)
+                put("customerEmail", c.customerEmail)
+                put("customerPhone", c.customerPhone)
+                put("authorizationCode", c.authorizationCode)
+                put("cardBrand", c.cardBrand)
+                put("last4", c.last4)
+                put("expMonth", c.expMonth)
+                put("expYear", c.expYear)
+                put("bankName", c.bankName)
+                put("signature", c.signature)
+                put("isDefault", c.isDefault)
+                put("createdAt", c.createdAt)
+            })
+        }
+        adminPrefs.edit().putString("saved_payment_cards_json", arr.toString()).apply()
+    }
+
+    private val _savedPaymentCards = MutableStateFlow(loadSavedPaymentCards())
+    val savedPaymentCards: StateFlow<List<SavedPaymentCard>> = _savedPaymentCards.asStateFlow()
+
+    private fun loadUserWallet(): UserWallet {
+        val raw = adminPrefs.getString("user_wallet_json", null)
+        if (raw.isNullOrBlank()) {
+            val (id, email, phone) = resolveOrLinkCheckoutCustomerProfile()
+            return UserWallet(customerId = id, customerEmail = email, customerPhone = phone)
+        }
+        return try {
+            val o = JSONObject(raw)
+            UserWallet(
+                customerId = o.optString("customerId", resolveGuestStableId()),
+                customerEmail = o.optString("customerEmail", ""),
+                customerPhone = o.optString("customerPhone", ""),
+                balanceNaira = o.optDouble("balanceNaira", 0.0).coerceAtLeast(0.0),
+                lockedEscrowNaira = o.optDouble("lockedEscrowNaira", 0.0).coerceAtLeast(0.0),
+                totalRefundedNaira = o.optDouble("totalRefundedNaira", 0.0).coerceAtLeast(0.0),
+                totalWithdrawnNaira = o.optDouble("totalWithdrawnNaira", 0.0).coerceAtLeast(0.0),
+                updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+            )
+        } catch (_: Exception) {
+            UserWallet(customerId = resolveGuestStableId())
+        }
+    }
+
+    private fun persistUserWallet(w: UserWallet) {
+        val o = JSONObject().apply {
+            put("customerId", w.customerId)
+            put("customerEmail", w.customerEmail)
+            put("customerPhone", w.customerPhone)
+            put("balanceNaira", w.balanceNaira)
+            put("lockedEscrowNaira", w.lockedEscrowNaira)
+            put("totalRefundedNaira", w.totalRefundedNaira)
+            put("totalWithdrawnNaira", w.totalWithdrawnNaira)
+            put("updatedAt", w.updatedAt)
+        }
+        adminPrefs.edit().putString("user_wallet_json", o.toString()).apply()
+    }
+
+    private val _userWallet = MutableStateFlow(loadUserWallet())
+    val userWallet: StateFlow<UserWallet> = _userWallet.asStateFlow()
+
+    private fun loadWalletTransactions(): List<WalletTransaction> {
+        val raw = adminPrefs.getString("wallet_transactions_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val type = WalletTransactionType.entries.firstOrNull {
+                    it.name == o.optString("type", WalletTransactionType.REFUND_CREDIT.name)
+                } ?: WalletTransactionType.REFUND_CREDIT
+                WalletTransaction(
+                    id = o.optString("id", UUID.randomUUID().toString().take(8)),
+                    customerId = o.optString("customerId", ""),
+                    orderId = o.optString("orderId", ""),
+                    type = type,
+                    amountNaira = o.optDouble("amountNaira", 0.0),
+                    reference = o.optString("reference", o.optString("referenceId", "")),
+                    status = o.optString("status", "COMPLETED"),
+                    bankName = o.optString("bankName", ""),
+                    accountNumber = o.optString("accountNumber", ""),
+                    accountName = o.optString("accountName", ""),
+                    note = o.optString("note", o.optString("description", "")),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun persistWalletTransactions(list: List<WalletTransaction>) {
+        val arr = JSONArray()
+        list.take(150).forEach { t ->
+            arr.put(JSONObject().apply {
+                put("id", t.id)
+                put("customerId", t.customerId)
+                put("orderId", t.orderId)
+                put("type", t.type.name)
+                put("amountNaira", t.amountNaira)
+                put("reference", t.reference)
+                put("status", t.status)
+                put("bankName", t.bankName)
+                put("accountNumber", t.accountNumber)
+                put("accountName", t.accountName)
+                put("note", t.note)
+                put("createdAt", t.createdAt)
+            })
+        }
+        adminPrefs.edit().putString("wallet_transactions_json", arr.toString()).apply()
+    }
+
+    private val _walletTransactions = MutableStateFlow(loadWalletTransactions())
+    val walletTransactions: StateFlow<List<WalletTransaction>> = _walletTransactions.asStateFlow()
+
+    private fun loadEscrowLedger(): List<EscrowLedgerEntry> {
+        val raw = adminPrefs.getString("escrow_ledger_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val st = EscrowStatus.entries.firstOrNull { it.name == o.optString("status", "HELD") } ?: EscrowStatus.HELD
+                EscrowLedgerEntry(
+                    id = o.optString("id", UUID.randomUUID().toString().take(8)),
+                    orderId = o.optString("orderId", ""),
+                    customerId = o.optString("customerId", ""),
+                    customerPhone = o.optString("customerPhone", ""),
+                    partnerId = o.optString("partnerId", o.optString("vendorPartnerId", "")),
+                    partnerName = o.optString("partnerName", o.optString("vendorName", "")),
+                    grossAmount = o.optDouble("grossAmount", o.optDouble("grossAmountNaira", 0.0)),
+                    platformFeeAmount = o.optDouble("platformFeeAmount", o.optDouble("commissionAmountNaira", 0.0)),
+                    vendorPayoutAmount = o.optDouble("vendorPayoutAmount", o.optDouble("vendorPayoutNaira", 0.0)),
+                    paymentReference = o.optString("paymentReference", ""),
+                    status = st,
+                    heldAt = o.optLong("heldAt", o.optLong("createdAt", System.currentTimeMillis())),
+                    releaseAfterAt = o.optLong("releaseAfterAt", 0L),
+                    releasedAt = o.optLong("releasedAt", 0L),
+                    refundedAt = o.optLong("refundedAt", 0L),
+                    note = o.optString("note", o.optString("notes", ""))
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun persistEscrowLedger(list: List<EscrowLedgerEntry>) {
+        val arr = JSONArray()
+        list.take(200).forEach { e ->
+            arr.put(JSONObject().apply {
+                put("id", e.id)
+                put("orderId", e.orderId)
+                put("customerId", e.customerId)
+                put("customerPhone", e.customerPhone)
+                put("partnerId", e.partnerId)
+                put("partnerName", e.partnerName)
+                put("grossAmount", e.grossAmount)
+                put("platformFeeAmount", e.platformFeeAmount)
+                put("vendorPayoutAmount", e.vendorPayoutAmount)
+                put("paymentReference", e.paymentReference)
+                put("status", e.status.name)
+                put("heldAt", e.heldAt)
+                put("releaseAfterAt", e.releaseAfterAt)
+                put("releasedAt", e.releasedAt)
+                put("refundedAt", e.refundedAt)
+                put("note", e.note)
+            })
+        }
+        adminPrefs.edit().putString("escrow_ledger_json", arr.toString()).apply()
+    }
+
+    private val _escrowLedger = MutableStateFlow(loadEscrowLedger())
+    val escrowLedger: StateFlow<List<EscrowLedgerEntry>> = _escrowLedger.asStateFlow()
+
     private fun enrichOrderWithCreditState(
         ord: Order,
-        creditMap: Map<String, Pair<Boolean, CreditVerificationStatus>> = _orderCreditStates.value
+        creditMap: Map<String, Pair<Boolean, CreditVerificationStatus>> = _orderCreditStates.value,
+        escrowMap: Map<String, OrderEscrowMeta> = _orderEscrowMetaMap.value
     ): Order {
         val st = creditMap[ord.orderId]
-        return when {
+        val esc = escrowMap[ord.orderId]
+        val creditedOrd = when {
             ord.status == OrderStatus.CONFIRMED ||
                 ord.status == OrderStatus.VERIFIED ||
                 ord.status == OrderStatus.OUT_FOR_DELIVERY ||
@@ -587,11 +1079,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             else -> ord
         }
+        return if (esc != null) {
+            creditedOrd.copy(
+                escrowStatus = if (esc.escrowStatus != EscrowStatus.NONE) esc.escrowStatus else creditedOrd.escrowStatus,
+                escrowAmount = if (esc.escrowAmount > 0.0) esc.escrowAmount else creditedOrd.escrowAmount,
+                escrowReleaseAt = if (esc.escrowReleaseAt > 0L) esc.escrowReleaseAt else creditedOrd.escrowReleaseAt,
+                buyerConfirmedDeliveryAt = if (esc.buyerConfirmedDeliveryAt > 0L) esc.buyerConfirmedDeliveryAt else creditedOrd.buyerConfirmedDeliveryAt,
+                walletAmountUsed = if (esc.walletAmountUsed > 0.0) esc.walletAmountUsed else creditedOrd.walletAmountUsed,
+                savedCardLast4 = esc.savedCardLast4.ifBlank { creditedOrd.savedCardLast4 }
+            )
+        } else {
+            creditedOrd
+        }
     }
 
-    // Orders & Receipts (Enriched with ODIYA Account Credit-Alert Verification Status)
-    val allOrders: StateFlow<List<Order>> = combine(repository.allOrders, _orderCreditStates) { orders, creditMap ->
-        orders.map { ord -> enrichOrderWithCreditState(ord, creditMap) }
+    // Orders & Receipts (Enriched with ODIYA Credit-Alert Verification + Escrow Metadata)
+    val allOrders: StateFlow<List<Order>> = combine(
+        repository.allOrders,
+        _orderCreditStates,
+        _orderEscrowMetaMap
+    ) { orders, creditMap, escrowMap ->
+        orders.map { ord -> enrichOrderWithCreditState(ord, creditMap, escrowMap) }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val allCustomers: StateFlow<List<Customer>> = repository.allCustomers
@@ -3078,6 +3586,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     syncStoreProfileWithCloudInternal()
                     syncForwardedReceiptsWithCloudInternal()
                     runAutomatic30DayHostingBilling()
+                    syncPaymentEscrowAndWalletWithCloudInternal()
+                    processExpiredEscrowReleasesLocalAndCloud()
                     hasCompletedInitialCloudPull = true
                     if (syncRes.isSuccess) {
                         val s = syncRes.getOrThrow()
@@ -3301,6 +3811,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             syncStoreProfileWithCloudInternal()
             syncForwardedReceiptsWithCloudInternal()
             runAutomatic30DayHostingBilling()
+            syncPaymentEscrowAndWalletWithCloudInternal()
+            processExpiredEscrowReleasesLocalAndCloud()
             _isSupabaseBusy.value = false
             _isRefreshing.value = false
             _lastSyncTimestamp.value = System.currentTimeMillis()
@@ -3414,6 +3926,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ) {
             _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState()
         }
+        clearCheckoutSnapshot()
         screenStack.removeAll { it == AppScreen.CHECKOUT }
         _checkoutSessionNonce.value = _checkoutSessionNonce.value + 1L
     }
@@ -3681,6 +4194,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         _cartItems.value = currentList
+        persistCartItems(currentList)
         // Clear any prior completed order receipt / verified Paystack state so placing a new order works immediately without restarting the app
         _activeReceipt.value = null
         if (_currentScreen.value != AppScreen.CHECKOUT) {
@@ -3721,6 +4235,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             _cartItems.value = currentList
+            persistCartItems(currentList)
         }
     }
 
@@ -3746,15 +4261,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val item = currentList[index]
             currentList[index] = item.copy(quantity = item.quantity + additionalQtyNeeded)
             _cartItems.value = currentList
+            persistCartItems(currentList)
         }
     }
 
     fun removeCartItem(cartItemId: String) {
-        _cartItems.value = _cartItems.value.filterNot { it.cartItemId == cartItemId }
+        val next = _cartItems.value.filterNot { it.cartItemId == cartItemId }
+        _cartItems.value = next
+        persistCartItems(next)
     }
 
     fun clearCart() {
         _cartItems.value = emptyList()
+        persistCartItems(emptyList())
     }
 
     fun reorderFromOrder(order: Order): Pair<Int, Int> {
@@ -3800,7 +4319,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return addedLines to skippedLines
     }
 
-    // Checkout & Order Placement (with Loyalty Points & Delivery Zone support)
+    // Checkout & Order Placement (with Loyalty Points, Delivery Zone, Wallet & Escrow support)
     fun placeOrder(
         customerName: String,
         customerEmail: String,
@@ -3822,11 +4341,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         specialLoyaltyPriorOrderIds: List<String> = emptyList(),
         isCreditAlertReceived: Boolean = false,
         creditVerificationStatus: CreditVerificationStatus = CreditVerificationStatus.PENDING_CREDIT,
+        walletAmountUsed: Double = 0.0,
+        savedCardLast4: String = "",
         onSuccess: (Order) -> Unit,
         onFailure: (String) -> Unit
     ) {
         viewModelScope.launch {
-            val items = _cartItems.value
+            val items = reloadPersistedCartIfEmpty()
             val lockedCartItem = items.firstOrNull { isProductCatalogLocked(it.product) }
             if (lockedCartItem != null) {
                 onFailure("Cannot place order: '${lockedCartItem.product.title}' is currently Display Only (Admin Catalog Lock active).")
@@ -3843,6 +4364,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val discountedSubtotal = (subtotal - safeCouponDiscount - safeLoyaltyDiscount).coerceAtLeast(0.0)
             val deliveryFee = deliveryFeeAmount
             val total = customBargainTotal ?: (discountedSubtotal + deliveryFee)
+            val safeWalletUsed = walletAmountUsed.coerceIn(0.0, minOf(_userWallet.value.balanceNaira, total))
             val effectiveMerchandiseTotal = customBargainTotal
                 ?.let { (it - deliveryFee).coerceAtLeast(0.0) }
                 ?: discountedSubtotal
@@ -3868,6 +4390,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     " [Loyalty: -$loyaltyPointsRedeemed pts (-₦${safeLoyaltyDiscount.toInt()})]"
                 else -> ""
             }
+            val walletNoteSuffix = if (safeWalletUsed > 0.0) {
+                " [ODIYA Wallet Applied: -₦${safeWalletUsed.toInt()}]"
+            } else ""
 
             val partnerItems = items.filter { it.product.partnerId.isNotBlank() }
             val primaryPartnerId = partnerItems.firstOrNull()?.product?.partnerId ?: ""
@@ -3884,23 +4409,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 (gross - share247).coerceAtLeast(0.0)
             }
 
+            val (linkedCustomerId, linkedEmail, linkedPhone) = resolveOrLinkCheckoutCustomerProfile(
+                name = customerName,
+                phone = customerPhone,
+                email = customerEmail
+            )
+
             val baseVerificationNote = when (creditVerificationStatus) {
                 CreditVerificationStatus.CONFIRMED_CREDITED ->
-                    "ORDER & PAYMENT CONFIRMED — ODIYA Credited via ${paymentMethod.title}$couponNoteSuffix$loyaltyNoteSuffix"
+                    "ORDER & PAYMENT CONFIRMED — ODIYA Credited via ${paymentMethod.title}$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
                 CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED ->
-                    "ORDER & PAYMENT FAILED — ODIYA Account Not Yet Credited$couponNoteSuffix$loyaltyNoteSuffix"
+                    "ORDER & PAYMENT FAILED — ODIYA Account Not Yet Credited$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
                 CreditVerificationStatus.NETWORK_DELAYED_PENDING ->
-                    "ORDER & PAYMENT FAILED (Network Delay) — Transfer Queued, Auto-Confirming Upon Credit$couponNoteSuffix$loyaltyNoteSuffix"
+                    "ORDER & PAYMENT FAILED (Network Delay) — Transfer Queued, Auto-Confirming Upon Credit$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
                 CreditVerificationStatus.PENDING_CREDIT ->
-                    "Payment Receipt Submitted - Awaiting ODIYA Credit Alert Confirmation$couponNoteSuffix$loyaltyNoteSuffix"
+                    "Order & Payment Receipt Submitted — Awaiting ODIYA Account Credit Confirmation$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
             }
 
+            val isEscrowEligible = isCreditAlertReceived &&
+                paymentMethod != PaymentMethod.CASH_ON_DELIVERY &&
+                paymentMethod != PaymentMethod.POS_TRANSFER
+            val initialEscrowStatus = if (isEscrowEligible) EscrowStatus.HELD else EscrowStatus.NONE
+            val nowMs = System.currentTimeMillis()
+            val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
+
             val newOrder = Order(
-                orderId = "ORD-${System.currentTimeMillis().toString().takeLast(7)}",
-                customerId = _currentCustomer.value?.id ?: "guest-${UUID.randomUUID().toString().take(6)}",
+                orderId = "ORD-${nowMs.toString().takeLast(7)}",
+                customerId = linkedCustomerId,
                 customerName = customerName,
-                customerEmail = customerEmail,
-                customerPhone = customerPhone,
+                customerEmail = linkedEmail,
+                customerPhone = linkedPhone,
                 deliveryAddress = "$deliveryAddress [Delivery: $deliveryConditionTitle (₦$deliveryFee)]",
                 itemsSummary = summary,
                 totalAmount = total,
@@ -3909,8 +4447,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 paymentAccount = paymentAccountOrTerminal,
                 paymentReference = paymentReference,
                 senderName = senderName,
-                status = OrderStatus.PENDING_VERIFICATION,
-                createdAt = System.currentTimeMillis(),
+                status = if (isCreditAlertReceived) OrderStatus.CONFIRMED else OrderStatus.PENDING_VERIFICATION,
+                createdAt = nowMs,
                 verificationNote = baseVerificationNote,
                 receiptImageUrl = receiptImageUrl,
                 partnerId = primaryPartnerId,
@@ -3918,20 +4456,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 partnerCommissionAmount = totalPartnerCommissionAmt,
                 partnerNetPayout = totalPartnerNetAmt,
                 isCreditAlertConfirmed = isCreditAlertReceived,
-                creditVerificationStatus = creditVerificationStatus
+                creditVerificationStatus = creditVerificationStatus,
+                escrowStatus = initialEscrowStatus,
+                escrowAmount = if (isEscrowEligible) total else 0.0,
+                escrowReleaseAt = if (isEscrowEligible) nowMs + sevenDaysMs else 0L,
+                walletAmountUsed = safeWalletUsed,
+                savedCardLast4 = savedCardLast4
             )
 
             val result = repository.createOrder(newOrder)
             if (result.isSuccess) {
                 val savedOrder = result.getOrThrow().copy(
                     isCreditAlertConfirmed = isCreditAlertReceived,
-                    creditVerificationStatus = creditVerificationStatus
+                    creditVerificationStatus = creditVerificationStatus,
+                    escrowStatus = initialEscrowStatus,
+                    escrowAmount = newOrder.escrowAmount,
+                    escrowReleaseAt = newOrder.escrowReleaseAt,
+                    walletAmountUsed = safeWalletUsed,
+                    savedCardLast4 = savedCardLast4
                 )
                 setOrderCreditState(
                     orderId = savedOrder.orderId,
                     confirmed = isCreditAlertReceived,
                     status = creditVerificationStatus
                 )
+                setOrderEscrowMeta(
+                    orderId = savedOrder.orderId,
+                    meta = OrderEscrowMeta(
+                        escrowStatus = initialEscrowStatus,
+                        escrowAmount = savedOrder.escrowAmount,
+                        escrowReleaseAt = savedOrder.escrowReleaseAt,
+                        walletAmountUsed = safeWalletUsed,
+                        savedCardLast4 = savedCardLast4
+                    )
+                )
+                if (safeWalletUsed > 0.0) {
+                    debitWalletForOrderInternal(
+                        customerId = linkedCustomerId,
+                        customerEmail = linkedEmail,
+                        customerPhone = linkedPhone,
+                        orderId = savedOrder.orderId,
+                        amountNaira = safeWalletUsed
+                    )
+                }
+                if (isEscrowEligible) {
+                    lockOrderFundsInEscrowInternal(savedOrder)
+                }
                 recordOrderCategoriesForLoyalty(
                     orderId = savedOrder.orderId,
                     categories = items.map { it.product.category }
@@ -3944,11 +4514,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 persistDeliveryInfoLocally(
                     fullName = customerName,
-                    phoneNumber = customerPhone,
+                    phoneNumber = linkedPhone,
                     deliveryAddress = deliveryAddress,
                     senderName = senderName.ifBlank { customerName }
                 )
-                saveCustomerDeliveryInfo(customerName, customerPhone, deliveryAddress)
+                saveCustomerDeliveryInfo(customerName, linkedPhone, deliveryAddress)
 
                 updateLoyaltyAfterOrder(
                     pointsRedeemed = loyaltyPointsRedeemed,
@@ -3961,12 +4531,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         partnerItems = partnerItems,
                         eventType = PartnerTransactionType.CUSTOMER_ORDER_PAYMENT_ALERT,
                         discountFactor = discountFactor,
-                        creditPartnerTotals = true
+                        creditPartnerTotals = isCreditAlertReceived
                     )
                 }
 
                 clearCart()
                 _pendingSharedReceipt.value = null
+                updateCheckoutSnapshot {
+                    it.copy(
+                        pendingOrderId = if (isCreditAlertReceived) "" else savedOrder.orderId,
+                        receiptUri = if (isCreditAlertReceived) "" else receiptImageUrl
+                    )
+                }
 
                 if (_selectedDeliveryZone.value.id == "zone_pickup" ||
                     deliveryConditionTitle.contains("Pickup Station", ignoreCase = true)
@@ -4024,7 +4600,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             isNetworkDelay = false
                         )
                     }
-                    CreditVerificationStatus.PENDING_CREDIT -> Unit
+                    CreditVerificationStatus.PENDING_CREDIT -> {
+                        ShopNotificationHelper.notifyReceiptSubmittedPendingCredit(
+                            context = getApplication(),
+                            orderId = savedOrder.orderId,
+                            portalTitle = paymentMethod.title,
+                            amountText = "₦${String.format(java.util.Locale.US, "%,.0f", savedOrder.totalAmount)}"
+                        )
+                    }
                 }
 
                 val syncErr = repository.lastCloudSyncError
@@ -4063,7 +4646,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         senderName: String,
         deliveryConditionTitle: String,
         deliveryFeeAmount: Double,
-        simulateCreditAlertReceived: Boolean = true,
+        simulateCreditAlertReceived: Boolean = false,
         simulateNetworkDelay: Boolean = false,
         receiptImageUrl: String = "",
         customBargainTotal: Double? = null,
@@ -4128,6 +4711,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             confirmedCreditNotifiedOrderIds.add(orderId)
             repository.updateOrderStatus(orderId, promotedStatus, newNote)
+            if (ord.paymentMethod != PaymentMethod.CASH_ON_DELIVERY &&
+                ord.paymentMethod != PaymentMethod.POS_TRANSFER &&
+                ord.escrowStatus == EscrowStatus.NONE
+            ) {
+                lockOrderFundsInEscrowInternal(
+                    ord.copy(
+                        status = promotedStatus,
+                        isCreditAlertConfirmed = true,
+                        creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED
+                    )
+                )
+            }
             val updatedQueue = _offlineQueue.value.filterNot {
                 it.type == OfflineActionType.PAYMENT_CREDIT_SYNC && it.referenceId == orderId
             }
@@ -4190,8 +4785,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onResult(false, "Network offline — queued. Will auto-confirm as soon as network restores.")
             return
         }
-        recordOrderCreditAlertReceived(orderId, "Direct Portal Settlement Verified")
-        onResult(true, "✅ ORDER & PAYMENT CONFIRMED! ODIYA account credited & Admin Payment Confirmation enabled.")
+        viewModelScope.launch {
+            verifyOrderCreditStatusLiveInternal(orderId = orderId, onResult = onResult)
+        }
     }
 
     fun calculateCartPaystackSplitPlan(
@@ -4339,8 +4935,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             paymentChannelMode = paymentChannelMode.name,
                             activeChannels = resolvedChannels
                         )
+                        updateCheckoutSnapshot { snap ->
+                            snap.copy(
+                                paymentMethodName = PaymentMethod.PAYSTACK.name,
+                                pendingOrderId = createdOrder.orderId,
+                                paymentReference = initRes.reference
+                            )
+                        }
                         onReadyToOpenUrl(initRes.authorizationUrl, createdOrder, initRes.reference)
                     } else {
+                        updateCheckoutSnapshot { snap ->
+                            snap.copy(
+                                paymentMethodName = PaymentMethod.PAYSTACK.name,
+                                pendingOrderId = createdOrder.orderId,
+                                paymentReference = initRes.reference.ifBlank { previewRef }
+                            )
+                        }
                         _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState(
                             isLoading = false,
                             orderId = createdOrder.orderId,
@@ -4568,6 +5178,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (targetOrderId.isNotBlank()) {
                         recordOrderCreditAlertReceived(targetOrderId, "Paystack Verified (${verifyRes.channel} • $cleanRef)")
                     }
+                    verifyRes.authorizationToken?.takeIf { _checkoutSnapshot.value.saveCardForFuture }?.let { token ->
+                        saveTokenizedCardFromVerify(
+                            token = token,
+                            customerName = matchedOrder?.customerName.orEmpty(),
+                            customerPhone = matchedOrder?.customerPhone.orEmpty(),
+                            customerEmail = matchedOrder?.customerEmail.orEmpty()
+                        )
+                    }
                     val offsetPartnerId = currentState.partnerId.ifBlank { matchedOrder?.partnerId.orEmpty() }
                     val offsetNaira = currentState.hostingOffsetAppliedNaira
                     if (offsetPartnerId.isNotBlank() && offsetNaira > 0.0) {
@@ -4582,7 +5200,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
                         isLoading = false,
                         isVerifiedPaid = true,
-                        statusMessage = "✅ Paystack Verified (${verifyRes.channel}) • Order $targetOrderId Confirmed!"
+                        statusMessage = "✅ Paystack Verified (${verifyRes.channel}) • Order $targetOrderId Confirmed & Escrowed!"
                     )
                     onResult(true, "✅ Paystack payment confirmed for order $targetOrderId!")
                 }
@@ -5384,8 +6002,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val activePaystackOrderId = if (isExplicitNonPaystack) "" else _paystackCheckoutState.value.orderId
             val methodTag = pending.detectedPaymentMethod?.title ?: pending.sourceAppLabel
-            // On cold start from Share -> ODIYA, Room cart items may take ~100-400ms to emit; wait briefly before deciding navigation.
-            if (_cartItems.value.isEmpty() && activePaystackOrderId.isBlank()) {
+            // Ensure persisted cart & checkout state survive Share -> ODIYA process recreation / bank app switching
+            reloadPersistedCartIfEmpty()
+            updateCheckoutSnapshot { snap ->
+                snap.copy(
+                    stepName = "UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL",
+                    paymentMethodName = pending.detectedPaymentMethod?.name ?: snap.paymentMethodName,
+                    paymentReference = pending.extractedReference.ifBlank { snap.paymentReference },
+                    senderName = pending.extractedSender.ifBlank { snap.senderName },
+                    receiptUri = pending.receiptUri.ifBlank { snap.receiptUri },
+                    pendingOrderId = snap.pendingOrderId.ifBlank { activePaystackOrderId }
+                )
+            }
+            if (_cartItems.value.isEmpty() && activePaystackOrderId.isBlank() && _checkoutSnapshot.value.pendingOrderId.isBlank()) {
                 withTimeoutOrNull(700L) {
                     _cartItems.first { it.isNotEmpty() }
                 }
@@ -5399,7 +6028,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 navigateTo(AppScreen.CHECKOUT)
                 onFeedback("✅ $methodTag receipt attached directly to Paystack Order $activePaystackOrderId!")
-            } else if (_cartItems.value.isNotEmpty() || savedFileUri != null || pending.extractedReference.isNotBlank() || activePaystackOrderId.isNotBlank()) {
+            } else if (_cartItems.value.isNotEmpty() || savedFileUri != null || pending.extractedReference.isNotBlank() || activePaystackOrderId.isNotBlank() || _checkoutSnapshot.value.pendingOrderId.isNotBlank()) {
                 navigateTo(AppScreen.CHECKOUT)
                 onFeedback("✅ $methodTag receipt automatically pasted into Checkout!")
             } else {
@@ -8130,6 +8759,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val note = reason.trim().ifBlank { "Cancelled by customer prior to dispatch" }
             val res = repository.updateOrderStatus(orderId, OrderStatus.CANCELLED, note)
             if (res.isSuccess) {
+                var walletNote = ""
+                if ((order.isCreditAlertConfirmed || order.escrowStatus == EscrowStatus.HELD || order.walletAmountUsed > 0.0) &&
+                    order.totalAmount > 0.0 &&
+                    (order.paymentMethod != PaymentMethod.CASH_ON_DELIVERY || order.walletAmountUsed > 0.0)
+                ) {
+                    val refundAmt = if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) order.walletAmountUsed else order.totalAmount
+                    if (refundAmt > 0.0) {
+                        creditInternalWalletRefund(
+                            order = order,
+                            refundAmountNaira = refundAmt,
+                            reason = "Order Cancelled ($orderId): $note"
+                        )
+                        walletNote = " • ₦${refundAmt.toInt()} refunded to your ODIYA Wallet!"
+                    }
+                }
                 if (!isOnline.value) {
                     enqueueOfflineAction(
                         type = OfflineActionType.CLOUD_INVENTORY_SYNC,
@@ -8137,7 +8781,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         summary = "Sync Order Cancellation ($orderId)"
                     )
                 }
-                onComplete(true, "Order $orderId cancelled and inventory restored.")
+                onComplete(true, "Order $orderId cancelled and inventory restored$walletNote")
             } else {
                 onComplete(false, res.exceptionOrNull()?.message ?: "Unable to cancel order.")
             }
@@ -8202,11 +8846,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistReturnRequests(updated)
         if (status == ReturnRefundStatus.REFUNDED) {
             viewModelScope.launch {
+                val returnOrd = allOrders.value.find { it.orderId == target.orderId }
                 repository.updateOrderStatus(
                     target.orderId,
                     OrderStatus.CANCELLED,
-                    "Refunded (${target.id}): ${adminNote.ifBlank { target.reason }}"
+                    "Refunded to ODIYA Wallet (${target.id}): ${adminNote.ifBlank { target.reason }}"
                 )
+                if (returnOrd != null && target.refundAmount > 0.0) {
+                    creditInternalWalletRefund(
+                        order = returnOrd,
+                        refundAmountNaira = target.refundAmount,
+                        reason = "Approved Return Refund (${target.id}): ${adminNote.ifBlank { target.reason }}"
+                    )
+                }
             }
         }
         ShopNotificationHelper.notifyReturnRefundUpdate(
@@ -10140,4 +10792,840 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    // =====================================================================
+    // JUMIAPAY ESCROW, WALLET, SAVED CARDS & ATOMIC RECEIPT VERIFICATION
+    // =====================================================================
+
+    private suspend fun verifyOrderCreditStatusLiveInternal(
+        orderId: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        val ord = allOrders.value.find { it.orderId == orderId }
+        if (ord == null) {
+            onResult?.invoke(false, "Order $orderId not found.")
+            return
+        }
+        if (ord.isCreditAlertConfirmed && ord.creditVerificationStatus == CreditVerificationStatus.CONFIRMED_CREDITED) {
+            if (confirmedCreditNotifiedOrderIds.add(orderId)) {
+                ShopNotificationHelper.notifyPaymentConfirmedReceipt(
+                    context = getApplication(),
+                    orderId = orderId,
+                    portalTitle = ord.paymentMethod.title,
+                    amountText = "₦${String.format(Locale.US, "%,.0f", ord.totalAmount)}"
+                )
+            }
+            onResult?.invoke(true, "ORDER & PAYMENT CONFIRMED ($orderId)")
+            return
+        }
+        if (!isOnline.value) {
+            setOrderCreditState(orderId, false, CreditVerificationStatus.NETWORK_DELAYED_PENDING)
+            onResult?.invoke(false, "Network offline — awaiting connection to confirm ODIYA credit.")
+            return
+        }
+
+        val sbCfg = repository.supabaseSync.getConfig()
+        val profile = _storeProfile.value
+        val formattedAmt = "₦${String.format(Locale.US, "%,.0f", ord.totalAmount)}"
+        val isPaystackOrder = ord.paymentMethod == PaymentMethod.PAYSTACK ||
+            ord.paymentMethod == PaymentMethod.SAVED_CARD ||
+            ord.paymentReference.startsWith("PSK", ignoreCase = true)
+
+        if (isPaystackOrder && ord.paymentReference.isNotBlank() && !repository.supabaseSync.isPlaceholderConfig()) {
+            val psRes = paystackGateway.verifyTransaction(
+                supabaseUrl = sbCfg.url,
+                supabaseAnonKey = sbCfg.anonKey,
+                overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                reference = ord.paymentReference
+            )
+            if (psRes.success) {
+                psRes.authorizationToken?.takeIf { _checkoutSnapshot.value.saveCardForFuture }?.let { token ->
+                    saveTokenizedCardFromVerify(
+                        token = token,
+                        customerName = ord.customerName,
+                        customerPhone = ord.customerPhone,
+                        customerEmail = ord.customerEmail
+                    )
+                }
+                recordOrderCreditAlertReceived(orderId, "Paystack Verified (${psRes.channel} • ${psRes.reference})")
+                onResult?.invoke(true, "✅ Paystack confirmed ODIYA account credited for $orderId!")
+                return
+            } else if (psRes.status.lowercase(Locale.US) in setOf("failed", "abandoned", "reversed")) {
+                setOrderCreditState(orderId, false, CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED)
+                ShopNotificationHelper.notifyPaymentFailedUncredited(
+                    context = getApplication(),
+                    orderId = orderId,
+                    portalTitle = ord.paymentMethod.title,
+                    amountText = formattedAmt,
+                    isNetworkDelay = false
+                )
+                onResult?.invoke(false, psRes.message.ifBlank { "Payment failed (${psRes.status}). ODIYA account not credited." })
+                return
+            }
+        }
+
+        if (!repository.supabaseSync.isPlaceholderConfig()) {
+            val cloudCheck = repository.supabaseSync.verifyOrderCreditStatusInCloud(
+                orderId = ord.orderId,
+                paymentReference = ord.paymentReference
+            )
+            if (cloudCheck.isSuccess) {
+                val (isPaid, cloudStatus, resolvedRef) = cloudCheck.getOrThrow()
+                if (isPaid) {
+                    recordOrderCreditAlertReceived(orderId, "Supabase Verified ($resolvedRef)")
+                    onResult?.invoke(true, "✅ Supabase & Paystack confirmed ODIYA account credited for $orderId!")
+                    return
+                } else if (cloudStatus in setOf("failed", "abandoned", "reversed")) {
+                    setOrderCreditState(orderId, false, CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED)
+                    ShopNotificationHelper.notifyPaymentFailedUncredited(
+                        context = getApplication(),
+                        orderId = orderId,
+                        portalTitle = ord.paymentMethod.title,
+                        amountText = formattedAmt,
+                        isNetworkDelay = false
+                    )
+                    onResult?.invoke(false, "Payment remains UNCREDITED ($cloudStatus). ODIYA account has not received funds yet.")
+                    return
+                }
+            }
+        }
+
+        // Not yet confirmed credited — strictly keep PENDING_CREDIT (never fake ORDER & PAYMENT CONFIRMED)
+        setOrderCreditState(orderId, false, CreditVerificationStatus.PENDING_CREDIT)
+        onResult?.invoke(
+            false,
+            "Order & receipt saved ($orderId). Waiting for Paystack / Supabase to confirm ODIYA account credit before issuing ORDER & PAYMENT CONFIRMED."
+        )
+    }
+
+    fun submitOrderAndPaymentReceiptAtomically(
+        customerName: String,
+        customerEmail: String,
+        customerPhone: String,
+        deliveryAddress: String,
+        paymentMethod: PaymentMethod,
+        paymentAccountOrTerminal: String,
+        paymentReference: String,
+        senderName: String,
+        deliveryConditionTitle: String,
+        deliveryFeeAmount: Double,
+        receiptImageUrl: String,
+        customBargainTotal: Double? = null,
+        appliedCouponCode: String = "",
+        couponDiscountAmount: Double = 0.0,
+        loyaltyPointsRedeemed: Int = 0,
+        loyaltyDiscountAmount: Double = 0.0,
+        specialLoyaltyOfferClaimed: Boolean = false,
+        specialLoyaltyPriorOrderIds: List<String> = emptyList(),
+        useWalletBalance: Boolean = _checkoutSnapshot.value.useWalletBalance,
+        walletAppliedNaira: Double = _checkoutSnapshot.value.walletAppliedNaira,
+        savedCardLast4: String = "",
+        onResult: (Boolean, Order?, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val restoredCart = reloadPersistedCartIfEmpty()
+            val pendingId = _checkoutSnapshot.value.pendingOrderId
+                .ifBlank { _paystackCheckoutState.value.orderId }
+            val existingPending = pendingId.takeIf { it.isNotBlank() }?.let { id ->
+                allOrders.value.find { it.orderId == id }
+            }
+
+            // Case 1: Cart was already cleared when pending Paystack/Portal order was created,
+            // and customer returned via Share Receipt -> ODIYA. Attach receipt + verify credit atomically.
+            if (restoredCart.isEmpty() && existingPending != null) {
+                val effectiveSender = senderName.trim().ifBlank { existingPending.senderName.ifBlank { customerName } }
+                val effectiveRef = paymentReference.trim().ifBlank { existingPending.paymentReference }
+                val resolvedReceipt = receiptImageUrl.ifBlank { existingPending.receiptImageUrl }
+                val noteText = if (existingPending.isCreditAlertConfirmed) {
+                    existingPending.verificationNote
+                } else {
+                    "Order & Payment Receipt Submitted via ${paymentMethod.title} — Awaiting ODIYA Account Credit Confirmation"
+                }
+                if (receiptImageUrl.isNotBlank() || effectiveRef != existingPending.paymentReference) {
+                    repository.updateOrderReceiptDetails(
+                        orderId = existingPending.orderId,
+                        receiptImageUrl = resolvedReceipt,
+                        senderName = effectiveSender,
+                        paymentReference = effectiveRef,
+                        status = existingPending.status,
+                        note = noteText
+                    )
+                }
+                val updatedPendingSnapshot = existingPending.copy(
+                    receiptImageUrl = resolvedReceipt,
+                    senderName = effectiveSender,
+                    paymentReference = effectiveRef,
+                    verificationNote = noteText
+                )
+                _pendingSharedReceipt.value = null
+                clearCart()
+                updateCheckoutSnapshot { it.copy(receiptUri = resolvedReceipt, paymentReference = effectiveRef) }
+                verifyOrderCreditStatusLiveInternal(existingPending.orderId) { confirmed, verifyMsg ->
+                    val flowOrder = allOrders.value.find { it.orderId == existingPending.orderId }
+                    val latestOrder = (flowOrder ?: updatedPendingSnapshot).copy(
+                        receiptImageUrl = resolvedReceipt.ifBlank { flowOrder?.receiptImageUrl.orEmpty() },
+                        senderName = effectiveSender.ifBlank { flowOrder?.senderName.orEmpty() },
+                        paymentReference = effectiveRef.ifBlank { flowOrder?.paymentReference.orEmpty() }
+                    )
+                    if (!confirmed) {
+                        ShopNotificationHelper.notifyReceiptSubmittedPendingCredit(
+                            context = getApplication(),
+                            orderId = existingPending.orderId,
+                            portalTitle = paymentMethod.title,
+                            amountText = "₦${String.format(Locale.US, "%,.0f", latestOrder.totalAmount)}"
+                        )
+                    } else {
+                        clearCheckoutSnapshot()
+                    }
+                    onResult(confirmed, latestOrder, verifyMsg)
+                }
+                return@launch
+            }
+
+            if (restoredCart.isEmpty()) {
+                onResult(false, null, "No items in cart or active pending order to submit.")
+                return@launch
+            }
+
+            val cartSubtotalVal = restoredCart.sumOf { it.unitPrice * it.quantity }
+            val safeCoup = couponDiscountAmount.coerceIn(0.0, cartSubtotalVal)
+            val safeLoy = loyaltyDiscountAmount.coerceIn(0.0, (cartSubtotalVal - safeCoup).coerceAtLeast(0.0))
+            val expectedTotal = customBargainTotal ?: ((cartSubtotalVal - safeCoup - safeLoy).coerceAtLeast(0.0) + deliveryFeeAmount)
+            val effectiveWalletAmt = if (useWalletBalance) {
+                walletAppliedNaira.takeIf { it > 0.0 }?.coerceIn(0.0, minOf(_userWallet.value.balanceNaira, expectedTotal))
+                    ?: minOf(_userWallet.value.balanceNaira, expectedTotal)
+            } else if (paymentMethod == PaymentMethod.WALLET) {
+                minOf(_userWallet.value.balanceNaira, expectedTotal)
+            } else 0.0
+            val walletCoversAll = (effectiveWalletAmt >= expectedTotal - 0.5) && expectedTotal > 0.0
+
+            val resolvedRef = paymentReference.trim().ifBlank {
+                "${paymentMethod.name.take(4)}-ODY-${UUID.randomUUID().toString().take(8).uppercase()}"
+            }
+
+            placeOrder(
+                customerName = customerName,
+                customerEmail = customerEmail,
+                customerPhone = customerPhone,
+                deliveryAddress = deliveryAddress,
+                paymentMethod = if (walletCoversAll) PaymentMethod.WALLET else paymentMethod,
+                paymentAccountOrTerminal = if (walletCoversAll) "ODIYA In-App Wallet" else paymentAccountOrTerminal,
+                paymentReference = resolvedRef,
+                senderName = senderName.ifBlank { customerName },
+                deliveryConditionTitle = deliveryConditionTitle,
+                deliveryFeeAmount = deliveryFeeAmount,
+                receiptImageUrl = receiptImageUrl,
+                customBargainTotal = customBargainTotal,
+                appliedCouponCode = appliedCouponCode,
+                couponDiscountAmount = couponDiscountAmount,
+                loyaltyPointsRedeemed = loyaltyPointsRedeemed,
+                loyaltyDiscountAmount = loyaltyDiscountAmount,
+                specialLoyaltyOfferClaimed = specialLoyaltyOfferClaimed,
+                specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
+                isCreditAlertReceived = walletCoversAll,
+                creditVerificationStatus = if (walletCoversAll) CreditVerificationStatus.CONFIRMED_CREDITED else CreditVerificationStatus.PENDING_CREDIT,
+                walletAmountUsed = effectiveWalletAmt,
+                savedCardLast4 = savedCardLast4,
+                onSuccess = { createdOrder ->
+                    if (walletCoversAll) {
+                        clearCheckoutSnapshot()
+                        onResult(true, createdOrder, "✅ ORDER & PAYMENT CONFIRMED using ODIYA Wallet (${createdOrder.orderId})! Funds protected in Escrow.")
+                    } else {
+                        viewModelScope.launch {
+                            verifyOrderCreditStatusLiveInternal(createdOrder.orderId) { confirmed, msg ->
+                                val refreshed = allOrders.value.find { it.orderId == createdOrder.orderId } ?: createdOrder
+                                if (confirmed) clearCheckoutSnapshot()
+                                onResult(confirmed, refreshed, msg)
+                            }
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    onResult(false, null, err)
+                }
+            )
+        }
+    }
+
+    fun payWithSavedCardOneClick(
+        savedCard: SavedPaymentCard,
+        customerName: String,
+        customerPhone: String,
+        deliveryAddress: String,
+        deliveryConditionTitle: String,
+        deliveryFeeAmount: Double,
+        customBargainTotal: Double? = null,
+        appliedCouponCode: String = "",
+        couponDiscountAmount: Double = 0.0,
+        loyaltyPointsRedeemed: Int = 0,
+        loyaltyDiscountAmount: Double = 0.0,
+        specialLoyaltyOfferClaimed: Boolean = false,
+        specialLoyaltyPriorOrderIds: List<String> = emptyList(),
+        useWalletBalance: Boolean = false,
+        walletAppliedNaira: Double = 0.0,
+        onResult: (Boolean, Order?, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val items = reloadPersistedCartIfEmpty()
+            if (items.isEmpty()) {
+                onResult(false, null, "Cart is empty.")
+                return@launch
+            }
+            val (linkedId, linkedEmail, linkedPhone) = resolveOrLinkCheckoutCustomerProfile(
+                name = customerName,
+                phone = customerPhone,
+                email = savedCard.customerEmail
+            )
+            val subtotal = items.sumOf { it.unitPrice * it.quantity }
+            val safeCoup = couponDiscountAmount.coerceIn(0.0, subtotal)
+            val safeLoy = loyaltyDiscountAmount.coerceIn(0.0, (subtotal - safeCoup).coerceAtLeast(0.0))
+            val total = customBargainTotal ?: ((subtotal - safeCoup - safeLoy).coerceAtLeast(0.0) + deliveryFeeAmount)
+            val effectiveWalletAmt = if (useWalletBalance) {
+                walletAppliedNaira.coerceIn(0.0, minOf(_userWallet.value.balanceNaira, total))
+            } else 0.0
+            val remainderToCharge = (total - effectiveWalletAmt).coerceAtLeast(0.0)
+            val ref = paystackGateway.generatePaystackReference("CARD${savedCard.last4}")
+
+            placeOrder(
+                customerName = customerName,
+                customerEmail = linkedEmail,
+                customerPhone = linkedPhone,
+                deliveryAddress = deliveryAddress,
+                paymentMethod = PaymentMethod.SAVED_CARD,
+                paymentAccountOrTerminal = "Saved ${savedCard.cardBrand} •••• ${savedCard.last4} (Paystack Token)",
+                paymentReference = ref,
+                senderName = customerName,
+                deliveryConditionTitle = deliveryConditionTitle,
+                deliveryFeeAmount = deliveryFeeAmount,
+                receiptImageUrl = "",
+                customBargainTotal = customBargainTotal,
+                appliedCouponCode = appliedCouponCode,
+                couponDiscountAmount = couponDiscountAmount,
+                loyaltyPointsRedeemed = loyaltyPointsRedeemed,
+                loyaltyDiscountAmount = loyaltyDiscountAmount,
+                specialLoyaltyOfferClaimed = specialLoyaltyOfferClaimed,
+                specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
+                isCreditAlertReceived = remainderToCharge <= 0.5,
+                creditVerificationStatus = if (remainderToCharge <= 0.5) CreditVerificationStatus.CONFIRMED_CREDITED else CreditVerificationStatus.PENDING_CREDIT,
+                walletAmountUsed = effectiveWalletAmt,
+                savedCardLast4 = savedCard.last4,
+                onSuccess = { createdOrder ->
+                    if (remainderToCharge <= 0.5) {
+                        clearCheckoutSnapshot()
+                        onResult(true, createdOrder, "✅ ORDER & PAYMENT CONFIRMED via ODIYA Wallet!")
+                        return@placeOrder
+                    }
+                    viewModelScope.launch {
+                        val sbCfg = repository.supabaseSync.getConfig()
+                        val profile = _storeProfile.value
+                        val chargeRes = paystackGateway.chargeSavedCardAuthorization(
+                            supabaseUrl = sbCfg.url,
+                            supabaseAnonKey = sbCfg.anonKey,
+                            overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                            orderId = createdOrder.orderId,
+                            authorizationCode = savedCard.authorizationCode,
+                            customerId = linkedId,
+                            customerEmail = savedCard.customerEmail.ifBlank { linkedEmail },
+                            customerName = customerName,
+                            customerPhone = linkedPhone,
+                            amountNaira = remainderToCharge,
+                            reference = ref
+                        )
+                        if (chargeRes.success) {
+                            recordOrderCreditAlertReceived(
+                                orderId = createdOrder.orderId,
+                                portalRef = "1-Click Saved Card (${savedCard.cardBrand} •••• ${savedCard.last4} • ${chargeRes.reference})"
+                            )
+                            clearCheckoutSnapshot()
+                            val updatedOrd = allOrders.value.find { it.orderId == createdOrder.orderId } ?: createdOrder
+                            onResult(true, updatedOrd, chargeRes.message)
+                        } else {
+                            val isHardFail = chargeRes.status.lowercase(Locale.US) in setOf("failed", "declined", "abandoned", "reversed")
+                            setOrderCreditState(
+                                orderId = createdOrder.orderId,
+                                confirmed = false,
+                                status = if (isHardFail) CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED else CreditVerificationStatus.PENDING_CREDIT
+                            )
+                            onResult(false, createdOrder, chargeRes.message)
+                        }
+                    }
+                },
+                onFailure = { err -> onResult(false, null, err) }
+            )
+        }
+    }
+
+    fun saveTokenizedCardFromVerify(
+        token: com.example.data.remote.PaystackAuthorizationToken,
+        customerName: String = "",
+        customerPhone: String = "",
+        customerEmail: String = ""
+    ) {
+        if (!token.reusable || token.authorizationCode.isBlank() || token.last4.isBlank()) return
+        val (custId, resolvedEmail, resolvedPhone) = resolveOrLinkCheckoutCustomerProfile(
+            name = customerName,
+            phone = customerPhone,
+            email = customerEmail
+        )
+        val duplicate = _savedPaymentCards.value.any {
+            it.authorizationCode == token.authorizationCode ||
+                (token.signature.isNotBlank() && it.signature == token.signature && it.last4 == token.last4)
+        }
+        if (duplicate) return
+
+        val card = SavedPaymentCard(
+            customerId = custId,
+            customerEmail = resolvedEmail,
+            customerPhone = resolvedPhone,
+            authorizationCode = token.authorizationCode,
+            cardBrand = token.cardBrand.ifBlank { "Card" },
+            last4 = token.last4.takeLast(4),
+            expMonth = token.expMonth,
+            expYear = token.expYear,
+            bankName = token.bankName,
+            signature = token.signature,
+            isDefault = _savedPaymentCards.value.isEmpty(),
+            createdAt = System.currentTimeMillis()
+        )
+        val next = listOf(card) + _savedPaymentCards.value
+        _savedPaymentCards.value = next
+        persistSavedPaymentCards(next)
+        viewModelScope.launch {
+            if (!repository.supabaseSync.isPlaceholderConfig()) {
+                repository.supabaseSync.upsertSavedPaymentCardToCloud(card)
+            }
+        }
+    }
+
+    fun deleteSavedPaymentCard(cardId: String, onResult: ((Boolean, String) -> Unit)? = null) {
+        val next = _savedPaymentCards.value.filterNot { it.id == cardId }
+        _savedPaymentCards.value = next
+        persistSavedPaymentCards(next)
+        viewModelScope.launch {
+            if (!repository.supabaseSync.isPlaceholderConfig()) {
+                repository.supabaseSync.deleteSavedPaymentCardFromCloud(cardId)
+            }
+            onResult?.invoke(true, "Saved card token removed.")
+        }
+    }
+
+    private suspend fun lockOrderFundsInEscrowInternal(order: Order) {
+        if (order.totalAmount <= 0.0) return
+        val now = System.currentTimeMillis()
+        val releaseAt = order.escrowReleaseAt.takeIf { it > now } ?: (now + (7L * 24L * 60L * 60L * 1000L))
+        val fee = order.partnerCommissionAmount.coerceAtLeast(0.0)
+        val netVendor = if (order.partnerId.isNotBlank()) order.partnerNetPayout.coerceAtLeast(0.0) else (order.totalAmount - fee).coerceAtLeast(0.0)
+
+        val existing = _escrowLedger.value.find { it.orderId == order.orderId }
+        if (existing != null && existing.status != EscrowStatus.NONE) {
+            setOrderEscrowMeta(
+                order.orderId,
+                (_orderEscrowMetaMap.value[order.orderId] ?: OrderEscrowMeta()).copy(
+                    escrowStatus = existing.status,
+                    escrowAmount = existing.grossAmount,
+                    escrowReleaseAt = existing.releaseAfterAt
+                )
+            )
+            return
+        }
+
+        val entry = EscrowLedgerEntry(
+            id = "ESC-${order.orderId.removePrefix("ORD-")}-${UUID.randomUUID().toString().take(4).uppercase()}",
+            orderId = order.orderId,
+            customerId = order.customerId,
+            customerPhone = order.customerPhone,
+            partnerId = order.partnerId,
+            partnerName = order.partnerName.ifBlank { _storeProfile.value.storeName },
+            grossAmount = order.totalAmount,
+            platformFeeAmount = fee,
+            vendorPayoutAmount = netVendor,
+            paymentReference = order.paymentReference,
+            status = EscrowStatus.HELD,
+            heldAt = now,
+            releaseAfterAt = releaseAt,
+            note = "Held in ODIYA Buyer-Protection Escrow until buyer confirms delivery or 7-day window expires"
+        )
+        val nextLedger = listOf(entry) + _escrowLedger.value.filterNot { it.orderId == order.orderId }
+        _escrowLedger.value = nextLedger
+        persistEscrowLedger(nextLedger)
+
+        setOrderEscrowMeta(
+            order.orderId,
+            (_orderEscrowMetaMap.value[order.orderId] ?: OrderEscrowMeta()).copy(
+                escrowStatus = EscrowStatus.HELD,
+                escrowAmount = order.totalAmount,
+                escrowReleaseAt = releaseAt,
+                walletAmountUsed = order.walletAmountUsed,
+                savedCardLast4 = order.savedCardLast4
+            )
+        )
+
+        val (cId, cEmail, cPhone) = resolveOrLinkCheckoutCustomerProfile(
+            name = order.customerName,
+            phone = order.customerPhone,
+            email = order.customerEmail
+        )
+        val curWallet = _userWallet.value
+        val updatedWallet = curWallet.copy(
+            customerId = curWallet.customerId.ifBlank { cId },
+            customerEmail = curWallet.customerEmail.ifBlank { cEmail },
+            customerPhone = curWallet.customerPhone.ifBlank { cPhone },
+            lockedEscrowNaira = nextLedger.filter { it.status == EscrowStatus.HELD }.sumOf { it.grossAmount },
+            updatedAt = now
+        )
+        _userWallet.value = updatedWallet
+        persistUserWallet(updatedWallet)
+
+        if (!repository.supabaseSync.isPlaceholderConfig()) {
+            repository.supabaseSync.upsertEscrowEntryToCloud(entry)
+            repository.supabaseSync.syncWalletStateToCloud(updatedWallet, null)
+        }
+    }
+
+    fun confirmOrderDeliveryAndReleaseEscrow(
+        orderId: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val ord = allOrders.value.find { it.orderId == orderId }
+            if (ord == null) {
+                onResult(false, "Order $orderId not found.")
+                return@launch
+            }
+            if (ord.escrowStatus == EscrowStatus.RELEASED) {
+                onResult(true, "Escrow already released for $orderId.")
+                return@launch
+            }
+            if (ord.escrowStatus == EscrowStatus.REFUNDED) {
+                onResult(false, "Order $orderId was already refunded to wallet.")
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val curLedger = _escrowLedger.value
+            val nextLedger = curLedger.map { entry ->
+                if (entry.orderId == orderId) {
+                    entry.copy(
+                        status = EscrowStatus.RELEASED,
+                        releasedAt = now,
+                        note = "Buyer confirmed delivery — Payout released"
+                    )
+                } else entry
+            }
+            _escrowLedger.value = nextLedger
+            persistEscrowLedger(nextLedger)
+
+            val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+            setOrderEscrowMeta(
+                orderId,
+                prevMeta.copy(
+                    escrowStatus = EscrowStatus.RELEASED,
+                    escrowAmount = prevMeta.escrowAmount.takeIf { it > 0.0 } ?: ord.totalAmount,
+                    buyerConfirmedDeliveryAt = now
+                )
+            )
+            repository.updateOrderStatus(
+                orderId,
+                OrderStatus.DELIVERED,
+                "Delivery Confirmed by Buyer — Escrow Released to Merchant"
+            )
+
+            val updatedWallet = _userWallet.value.copy(
+                lockedEscrowNaira = nextLedger.filter { it.status == EscrowStatus.HELD }.sumOf { it.grossAmount },
+                updatedAt = now
+            )
+            _userWallet.value = updatedWallet
+            persistUserWallet(updatedWallet)
+
+            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                val sbCfg = repository.supabaseSync.getConfig()
+                val profile = _storeProfile.value
+                paystackGateway.callEscrowEndpoint(
+                    supabaseUrl = sbCfg.url,
+                    supabaseAnonKey = sbCfg.anonKey,
+                    overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                    action = "confirm_delivery_release",
+                    orderId = orderId,
+                    reason = "Buyer confirmed delivery in ODIYA Android app"
+                )
+                repository.supabaseSync.callSupabaseRpc(
+                    "release_escrow_for_order",
+                    JSONObject().apply {
+                        put("p_order_id", orderId)
+                        put("p_reason", "Buyer confirmed delivery in ODIYA app")
+                    }
+                )
+            }
+
+            ShopNotificationHelper.notifyEscrowAndWalletEvent(
+                context = getApplication(),
+                dedupKey = "escrow_rel_$orderId",
+                title = "Delivery Confirmed & Escrow Released ($orderId)",
+                body = "Thank you for confirming delivery! Funds for $orderId have been released from ODIYA Buyer-Protection Escrow.",
+                referenceId = orderId
+            )
+            onResult(true, "✅ Delivery confirmed & escrow released for $orderId!")
+        }
+    }
+
+    private suspend fun creditInternalWalletRefund(
+        order: Order,
+        refundAmountNaira: Double,
+        reason: String
+    ) {
+        if (refundAmountNaira <= 0.0) return
+        val now = System.currentTimeMillis()
+        val (cId, cEmail, cPhone) = resolveOrLinkCheckoutCustomerProfile(
+            name = order.customerName,
+            phone = order.customerPhone,
+            email = order.customerEmail
+        )
+        val prevEscrow = _escrowLedger.value.find { it.orderId == order.orderId }
+        if (prevEscrow?.status == EscrowStatus.REFUNDED) return
+
+        val nextLedger = _escrowLedger.value.map { e ->
+            if (e.orderId == order.orderId) {
+                e.copy(status = EscrowStatus.REFUNDED, refundedAt = now, note = reason)
+            } else e
+        }
+        _escrowLedger.value = nextLedger
+        persistEscrowLedger(nextLedger)
+
+        val prevMeta = _orderEscrowMetaMap.value[order.orderId] ?: OrderEscrowMeta()
+        setOrderEscrowMeta(order.orderId, prevMeta.copy(escrowStatus = EscrowStatus.REFUNDED))
+
+        val curWallet = _userWallet.value
+        val updatedWallet = curWallet.copy(
+            customerId = curWallet.customerId.ifBlank { cId },
+            customerEmail = curWallet.customerEmail.ifBlank { cEmail },
+            customerPhone = curWallet.customerPhone.ifBlank { cPhone },
+            balanceNaira = curWallet.balanceNaira + refundAmountNaira,
+            lockedEscrowNaira = nextLedger.filter { it.status == EscrowStatus.HELD }.sumOf { it.grossAmount },
+            totalRefundedNaira = curWallet.totalRefundedNaira + refundAmountNaira,
+            updatedAt = now
+        )
+        _userWallet.value = updatedWallet
+        persistUserWallet(updatedWallet)
+
+        val tx = WalletTransaction(
+            id = "WTX-${UUID.randomUUID().toString().take(8).uppercase()}",
+            customerId = updatedWallet.customerId,
+            orderId = order.orderId,
+            type = WalletTransactionType.REFUND_CREDIT,
+            amountNaira = refundAmountNaira,
+            reference = order.paymentReference.ifBlank { order.orderId },
+            status = "COMPLETED",
+            note = reason,
+            createdAt = now
+        )
+        val nextTxs = listOf(tx) + _walletTransactions.value
+        _walletTransactions.value = nextTxs
+        persistWalletTransactions(nextTxs)
+
+        if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+            val sbCfg = repository.supabaseSync.getConfig()
+            val profile = _storeProfile.value
+            paystackGateway.callEscrowEndpoint(
+                supabaseUrl = sbCfg.url,
+                supabaseAnonKey = sbCfg.anonKey,
+                overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                action = "refund_to_wallet",
+                orderId = order.orderId,
+                customerId = updatedWallet.customerId,
+                amountNaira = refundAmountNaira,
+                reason = reason
+            )
+            repository.supabaseSync.syncWalletStateToCloud(updatedWallet, tx)
+        }
+
+        val fmtAmt = "₦${String.format(Locale.US, "%,.0f", refundAmountNaira)}"
+        ShopNotificationHelper.notifyEscrowAndWalletEvent(
+            context = getApplication(),
+            dedupKey = "wallet_refund_${order.orderId}",
+            title = "ODIYA Wallet Credited ($fmtAmt)",
+            body = "Refund of $fmtAmt for Order ${order.orderId} credited to your ODIYA Wallet. Reuse at checkout or withdraw to bank.",
+            referenceId = order.orderId
+        )
+    }
+
+    private suspend fun debitWalletForOrderInternal(
+        customerId: String,
+        customerEmail: String,
+        customerPhone: String,
+        orderId: String,
+        amountNaira: Double
+    ) {
+        if (amountNaira <= 0.0) return
+        val now = System.currentTimeMillis()
+        val cur = _userWallet.value
+        val actualDebit = minOf(cur.balanceNaira, amountNaira).coerceAtLeast(0.0)
+        if (actualDebit <= 0.0) return
+
+        val updatedWallet = cur.copy(
+            customerId = cur.customerId.ifBlank { customerId },
+            customerEmail = cur.customerEmail.ifBlank { customerEmail },
+            customerPhone = cur.customerPhone.ifBlank { customerPhone },
+            balanceNaira = (cur.balanceNaira - actualDebit).coerceAtLeast(0.0),
+            updatedAt = now
+        )
+        _userWallet.value = updatedWallet
+        persistUserWallet(updatedWallet)
+
+        val tx = WalletTransaction(
+            id = "WDB-${UUID.randomUUID().toString().take(8).uppercase()}",
+            customerId = updatedWallet.customerId,
+            orderId = orderId,
+            type = WalletTransactionType.ORDER_DEBIT,
+            amountNaira = actualDebit,
+            reference = orderId,
+            status = "COMPLETED",
+            note = "Applied ODIYA Wallet balance to Order $orderId",
+            createdAt = now
+        )
+        val nextTxs = listOf(tx) + _walletTransactions.value
+        _walletTransactions.value = nextTxs
+        persistWalletTransactions(nextTxs)
+
+        if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+            repository.supabaseSync.callSupabaseRpc(
+                "debit_wallet_for_order",
+                JSONObject().apply {
+                    put("p_customer_id", updatedWallet.customerId)
+                    put("p_order_id", orderId)
+                    put("p_amount", actualDebit)
+                    put("p_ref", orderId)
+                }
+            )
+            repository.supabaseSync.syncWalletStateToCloud(updatedWallet, tx)
+        }
+    }
+
+    fun requestWalletBankWithdrawal(
+        bankName: String,
+        accountNumber: String,
+        accountName: String,
+        amountNaira: Double,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val cleanBank = bankName.trim()
+        val cleanAcct = accountNumber.filter { it.isDigit() }
+        val cleanName = accountName.trim()
+        val curWallet = _userWallet.value
+        if (cleanBank.isBlank() || cleanAcct.length < 10 || cleanName.isBlank()) {
+            onResult(false, "Enter bank name, valid 10-digit account number, and account name.")
+            return
+        }
+        if (amountNaira < 100.0 || amountNaira > curWallet.balanceNaira) {
+            onResult(false, "Withdrawal amount must be between ₦100 and your available balance (₦${curWallet.balanceNaira.toInt()}).")
+            return
+        }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val ref = "WDR-${UUID.randomUUID().toString().take(8).uppercase()}"
+            val updatedWallet = curWallet.copy(
+                balanceNaira = (curWallet.balanceNaira - amountNaira).coerceAtLeast(0.0),
+                totalWithdrawnNaira = curWallet.totalWithdrawnNaira + amountNaira,
+                updatedAt = now
+            )
+            _userWallet.value = updatedWallet
+            persistUserWallet(updatedWallet)
+
+            val tx = WalletTransaction(
+                id = ref,
+                customerId = updatedWallet.customerId,
+                orderId = "",
+                type = WalletTransactionType.WITHDRAWAL_REQUEST,
+                amountNaira = amountNaira,
+                reference = ref,
+                status = "PROCESSING_PAYOUT",
+                bankName = cleanBank,
+                accountNumber = cleanAcct,
+                accountName = cleanName,
+                note = "Bank payout request to $cleanBank ($cleanAcct • $cleanName)",
+                createdAt = now
+            )
+            val nextTxs = listOf(tx) + _walletTransactions.value
+            _walletTransactions.value = nextTxs
+            persistWalletTransactions(nextTxs)
+
+            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                val sbCfg = repository.supabaseSync.getConfig()
+                val profile = _storeProfile.value
+                paystackGateway.callEscrowEndpoint(
+                    supabaseUrl = sbCfg.url,
+                    supabaseAnonKey = sbCfg.anonKey,
+                    overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                    action = "request_bank_withdrawal",
+                    customerId = updatedWallet.customerId,
+                    amountNaira = amountNaira,
+                    bankName = cleanBank,
+                    accountNumber = cleanAcct,
+                    accountName = cleanName
+                )
+                repository.supabaseSync.syncWalletStateToCloud(updatedWallet, tx)
+            }
+
+            ShopNotificationHelper.notifyEscrowAndWalletEvent(
+                context = getApplication(),
+                dedupKey = "withdraw_$ref",
+                title = "Bank Withdrawal Queued (₦${amountNaira.toInt()})",
+                body = "Payout ref $ref to $cleanBank ($cleanAcct • $cleanName) queued.",
+                referenceId = ref
+            )
+            onResult(true, "✅ Withdrawal request $ref for ₦${amountNaira.toInt()} submitted!")
+        }
+    }
+
+    private suspend fun syncPaymentEscrowAndWalletWithCloudInternal() {
+        if (repository.supabaseSync.isPlaceholderConfig() || !isOnline.value) return
+        val (custId, _, custPhone) = resolveOrLinkCheckoutCustomerProfile()
+        val cardsRes = repository.supabaseSync.fetchSavedPaymentCardsFromCloud(custId, custPhone)
+        if (cardsRes.isSuccess) {
+            val remoteCards = cardsRes.getOrDefault(emptyList())
+            if (remoteCards.isNotEmpty()) {
+                val merged = (_savedPaymentCards.value + remoteCards)
+                    .distinctBy { it.authorizationCode.ifBlank { it.id } }
+                    .sortedByDescending { it.createdAt }
+                _savedPaymentCards.value = merged
+                persistSavedPaymentCards(merged)
+            }
+        }
+    }
+
+    private suspend fun processExpiredEscrowReleasesLocalAndCloud(nowMillis: Long = System.currentTimeMillis()) {
+        val expiredEntries = _escrowLedger.value.filter {
+            it.status == EscrowStatus.HELD && it.releaseAfterAt in 1L..nowMillis
+        }
+        if (expiredEntries.isNotEmpty()) {
+            val nextLedger = _escrowLedger.value.map { entry ->
+                if (entry.status == EscrowStatus.HELD && entry.releaseAfterAt in 1L..nowMillis) {
+                    val prevMeta = _orderEscrowMetaMap.value[entry.orderId] ?: OrderEscrowMeta()
+                    setOrderEscrowMeta(entry.orderId, prevMeta.copy(escrowStatus = EscrowStatus.RELEASED))
+                    entry.copy(
+                        status = EscrowStatus.RELEASED,
+                        releasedAt = nowMillis,
+                        note = "Auto-released after 7-day buyer return window expired"
+                    )
+                } else entry
+            }
+            _escrowLedger.value = nextLedger
+            persistEscrowLedger(nextLedger)
+            val updatedWallet = _userWallet.value.copy(
+                lockedEscrowNaira = nextLedger.filter { it.status == EscrowStatus.HELD }.sumOf { it.grossAmount },
+                updatedAt = nowMillis
+            )
+            _userWallet.value = updatedWallet
+            persistUserWallet(updatedWallet)
+        }
+        if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value && expiredEntries.isNotEmpty()) {
+            val sbCfg = repository.supabaseSync.getConfig()
+            val profile = _storeProfile.value
+            paystackGateway.callEscrowEndpoint(
+                supabaseUrl = sbCfg.url,
+                supabaseAnonKey = sbCfg.anonKey,
+                overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                action = "process_expiry_releases"
+            )
+        }
+    }
 }
+

@@ -6529,6 +6529,8 @@ private fun AdminFullOrderAndReceiptBlock(
 ) {
     val paymentColor = when (order.paymentMethod) {
         PaymentMethod.PAYSTACK -> PaystackTeal
+        PaymentMethod.SAVED_CARD -> PaystackTeal
+        PaymentMethod.WALLET -> CyberCyan
         PaymentMethod.OPAY -> OPayGreen
         PaymentMethod.MONIEPOINT -> MoniepointBlue
         PaymentMethod.PALMPAY -> PalmPayPurple

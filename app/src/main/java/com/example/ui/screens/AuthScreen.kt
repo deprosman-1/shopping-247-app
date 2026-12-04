@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ConfirmationNumber
@@ -106,6 +107,8 @@ import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.SuccessGreen
 import com.example.util.DeliveryZoneHelper
+import java.text.NumberFormat
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -130,6 +133,12 @@ fun AuthScreen(
     val loyaltyAccount by viewModel.loyaltyAccount.collectAsState()
     val savedAddresses by viewModel.savedAddresses.collectAsState()
     val isFollowingStore by viewModel.isFollowingStore.collectAsState()
+    val userWallet by viewModel.userWallet.collectAsState()
+    val walletNairaFormat = remember {
+        NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
+            maximumFractionDigits = 0
+        }
+    }
 
     var selectedTab by remember(initialAuthTab) { mutableIntStateOf(initialAuthTab) }
     var signInPhone by remember { mutableStateOf("") }
@@ -156,6 +165,7 @@ fun AuthScreen(
     val topTitle = when (accountDestination) {
         CustomerAccountDestination.MENU -> "Customer Account"
         CustomerAccountDestination.WELCOME_PROFILE -> "WELCOME"
+        CustomerAccountDestination.WALLET -> "ODIYA WALLET & ESCROW"
         CustomerAccountDestination.INBOX -> "INBOX"
         CustomerAccountDestination.PRE_ORDER -> "PRE-ORDER"
         CustomerAccountDestination.ORDER_TRACKING -> "ORDER TRACKING"
@@ -377,6 +387,15 @@ fun AuthScreen(
                             accentColor = SuccessGreen,
                             onClick = { viewModel.navigateTo(AppScreen.ORDERS) },
                             testTag = "account_menu_orders"
+                        )
+
+                        CustomerAccountMenuItem(
+                            title = "ODIYA WALLET & ESCROW",
+                            subtitle = "Balance: ${walletNairaFormat.format(userWallet.balanceNaira)} • Escrow: ${walletNairaFormat.format(userWallet.lockedEscrowNaira)}",
+                            icon = Icons.Default.AccountBalanceWallet,
+                            accentColor = CyberCyan,
+                            onClick = { viewModel.selectCustomerAccountDestination(CustomerAccountDestination.WALLET) },
+                            testTag = "account_menu_wallet"
                         )
 
                         CustomerAccountMenuItem(
@@ -948,6 +967,7 @@ fun AuthScreen(
                         }
                     }
 
+                    CustomerAccountDestination.WALLET -> CustomerWalletPage(viewModel = viewModel)
                     CustomerAccountDestination.INBOX -> CustomerInboxPage(viewModel = viewModel)
                     CustomerAccountDestination.PRE_ORDER -> CustomerPreOrderPage(viewModel = viewModel)
                     CustomerAccountDestination.ORDER_TRACKING -> CustomerOrderTrackingPage(viewModel = viewModel)

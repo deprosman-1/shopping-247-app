@@ -76,12 +76,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.model.CreditVerificationStatus
+import com.example.data.model.EscrowStatus
 import com.example.data.model.Order
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
 import com.example.data.model.StoreProfileConfig
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CodOrange
+import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.MoniepointBlue
 import com.example.ui.theme.OPayGreen
 import com.example.ui.theme.PalmPayPurple
@@ -116,6 +118,8 @@ fun ReceiptViewDialog(
 
     val paymentColor = when (order.paymentMethod) {
         PaymentMethod.PAYSTACK -> PaystackTeal
+        PaymentMethod.SAVED_CARD -> PaystackTeal
+        PaymentMethod.WALLET -> CyberCyan
         PaymentMethod.OPAY -> OPayGreen
         PaymentMethod.MONIEPOINT -> MoniepointBlue
         PaymentMethod.PALMPAY -> PalmPayPurple
@@ -342,6 +346,15 @@ fun ReceiptViewDialog(
                 ReceiptRow(label = "Merchant Destination", value = order.paymentAccount)
                 ReceiptRow(label = "Sender / Payer", value = order.senderName)
                 ReceiptRow(label = "Transaction Ref / STAN", value = order.paymentReference, isMono = true)
+                if (order.savedCardLast4.isNotBlank()) {
+                    ReceiptRow(label = "Saved Card Token", value = "•••• ${order.savedCardLast4}", highlight = true)
+                }
+                if (order.walletAmountUsed > 0.0) {
+                    ReceiptRow(label = "Wallet Credit Used", value = nairaFormat.format(order.walletAmountUsed), highlight = true)
+                }
+                if (order.escrowStatus != EscrowStatus.NONE) {
+                    ReceiptRow(label = "Escrow Protection", value = order.escrowStatus.label, highlight = true)
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

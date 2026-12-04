@@ -852,6 +852,51 @@ object ShopNotificationHelper {
         )
     }
 
+    fun notifyReceiptSubmittedPendingCredit(
+        context: Context,
+        orderId: String,
+        portalTitle: String,
+        amountText: String
+    ) {
+        val title = "Order & Receipt Submitted ($orderId)"
+        val body = "Submitted $portalTitle receipt ($amountText). Awaiting ODIYA account credit confirmation via Paystack & Supabase before issuing ORDER & PAYMENT CONFIRMED."
+        recordCustomerNotification(
+            context = context,
+            dedupKey = "pay_pending_sub_$orderId",
+            title = title,
+            body = body,
+            category = "PAYMENT",
+            referenceId = orderId
+        )
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        postNotification(context, CHANNEL_ORDERS, ("pay_pending_$orderId").hashCode(), title, body)
+    }
+
+    fun notifyEscrowAndWalletEvent(
+        context: Context,
+        dedupKey: String,
+        title: String,
+        body: String,
+        referenceId: String = ""
+    ) {
+        val cleanTitle = title.trim()
+        val cleanBody = body.trim()
+        if (cleanTitle.isBlank()) return
+        val resolvedKey = dedupKey.ifBlank { "ew_${cleanTitle.hashCode()}_$referenceId" }
+        recordCustomerNotification(
+            context = context,
+            dedupKey = resolvedKey,
+            title = cleanTitle,
+            body = cleanBody,
+            category = "WALLET_ESCROW",
+            referenceId = referenceId
+        )
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        postNotification(context, CHANNEL_ORDERS, resolvedKey.hashCode(), cleanTitle, cleanBody)
+    }
+
     private fun createMerchantCopyPendingIntent(
         context: Context,
         requestCode: Int,

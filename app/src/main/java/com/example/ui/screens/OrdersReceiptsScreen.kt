@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Verified
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,6 +58,7 @@ import com.example.MainViewModel
 import com.example.data.model.Order
 import com.example.data.model.OrderStatus
 import com.example.data.model.CreditVerificationStatus
+import com.example.data.model.EscrowStatus
 import com.example.data.model.PaymentMethod
 import com.example.ui.theme.CodOrange
 import com.example.ui.theme.MoniepointBlue
@@ -92,6 +94,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -592,6 +595,11 @@ fun OrdersReceiptsScreen(
                                 viewModel.openCustomerAccountShortcut(
                                     com.example.CustomerAccountDestination.RATINGS_AND_REVIEWS
                                 )
+                            },
+                            onConfirmDeliveryEscrow = {
+                                viewModel.confirmOrderDeliveryAndReleaseEscrow(order.orderId) { _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
                             }
                         )
                     }
@@ -646,7 +654,8 @@ private fun OrderReceiptCard(
     onReorder: () -> Unit = {},
     onCancelOrder: () -> Unit = {},
     onRequestReturn: () -> Unit = {},
-    onRateOrder: () -> Unit = {}
+    onRateOrder: () -> Unit = {},
+    onConfirmDeliveryEscrow: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val parsedSlip = remember(order.itemsSummary, order.deliveryAddress) {
@@ -661,6 +670,8 @@ private fun OrderReceiptCard(
 
     val paymentColor = when (order.paymentMethod) {
         PaymentMethod.PAYSTACK -> PaystackTeal
+        PaymentMethod.SAVED_CARD -> PaystackTeal
+        PaymentMethod.WALLET -> CyberCyan
         PaymentMethod.OPAY -> OPayGreen
         PaymentMethod.MONIEPOINT -> MoniepointBlue
         PaymentMethod.PALMPAY -> PalmPayPurple
@@ -725,6 +736,36 @@ private fun OrderReceiptCard(
                         fontWeight = FontWeight.Black,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
+                }
+            }
+
+            if (order.escrowStatus != EscrowStatus.NONE) {
+                Spacer(modifier = Modifier.height(6.dp))
+                val escrowColor = when (order.escrowStatus) {
+                    EscrowStatus.HELD -> AccentGold
+                    EscrowStatus.DELIVERY_CONFIRMED, EscrowStatus.RELEASED -> SuccessGreen
+                    EscrowStatus.REFUNDED -> CyberCyan
+                    EscrowStatus.DISPUTED -> Color(0xFFDC2626)
+                    EscrowStatus.NONE -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = escrowColor.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, escrowColor.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Icon(Icons.Default.Security, contentDescription = null, tint = escrowColor, modifier = Modifier.size(12.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Escrow: ${order.escrowStatus.label}",
+                            color = escrowColor,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
                 }
             }
 
@@ -914,6 +955,19 @@ private fun OrderReceiptCard(
                             Icon(Icons.Default.AssignmentReturn, contentDescription = null, tint = AccentGold, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Return", fontSize = 11.5.sp, color = AccentGold)
+                        }
+                    }
+
+                    if (order.escrowStatus == EscrowStatus.HELD && order.status != OrderStatus.CANCELLED) {
+                        Button(
+                            onClick = onConfirmDeliveryEscrow,
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("confirm_delivery_release_escrow_${order.orderId}")
+                        ) {
+                            Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Confirm Delivery & Release Escrow", fontSize = 11.sp, fontWeight = FontWeight.Black)
                         }
                     }
 

@@ -161,6 +161,118 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    if (requestedAction === "charge_authorization") {
+      const authorizationCode = String(body.authorization_code ?? "").trim();
+      if (!authorizationCode) {
+        return new Response(
+          JSON.stringify({ status: false, message: "Missing Paystack authorization_code for 1-click charge." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+      const customerId = String(metadata.customer_id ?? body.customer_id ?? "").trim();
+      const chargeAuthPayload = {
+        authorization_code: authorizationCode,
+        email,
+        amount: amountKobo,
+        currency: "NGN",
+        reference: reference || undefined,
+        metadata: {
+          ...metadata,
+          order_id: orderId,
+          customer_id: customerId,
+          purpose,
+          payment_mode: "SAVED_CARD_ONE_CLICK",
+          customer_name: String(metadata.customer_name ?? body.customer_name ?? ""),
+          customer_phone: String(metadata.customer_phone ?? body.customer_phone ?? ""),
+          customer_email: email,
+          store_brand: "Odiya",
+        },
+      };
+      const chargeRes = await fetch("https://api.paystack.co/transaction/charge_authorization", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${paystackSecret}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(chargeAuthPayload),
+      });
+      const chargeJson = await chargeRes.json();
+      const txStatus = String(chargeJson?.data?.status ?? "").toLowerCase();
+      const returnedRef = String(chargeJson?.data?.reference ?? reference ?? "").trim();
+
+      const supabaseUrl = Deno.env.get("SUPABASE_URL");
+      const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+      if (chargeRes.ok && chargeJson?.status && returnedRef && supabaseUrl && serviceRoleKey) {
+        try {
+          const supabase = createClient(supabaseUrl, serviceRoleKey);
+          await supabase.from("paystack_transactions").upsert(
+            {
+              reference: returnedRef,
+              order_id: orderId || returnedRef,
+              customer_phone: String(metadata.customer_phone ?? body.customer_phone ?? ""),
+              customer_name: String(metadata.customer_name ?? body.customer_name ?? ""),
+              amount_kobo: amountKobo,
+              amount_naira: amountKobo / 100,
+              currency: "NGN",
+              channel: "card",
+              status: txStatus || "pending",
+              customer_email: email,
+              payment_mode: "SAVED_CARD_ONE_CLICK",
+              verified_by: "paystack_charge_authorization_edge",
+            },
+            { onConflict: "reference" },
+          );
+          if (txStatus === "success" && orderId) {
+            const nowMs = Date.now();
+            const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+            await supabase
+              .from("orders")
+              .update({
+                status: "CONFIRMED",
+                payment_reference: returnedRef,
+                payment_tier: "paystack",
+                payment_provider: "paystack_saved_card",
+                payment_status: "paid",
+                escrow_status: "HELD",
+                escrow_amount: amountKobo / 100,
+                escrow_release_at: nowMs + sevenDaysMs,
+                verification_note: `Paystack 1-Click Saved Card verified • Ref ${returnedRef} • Held in Escrow`,
+              })
+              .eq("order_id", orderId);
+
+            await supabase.from("escrow_ledger").upsert(
+              {
+                id: `ESC-${orderId}`,
+                order_id: orderId,
+                customer_id: customerId || "guest",
+                customer_phone: String(metadata.customer_phone ?? body.customer_phone ?? ""),
+                gross_amount: amountKobo / 100,
+                platform_fee_amount: 0,
+                vendor_payout_amount: amountKobo / 100,
+                payment_reference: returnedRef,
+                status: "HELD",
+                held_at: nowMs,
+                release_after_at: nowMs + sevenDaysMs,
+                note: "Funds locked in ODIYA Escrow via 1-Click Saved Card until delivery confirmation",
+              },
+              { onConflict: "order_id" },
+            );
+            await supabase.rpc("decrement_stock_for_paid_order", {
+              p_order_id: orderId,
+              p_reference: returnedRef,
+            });
+          }
+        } catch (dbErr) {
+          console.warn("Non-fatal charge_authorization log error:", dbErr);
+        }
+      }
+
+      return new Response(JSON.stringify(chargeJson), {
+        status: chargeRes.status,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     const rawBearer = String(body.bearer ?? "account").trim().toLowerCase();
     const bearer = rawBearer === "subaccount" ? "subaccount" : "account";
 
