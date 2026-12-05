@@ -293,7 +293,7 @@ fun CustomerWalletPage(
                     )
                 }
                 Text(
-                    text = "Verified online payments stay safely held in ODIYA Escrow until you confirm delivery (or the 7-day return window expires).",
+                    text = "Verified online payments stay safely held in ODIYA Escrow until you confirm delivery (or the 24-hour return window expires).",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

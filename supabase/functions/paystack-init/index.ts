@@ -224,7 +224,7 @@ Deno.serve(async (req: Request) => {
           );
           if (txStatus === "success" && orderId) {
             const nowMs = Date.now();
-            const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+            const oneDayMs = 24 * 60 * 60 * 1000;
             await supabase
               .from("orders")
               .update({
@@ -235,7 +235,7 @@ Deno.serve(async (req: Request) => {
                 payment_status: "paid",
                 escrow_status: "HELD",
                 escrow_amount: amountKobo / 100,
-                escrow_release_at: nowMs + sevenDaysMs,
+                escrow_release_at: nowMs + oneDayMs,
                 verification_note: `Paystack 1-Click Saved Card verified • Ref ${returnedRef} • Held in Escrow`,
               })
               .eq("order_id", orderId);
@@ -252,8 +252,8 @@ Deno.serve(async (req: Request) => {
                 payment_reference: returnedRef,
                 status: "HELD",
                 held_at: nowMs,
-                release_after_at: nowMs + sevenDaysMs,
-                note: "Funds locked in ODIYA Escrow via 1-Click Saved Card until delivery confirmation",
+                release_after_at: nowMs + oneDayMs,
+                note: "Funds locked in ODIYA Escrow via 1-Click Saved Card (auto-releases after 24h if unconfirmed)",
               },
               { onConflict: "order_id" },
             );

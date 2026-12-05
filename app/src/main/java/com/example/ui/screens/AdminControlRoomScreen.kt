@@ -116,6 +116,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.automirrored.filled.Send
+import com.example.ui.components.AdminEscrowLedgerSection
 import com.example.ui.components.AdminOrderPickupBatchControlsCard
 import com.example.ui.components.AdminPickupStationsManagementSection
 import androidx.compose.material3.AlertDialog
@@ -250,7 +251,7 @@ fun AdminControlRoomScreen(
     var selectedTab by rememberSaveable(initialAdminTab) { mutableIntStateOf(initialAdminTab) }
     // 0 = Live Store Catalog Cloud Uploads, 1 = Customer Order Files, 2 = Payment Receipts, 3 = Sales Analytics,
     // 4 = Supabase Cloud, 5 = Delivery Options, 6 = Promo Activation, 7 = Pre-Orders, 8 = Store & Security,
-    // 9 = Partners, 10 = Returns/Reviews/Support, 11 = Live Audio/Video, 12 = Expiry & Low Stock, 13 = Add New Products
+    // 9 = Partners, 10 = Returns/Reviews/Support, 11 = Live Audio/Video, 12 = Expiry & Low Stock, 13 = Add New Products, 14 = Escrow Ledger
     var isSectionFullScreen by remember { mutableStateOf(false) }
     var productSubViewRequest by remember { mutableStateOf("CATALOG") }
     var productSubViewUploadedOnly by remember { mutableStateOf(false) }
@@ -324,6 +325,7 @@ fun AdminControlRoomScreen(
         11 -> "Live Audio/Video"
         12 -> "Expiry & Low Stock ($totalExpiryAndLowStockCount)"
         13 -> "Add New Products"
+        14 -> "Escrow Ledger"
         else -> "Control Room"
     }
 
@@ -766,7 +768,7 @@ fun AdminControlRoomScreen(
 
             // Tabs Bar — Single click on ANY horizontally scrollable form or button opens Full Screen immediately
             ScrollableTabRow(
-                selectedTabIndex = selectedTab.coerceIn(0, 13),
+                selectedTabIndex = selectedTab.coerceIn(0, 14),
                 edgePadding = 16.dp,
                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 modifier = Modifier.testTag("admin_scrollable_tabs_bar")
@@ -947,6 +949,21 @@ fun AdminControlRoomScreen(
                     icon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("admin_add_new_products_tab")
                 )
+                val escrowHeldCount = viewModel.escrowLedger.collectAsState().value.count {
+                    it.status == com.example.data.model.EscrowStatus.HELD ||
+                        it.status == com.example.data.model.EscrowStatus.DELIVERY_CONFIRMED
+                }
+                Tab(
+                    selected = selectedTab == 14,
+                    onClick = {
+                        selectedTab = 14
+                        viewModel.selectAdminTab(14)
+                        isSectionFullScreen = true
+                    },
+                    text = { Text("Escrow Ledger ($escrowHeldCount)") },
+                    icon = { Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_escrow_ledger_tab")
+                )
             }
             }
 
@@ -1005,6 +1022,10 @@ fun AdminControlRoomScreen(
                         onRequestFullScreen = { isSectionFullScreen = true }
                     )
                     11 -> LiveCallsAdminTab(viewModel = viewModel)
+                    14 -> AdminEscrowLedgerSection(
+                        viewModel = viewModel,
+                        orders = orders
+                    )
                 }
             }
         }

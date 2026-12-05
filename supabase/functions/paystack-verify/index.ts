@@ -111,8 +111,8 @@ Deno.serve(async (req: Request) => {
 
       if (txStatus === "success" && orderId && purpose !== "PARTNER_HOSTING_FEE") {
         const nowMs = Date.now();
-        const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
-        const releaseAt = nowMs + sevenDaysMs;
+        const oneDayMs = 24 * 60 * 60 * 1000;
+        const releaseAt = nowMs + oneDayMs;
         const amountNaira = amountKobo / 100;
         const customerId = String(txData.metadata?.customer_id ?? "").trim();
         const customerPhone = String(txData.metadata?.customer_phone ?? txData.customer?.phone ?? "");

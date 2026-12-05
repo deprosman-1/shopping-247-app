@@ -273,8 +273,8 @@ Deno.serve(async (req: Request) => {
 
     const nowMs = Date.now();
     if (eventName === "charge.success" && orderId && purpose !== "PARTNER_HOSTING_FEE") {
-      const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
-      const releaseAt = nowMs + sevenDaysMs;
+      const oneDayMs = 24 * 60 * 60 * 1000;
+      const releaseAt = nowMs + oneDayMs;
       const { data: existingOrder } = await supabase
         .from("orders")
         .select("customer_id, status_updates_json, total_amount, payment_status, status, customer_name, customer_phone, stock_decremented")

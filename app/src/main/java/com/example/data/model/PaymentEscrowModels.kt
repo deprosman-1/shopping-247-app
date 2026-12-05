@@ -43,7 +43,7 @@ data class EscrowLedgerEntry(
     val paymentReference: String = "",
     val status: EscrowStatus = EscrowStatus.HELD,
     val heldAt: Long = System.currentTimeMillis(),
-    val releaseAfterAt: Long = System.currentTimeMillis() + (7L * 24L * 60L * 60L * 1000L),
+    val releaseAfterAt: Long = System.currentTimeMillis() + (24L * 60L * 60L * 1000L),
     val releasedAt: Long = 0L,
     val refundedAt: Long = 0L,
     val note: String = ""

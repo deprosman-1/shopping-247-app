@@ -4157,6 +4157,57 @@ class SupabaseSyncService(
         }
     }
 
+    suspend fun fetchEscrowLedgerFromCloud(): Result<List<com.example.data.model.EscrowLedgerEntry>> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/escrow_ledger?select=*&order=held_at.desc&limit=250")
+                .addSupabaseAuthHeaders()
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string()?.trim().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(Exception("Escrow ledger fetch HTTP ${resp.code}"))
+                }
+                if (!body.startsWith("[")) return@withContext Result.success(emptyList())
+                val arr = JSONArray(body)
+                val list = (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val orderId = o.optString("order_id", "").trim()
+                    if (orderId.isBlank()) return@mapNotNull null
+                    val rawStatus = o.optString("status", "HELD").trim()
+                    val status = com.example.data.model.EscrowStatus.entries.firstOrNull {
+                        it.name.equals(rawStatus, ignoreCase = true)
+                    } ?: com.example.data.model.EscrowStatus.HELD
+                    com.example.data.model.EscrowLedgerEntry(
+                        id = o.optString("id", "ESC-$orderId").ifBlank { "ESC-$orderId" },
+                        orderId = orderId,
+                        customerId = o.optString("customer_id", ""),
+                        customerPhone = o.optString("customer_phone", ""),
+                        partnerId = o.optString("partner_id", ""),
+                        partnerName = o.optString("partner_name", ""),
+                        grossAmount = o.optDouble("gross_amount", 0.0),
+                        platformFeeAmount = o.optDouble("platform_fee_amount", 0.0),
+                        vendorPayoutAmount = o.optDouble("vendor_payout_amount", 0.0),
+                        paymentReference = o.optString("payment_reference", ""),
+                        status = status,
+                        heldAt = o.optLong("held_at", System.currentTimeMillis()),
+                        releaseAfterAt = o.optLong("release_after_at", 0L),
+                        releasedAt = o.optLong("released_at", 0L),
+                        refundedAt = o.optLong("refunded_at", 0L),
+                        note = o.optString("note", "")
+                    )
+                }
+                Result.success(list)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun callSupabaseRpc(fnName: String, params: JSONObject): Result<JSONObject> = withContext(Dispatchers.IO) {
         val validationErr = validateCredentialsBeforeRequest()
         if (validationErr != null) return@withContext Result.failure(Exception(validationErr))

@@ -4187,7 +4187,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         color = SuccessGreen
                     )
                     Text(
-                        text = "Prepaid payments stay safely locked in escrow until you confirm delivery (or 7-day return window expires). Cancellations/returns credit your ODIYA Wallet.",
+                        text = "Prepaid payments stay safely locked in escrow until you confirm delivery (or 24-hour return window expires). Cancellations/returns credit your ODIYA Wallet.",
                         fontSize = 10.5.sp,
                         lineHeight = 14.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

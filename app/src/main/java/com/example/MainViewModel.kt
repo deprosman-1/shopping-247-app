@@ -2350,11 +2350,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             adminPrefs.getBoolean("is_known_admin_device", false)
 
     fun selectAdminTab(tabIndex: Int) {
-        _adminSelectedTab.value = tabIndex.coerceIn(0, 13)
+        _adminSelectedTab.value = tabIndex.coerceIn(0, 14)
     }
 
     fun openAdminControlRoom(initialTab: Int = 0) {
-        _adminSelectedTab.value = initialTab.coerceIn(0, 13)
+        _adminSelectedTab.value = initialTab.coerceIn(0, 14)
         navigateTo(AppScreen.ADMIN_CONTROL_ROOM)
     }
 
@@ -4431,7 +4431,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 paymentMethod != PaymentMethod.POS_TRANSFER
             val initialEscrowStatus = if (isEscrowEligible) EscrowStatus.HELD else EscrowStatus.NONE
             val nowMs = System.currentTimeMillis()
-            val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
+            val oneDayMs = 24L * 60L * 60L * 1000L
 
             val newOrder = Order(
                 orderId = "ORD-${nowMs.toString().takeLast(7)}",
@@ -4459,7 +4459,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 creditVerificationStatus = creditVerificationStatus,
                 escrowStatus = initialEscrowStatus,
                 escrowAmount = if (isEscrowEligible) total else 0.0,
-                escrowReleaseAt = if (isEscrowEligible) nowMs + sevenDaysMs else 0L,
+                escrowReleaseAt = if (isEscrowEligible) nowMs + oneDayMs else 0L,
                 walletAmountUsed = safeWalletUsed,
                 savedCardLast4 = savedCardLast4
             )
@@ -5693,6 +5693,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val wasPending = matchingOrder?.status == OrderStatus.PENDING_VERIFICATION
             if (status == OrderStatus.CONFIRMED || status == OrderStatus.VERIFIED) {
                 setOrderCreditState(orderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
+            }
+            if (status == OrderStatus.DELIVERED && matchingOrder != null && matchingOrder.escrowStatus == EscrowStatus.HELD) {
+                val nowDelivMs = System.currentTimeMillis()
+                val twentyFourHoursCap = nowDelivMs + (24L * 60L * 60L * 1000L)
+                val existingEntry = _escrowLedger.value.find { it.orderId == orderId }
+                val existingDeadline = existingEntry?.releaseAfterAt?.takeIf { it > 0L } ?: matchingOrder.escrowReleaseAt
+                val cappedDeadline = if (existingDeadline > 0L) minOf(existingDeadline, twentyFourHoursCap) else twentyFourHoursCap
+                val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+                setOrderEscrowMeta(
+                    orderId,
+                    prevMeta.copy(
+                        escrowStatus = EscrowStatus.HELD,
+                        escrowAmount = prevMeta.escrowAmount.takeIf { it > 0.0 } ?: matchingOrder.totalAmount,
+                        escrowReleaseAt = cappedDeadline
+                    )
+                )
+                if (existingEntry != null && existingEntry.status == EscrowStatus.HELD && existingEntry.releaseAfterAt != cappedDeadline) {
+                    val updatedEntry = existingEntry.copy(
+                        releaseAfterAt = cappedDeadline,
+                        note = "Delivered — buyer has 24 hours to confirm or Escrow auto-releases"
+                    )
+                    val nextLedger = listOf(updatedEntry) + _escrowLedger.value.filterNot { it.orderId == orderId }
+                    _escrowLedger.value = nextLedger
+                    persistEscrowLedger(nextLedger)
+                    if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                        repository.supabaseSync.upsertEscrowEntryToCloud(updatedEntry)
+                    }
+                }
             }
             repository.updateOrderStatus(orderId, status, note)
             val cName = matchingOrder?.customerName ?: "Customer"
@@ -11212,7 +11240,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun lockOrderFundsInEscrowInternal(order: Order) {
         if (order.totalAmount <= 0.0) return
         val now = System.currentTimeMillis()
-        val releaseAt = order.escrowReleaseAt.takeIf { it > now } ?: (now + (7L * 24L * 60L * 60L * 1000L))
+        val oneDayMs = 24L * 60L * 60L * 1000L
+        val releaseAt = order.escrowReleaseAt.takeIf { it > now } ?: (now + oneDayMs)
         val fee = order.partnerCommissionAmount.coerceAtLeast(0.0)
         val netVendor = if (order.partnerId.isNotBlank()) order.partnerNetPayout.coerceAtLeast(0.0) else (order.totalAmount - fee).coerceAtLeast(0.0)
 
@@ -11243,7 +11272,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             status = EscrowStatus.HELD,
             heldAt = now,
             releaseAfterAt = releaseAt,
-            note = "Held in ODIYA Buyer-Protection Escrow until buyer confirms delivery or 7-day window expires"
+            note = "Held in ODIYA Buyer-Protection Escrow until buyer confirms delivery or 24-hour (1-day) window expires"
         )
         val nextLedger = listOf(entry) + _escrowLedger.value.filterNot { it.orderId == order.orderId }
         _escrowLedger.value = nextLedger
@@ -11575,8 +11604,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun syncPaymentEscrowAndWalletWithCloudInternal() {
-        if (repository.supabaseSync.isPlaceholderConfig() || !isOnline.value) return
+    private suspend fun syncPaymentEscrowAndWalletWithCloudInternal(): Int {
+        if (repository.supabaseSync.isPlaceholderConfig() || !isOnline.value) return _escrowLedger.value.size
         val (custId, _, custPhone) = resolveOrLinkCheckoutCustomerProfile()
         val cardsRes = repository.supabaseSync.fetchSavedPaymentCardsFromCloud(custId, custPhone)
         if (cardsRes.isSuccess) {
@@ -11589,9 +11618,242 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 persistSavedPaymentCards(merged)
             }
         }
+        val escrowRes = repository.supabaseSync.fetchEscrowLedgerFromCloud()
+        if (escrowRes.isSuccess) {
+            val remoteEntries = escrowRes.getOrDefault(emptyList())
+            if (remoteEntries.isNotEmpty()) {
+                val localByOrder = _escrowLedger.value.associateBy { it.orderId }
+                val remoteByOrder = remoteEntries.associateBy { it.orderId }
+                val allOrderIds = (localByOrder.keys + remoteByOrder.keys).distinct()
+                val mergedEntries = allOrderIds.mapNotNull { oid ->
+                    val local = localByOrder[oid]
+                    val remote = remoteByOrder[oid]
+                    when {
+                        local != null && remote != null -> {
+                            val localFinal = local.status == EscrowStatus.RELEASED || local.status == EscrowStatus.REFUNDED
+                            val remoteFinal = remote.status == EscrowStatus.RELEASED || remote.status == EscrowStatus.REFUNDED
+                            when {
+                                remoteFinal && !localFinal -> remote
+                                localFinal && !remoteFinal -> local
+                                else -> if (remote.heldAt >= local.heldAt) remote else local
+                            }
+                        }
+                        remote != null -> remote
+                        else -> local
+                    }
+                }.sortedByDescending { it.heldAt }
+                _escrowLedger.value = mergedEntries
+                persistEscrowLedger(mergedEntries)
+                mergedEntries.forEach { entry ->
+                    val prevMeta = _orderEscrowMetaMap.value[entry.orderId] ?: OrderEscrowMeta()
+                    setOrderEscrowMeta(
+                        entry.orderId,
+                        prevMeta.copy(
+                            escrowStatus = entry.status,
+                            escrowAmount = entry.grossAmount.takeIf { it > 0.0 } ?: prevMeta.escrowAmount,
+                            escrowReleaseAt = entry.releaseAfterAt.takeIf { it > 0L } ?: prevMeta.escrowReleaseAt,
+                            buyerConfirmedDeliveryAt = entry.releasedAt.takeIf { it > 0L } ?: prevMeta.buyerConfirmedDeliveryAt
+                        )
+                    )
+                }
+                val updatedWallet = _userWallet.value.copy(
+                    lockedEscrowNaira = mergedEntries.filter { it.status == EscrowStatus.HELD }.sumOf { it.grossAmount },
+                    updatedAt = System.currentTimeMillis()
+                )
+                _userWallet.value = updatedWallet
+                persistUserWallet(updatedWallet)
+            }
+        }
+        return _escrowLedger.value.size
     }
 
-    private suspend fun processExpiredEscrowReleasesLocalAndCloud(nowMillis: Long = System.currentTimeMillis()) {
+    fun refreshEscrowLedgerFromCloud(onResult: ((Boolean, String) -> Unit)? = null) {
+        viewModelScope.launch {
+            if (repository.supabaseSync.isPlaceholderConfig()) {
+                onResult?.invoke(false, "Connect Supabase Cloud first to sync cloud escrow records.")
+                return@launch
+            }
+            if (!isOnline.value) {
+                onResult?.invoke(false, "You are offline. Showing cached escrow ledger (${_escrowLedger.value.size}).")
+                return@launch
+            }
+            val count = syncPaymentEscrowAndWalletWithCloudInternal()
+            processExpiredEscrowReleasesLocalAndCloud()
+            onResult?.invoke(true, "Synced $count escrow ledger record(s) from Supabase.")
+        }
+    }
+
+    fun adminReleaseEscrowForOrder(
+        orderId: String,
+        reason: String = "Admin verified delivery — Escrow released to merchant",
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val entry = _escrowLedger.value.find { it.orderId == orderId }
+            val ord = allOrders.value.find { it.orderId == orderId }
+            if (entry == null && ord == null) {
+                onResult(false, "Escrow record for $orderId not found.")
+                return@launch
+            }
+            if (entry?.status == EscrowStatus.RELEASED || ord?.escrowStatus == EscrowStatus.RELEASED) {
+                onResult(true, "Escrow already released for $orderId.")
+                return@launch
+            }
+            if (entry?.status == EscrowStatus.REFUNDED || ord?.escrowStatus == EscrowStatus.REFUNDED) {
+                onResult(false, "Cannot release: $orderId was already refunded to customer wallet.")
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val cleanReason = reason.trim().ifBlank { "Admin verified delivery — Escrow released to merchant" }
+            val baseEntry = entry ?: EscrowLedgerEntry(
+                id = "ESC-$orderId",
+                orderId = orderId,
+                customerId = ord?.customerId ?: "guest",
+                customerPhone = ord?.customerPhone.orEmpty(),
+                grossAmount = ord?.totalAmount ?: 0.0,
+                vendorPayoutAmount = ord?.totalAmount ?: 0.0,
+                paymentReference = ord?.paymentReference.orEmpty(),
+                status = EscrowStatus.RELEASED,
+                heldAt = ord?.createdAt ?: now,
+                releasedAt = now,
+                note = cleanReason
+            )
+            val releasedEntry = baseEntry.copy(
+                status = EscrowStatus.RELEASED,
+                releasedAt = now,
+                note = cleanReason
+            )
+            val nextLedger = listOf(releasedEntry) + _escrowLedger.value.filterNot { it.orderId == orderId }
+            _escrowLedger.value = nextLedger
+            persistEscrowLedger(nextLedger)
+
+            val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+            setOrderEscrowMeta(
+                orderId,
+                prevMeta.copy(
+                    escrowStatus = EscrowStatus.RELEASED,
+                    escrowAmount = releasedEntry.grossAmount.takeIf { it > 0.0 } ?: prevMeta.escrowAmount,
+                    buyerConfirmedDeliveryAt = now
+                )
+            )
+            if (ord != null) {
+                repository.updateOrderStatus(orderId, OrderStatus.DELIVERED, cleanReason)
+            }
+            val updatedWallet = _userWallet.value.copy(
+                lockedEscrowNaira = nextLedger.filter { it.status == EscrowStatus.HELD }.sumOf { it.grossAmount },
+                updatedAt = now
+            )
+            _userWallet.value = updatedWallet
+            persistUserWallet(updatedWallet)
+
+            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                val sbCfg = repository.supabaseSync.getConfig()
+                val profile = _storeProfile.value
+                paystackGateway.callEscrowEndpoint(
+                    supabaseUrl = sbCfg.url,
+                    supabaseAnonKey = sbCfg.anonKey,
+                    overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                    action = "confirm_delivery_release",
+                    orderId = orderId,
+                    reason = cleanReason
+                )
+                repository.supabaseSync.callSupabaseRpc(
+                    "release_escrow_for_order",
+                    JSONObject().apply {
+                        put("p_order_id", orderId)
+                        put("p_reason", cleanReason)
+                    }
+                )
+                repository.supabaseSync.upsertEscrowEntryToCloud(releasedEntry)
+            }
+            dispatchSupabasePushNotification(
+                title = "Escrow Released ($orderId)",
+                body = "ODIYA Admin confirmed delivery and released funds for Order $orderId.",
+                category = "PAYMENT",
+                referenceId = orderId,
+                dedupKey = "admin_escrow_rel_$orderId",
+                targetCustomerId = releasedEntry.customerId,
+                targetPhone = releasedEntry.customerPhone.ifBlank { ord?.customerPhone.orEmpty() },
+                targetEmail = ord?.customerEmail.orEmpty(),
+                audience = "CUSTOMER"
+            )
+            onResult(true, "Escrow released for $orderId.")
+        }
+    }
+
+    fun adminRefundEscrowToWallet(
+        orderId: String,
+        reason: String = "Admin refunded Escrow to Customer ODIYA Wallet",
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val entry = _escrowLedger.value.find { it.orderId == orderId }
+            val existingOrder = allOrders.value.find { it.orderId == orderId }
+            if (entry == null && existingOrder == null) {
+                onResult(false, "Escrow record for $orderId not found.")
+                return@launch
+            }
+            if (entry?.status == EscrowStatus.REFUNDED || existingOrder?.escrowStatus == EscrowStatus.REFUNDED) {
+                onResult(false, "Order $orderId was already refunded.")
+                return@launch
+            }
+            if (entry?.status == EscrowStatus.RELEASED || existingOrder?.escrowStatus == EscrowStatus.RELEASED) {
+                onResult(false, "Cannot refund: Escrow for $orderId has already been released.")
+                return@launch
+            }
+            val cleanReason = reason.trim().ifBlank { "Admin refunded Escrow to Customer ODIYA Wallet" }
+            val refundAmount = (entry?.grossAmount?.takeIf { it > 0.0 }) ?: existingOrder?.totalAmount ?: 0.0
+            if (refundAmount <= 0.0) {
+                onResult(false, "Refund amount must be greater than ₦0.")
+                return@launch
+            }
+            val targetOrder = existingOrder ?: Order(
+                orderId = orderId,
+                customerId = entry?.customerId.orEmpty(),
+                customerName = entry?.customerPhone?.ifBlank { "Customer" } ?: "Customer",
+                customerEmail = "",
+                customerPhone = entry?.customerPhone.orEmpty(),
+                deliveryAddress = "",
+                itemsSummary = "Escrow Order $orderId",
+                totalAmount = refundAmount,
+                paymentMethod = PaymentMethod.PAYSTACK,
+                paymentAccount = "",
+                paymentReference = entry?.paymentReference.orEmpty(),
+                senderName = entry?.customerPhone.orEmpty(),
+                status = OrderStatus.CANCELLED
+            )
+            if (existingOrder != null) {
+                repository.updateOrderStatus(
+                    orderId,
+                    OrderStatus.CANCELLED,
+                    "Escrow Refunded to Customer Wallet: $cleanReason"
+                )
+            }
+            creditInternalWalletRefund(
+                order = targetOrder,
+                refundAmountNaira = refundAmount,
+                reason = cleanReason
+            )
+            val updatedEntry = _escrowLedger.value.find { it.orderId == orderId }
+            if (updatedEntry != null && !repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                repository.supabaseSync.upsertEscrowEntryToCloud(updatedEntry)
+            }
+            dispatchSupabasePushNotification(
+                title = "Escrow Refunded to Wallet ($orderId)",
+                body = "₦${String.format(Locale.US, "%,.0f", refundAmount)} from Order $orderId was credited to your ODIYA Wallet.",
+                category = "WALLET",
+                referenceId = orderId,
+                dedupKey = "admin_escrow_ref_$orderId",
+                targetCustomerId = targetOrder.customerId,
+                targetPhone = targetOrder.customerPhone,
+                targetEmail = targetOrder.customerEmail,
+                audience = "CUSTOMER"
+            )
+            onResult(true, "Refunded ₦${String.format(Locale.US, "%,.0f", refundAmount)} to customer's ODIYA Wallet.")
+        }
+    }
+
+    internal suspend fun processExpiredEscrowReleasesLocalAndCloud(nowMillis: Long = System.currentTimeMillis()) {
         val expiredEntries = _escrowLedger.value.filter {
             it.status == EscrowStatus.HELD && it.releaseAfterAt in 1L..nowMillis
         }
@@ -11603,7 +11865,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     entry.copy(
                         status = EscrowStatus.RELEASED,
                         releasedAt = nowMillis,
-                        note = "Auto-released after 7-day buyer return window expired"
+                        note = "Auto-released after 24-hour (1-day) buyer confirmation window expired"
                     )
                 } else entry
             }

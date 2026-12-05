@@ -387,4 +387,130 @@ class JumiaPayEscrowWalletAndReceiptFlowTest {
         assertTrue(sql.contains("debit_wallet_for_order"))
         assertFalse(sql.contains("fcm_token"))
     }
+
+    @Test
+    fun adminEscrowLedger_releaseRefundAndTabSelectionWorkCorrectly() = runBlocking {
+        viewModel.selectAdminTab(14)
+        assertEquals(14, viewModel.adminSelectedTab.value)
+
+        val prod = seedTestProduct("prod-admin-escrow", 20000.0)
+        viewModel.addToCart(prod, "ODIYA", "42", ProductColor("Black", "#111827"))
+        var relOrderId = ""
+        viewModel.placeOrder(
+            customerName = "Bola Adesina",
+            customerEmail = "bola@odiya.shop",
+            customerPhone = "08055556666",
+            deliveryAddress = "Lekki, Lagos",
+            paymentMethod = PaymentMethod.PAYSTACK,
+            paymentAccountOrTerminal = "Paystack",
+            paymentReference = "PSK-ADM-REL-1",
+            senderName = "Bola Adesina",
+            deliveryConditionTitle = "Standard",
+            deliveryFeeAmount = 0.0,
+            isCreditAlertReceived = true,
+            creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED,
+            onSuccess = { relOrderId = it.orderId },
+            onFailure = {}
+        )
+        pumpLooper(16)
+        assertEquals(EscrowStatus.HELD, viewModel.escrowLedger.value.first { it.orderId == relOrderId }.status)
+
+        var relOk = false
+        viewModel.adminReleaseEscrowForOrder(relOrderId, "Verified by Admin") { ok, _ -> relOk = ok }
+        pumpLooper(16)
+        assertTrue(relOk)
+        assertEquals(EscrowStatus.RELEASED, viewModel.escrowLedger.value.first { it.orderId == relOrderId }.status)
+        assertEquals(OrderStatus.DELIVERED, viewModel.allOrders.value.first { it.orderId == relOrderId }.status)
+
+        viewModel.addToCart(prod, "ODIYA", "42", ProductColor("Black", "#111827"))
+        var refOrderId = ""
+        viewModel.placeOrder(
+            customerName = "Bola Adesina",
+            customerEmail = "bola@odiya.shop",
+            customerPhone = "08055556666",
+            deliveryAddress = "Lekki, Lagos",
+            paymentMethod = PaymentMethod.PAYSTACK,
+            paymentAccountOrTerminal = "Paystack",
+            paymentReference = "PSK-ADM-REF-2",
+            senderName = "Bola Adesina",
+            deliveryConditionTitle = "Standard",
+            deliveryFeeAmount = 0.0,
+            isCreditAlertReceived = true,
+            creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED,
+            onSuccess = { refOrderId = it.orderId },
+            onFailure = {}
+        )
+        pumpLooper(16)
+        assertEquals(20000.0, viewModel.userWallet.value.lockedEscrowNaira, 0.01)
+
+        var refOk = false
+        viewModel.adminRefundEscrowToWallet(refOrderId, "Dispute resolved in buyer favor") { ok, _ -> refOk = ok }
+        pumpLooper(16)
+        assertTrue(refOk)
+        assertEquals(EscrowStatus.REFUNDED, viewModel.escrowLedger.value.first { it.orderId == refOrderId }.status)
+        assertEquals(OrderStatus.CANCELLED, viewModel.allOrders.value.first { it.orderId == refOrderId }.status)
+        assertEquals(20000.0, viewModel.userWallet.value.balanceNaira, 0.01)
+        assertEquals(0.0, viewModel.userWallet.value.lockedEscrowNaira, 0.01)
+    }
+
+    @Test
+    fun escrowAutoRelease_reducesWindowTo24Hours_staysHeldOnDeliveredAndAutoReleasesAfterOneDay() = runBlocking {
+        val prod = seedTestProduct("prod-24h-escrow", 24000.0)
+        viewModel.addToCart(prod, "ODIYA", "42", ProductColor("Black", "#111827"))
+
+        val beforeOrderMs = System.currentTimeMillis()
+        var orderId = ""
+        viewModel.placeOrder(
+            customerName = "Kemi Lawal",
+            customerEmail = "kemi@odiya.shop",
+            customerPhone = "08044445555",
+            deliveryAddress = "Victoria Island, Lagos",
+            paymentMethod = PaymentMethod.PAYSTACK,
+            paymentAccountOrTerminal = "Paystack",
+            paymentReference = "PSK-24H-9001",
+            senderName = "Kemi Lawal",
+            deliveryConditionTitle = "Express",
+            deliveryFeeAmount = 0.0,
+            isCreditAlertReceived = true,
+            creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED,
+            onSuccess = { orderId = it.orderId },
+            onFailure = {}
+        )
+        pumpLooper(16)
+
+        val oneDayMs = 24L * 60L * 60L * 1000L
+        val twoDaysMs = 2L * oneDayMs
+        val placedOrder = viewModel.allOrders.value.first { it.orderId == orderId }
+        val ledgerEntry = viewModel.escrowLedger.value.first { it.orderId == orderId }
+        assertEquals(EscrowStatus.HELD, placedOrder.escrowStatus)
+        assertTrue(
+            "Escrow deadline must be within ~24h (not 7 days)",
+            placedOrder.escrowReleaseAt in (beforeOrderMs + oneDayMs - 10_000L)..(System.currentTimeMillis() + twoDaysMs)
+        )
+        assertTrue(ledgerEntry.releaseAfterAt <= System.currentTimeMillis() + oneDayMs + 10_000L)
+
+        // Marking Order DELIVERED by Admin must NOT auto-release Escrow immediately; it stays HELD with 24h cap
+        viewModel.updateOrderStatus(orderId, OrderStatus.DELIVERED, "Delivered by courier")
+        pumpLooper(16)
+        val deliveredOrder = viewModel.allOrders.value.first { it.orderId == orderId }
+        val heldAfterDelivered = viewModel.escrowLedger.value.first { it.orderId == orderId }
+        assertEquals(OrderStatus.DELIVERED, deliveredOrder.status)
+        assertEquals(EscrowStatus.HELD, deliveredOrder.escrowStatus)
+        assertEquals(EscrowStatus.HELD, heldAfterDelivered.status)
+        assertEquals(24000.0, viewModel.userWallet.value.lockedEscrowNaira, 0.01)
+
+        // At +23 hours (before 24h expires), funds must remain HELD
+        viewModel.processExpiredEscrowReleasesLocalAndCloud(nowMillis = heldAfterDelivered.releaseAfterAt - 60_000L)
+        pumpLooper(8)
+        assertEquals(EscrowStatus.HELD, viewModel.escrowLedger.value.first { it.orderId == orderId }.status)
+
+        // Once 24 hours pass (now >= releaseAfterAt), Escrow automatically releases
+        viewModel.processExpiredEscrowReleasesLocalAndCloud(nowMillis = heldAfterDelivered.releaseAfterAt + 1_000L)
+        pumpLooper(12)
+        val releasedEntry = viewModel.escrowLedger.value.first { it.orderId == orderId }
+        assertEquals(EscrowStatus.RELEASED, releasedEntry.status)
+        assertEquals(EscrowStatus.RELEASED, viewModel.allOrders.value.first { it.orderId == orderId }.escrowStatus)
+        assertTrue(releasedEntry.note.contains("24-hour"))
+        assertEquals(0.0, viewModel.userWallet.value.lockedEscrowNaira, 0.01)
+    }
 }
