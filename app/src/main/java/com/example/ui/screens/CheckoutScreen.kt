@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalAtm
 import androidx.compose.material.icons.filled.LocalShipping
@@ -74,6 +75,7 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.CardGiftcard
@@ -152,7 +154,10 @@ import com.example.data.model.UserWallet
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Checkbox
+import com.example.ui.components.ChangeDeliveryAndPickupStationDialog
 import com.example.ui.components.DualAxisScrollContainer
+import com.example.ui.components.OrderOneHourActionWindowCard
+import com.example.ui.components.OrderPodPaystackAccountCard
 import com.example.ui.components.OrderProgressStepper
 import com.example.ui.components.ZoomableImageDialog
 import com.example.ui.theme.AccentGold
@@ -314,6 +319,7 @@ fun CheckoutScreen(
     var pendingScrollToReceiptBox by remember { mutableStateOf(false) }
     var placedOrderId by rememberSaveable { mutableStateOf<String?>(null) }
     var placedOrderSnapshot by remember { mutableStateOf<Order?>(null) }
+    var showRelocationDialog by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.reloadPersistedCartIfEmpty()
@@ -626,12 +632,17 @@ fun CheckoutScreen(
                                 phone = addr.phoneNumber
                                 address = addr.streetAddress
                                 viewModel.selectDeliveryZone(DeliveryZoneHelper.findByName(addr.stateZone))
+                                if (addr.pickupStationId.isNotBlank()) {
+                                    pickupStations.firstOrNull { it.id == addr.pickupStationId && it.isActive }?.let {
+                                        viewModel.selectPickupStation(it)
+                                    }
+                                }
                                 viewModel.persistDeliveryInfoLocally(
                                     fullName = addr.recipientName,
                                     phoneNumber = addr.phoneNumber,
                                     deliveryAddress = addr.streetAddress
                                 )
-                                Toast.makeText(context, "Loaded ${addr.label} address & zone!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Loaded ${addr.label} address & pickup hub!", Toast.LENGTH_SHORT).show()
                             },
                             onContinue = { currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name },
                             subtotal = subtotal,
@@ -645,7 +656,8 @@ fun CheckoutScreen(
                             selectedPickupStation = selectedPickupStation,
                             pickupLateFeeNaira = pickupLateFeeNaira,
                             onSelectPickupState = { viewModel.selectPickupState(it) },
-                            onSelectPickupStation = { viewModel.selectPickupStation(it) }
+                            onSelectPickupStation = { viewModel.selectPickupStation(it) },
+                            onOpenChangeLocation = { showRelocationDialog = true }
                         )
                     }
 
@@ -768,7 +780,7 @@ fun CheckoutScreen(
                                     PaymentMethod.MONIEPOINT -> "Moniepoint: $monieNum ($monieName)$folderTag"
                                     PaymentMethod.PALMPAY -> "PalmPay: $palmpayNum ($palmpayName)$folderTag"
                                     PaymentMethod.POS_TRANSFER -> "POS Terminal: $posId"
-                                    PaymentMethod.CASH_ON_DELIVERY -> "Cash / Card at Doorstep"
+                                    PaymentMethod.CASH_ON_DELIVERY -> "Paystack One-Time Account (Dispatch Rider Confirms)"
                                 }
 
                                 val receiptUrl = receiptImageUri?.toString() ?: ""
@@ -802,6 +814,9 @@ fun CheckoutScreen(
                                         placedOrderSnapshot = submittedOrder
                                         placedOrderId = submittedOrder.orderId
                                         currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                                        if (submittedOrder.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
+                                            viewModel.generatePaystackOneTimeAccountForOrder(submittedOrder.orderId)
+                                        }
                                         Toast.makeText(context, statusMsg, Toast.LENGTH_LONG).show()
                                     } else {
                                         Toast.makeText(context, statusMsg, Toast.LENGTH_LONG).show()
@@ -881,12 +896,17 @@ fun CheckoutScreen(
                                 phone = addr.phoneNumber
                                 address = addr.streetAddress
                                 viewModel.selectDeliveryZone(DeliveryZoneHelper.findByName(addr.stateZone))
+                                if (addr.pickupStationId.isNotBlank()) {
+                                    pickupStations.firstOrNull { it.id == addr.pickupStationId && it.isActive }?.let {
+                                        viewModel.selectPickupStation(it)
+                                    }
+                                }
                                 viewModel.persistDeliveryInfoLocally(
                                     fullName = addr.recipientName,
                                     phoneNumber = addr.phoneNumber,
                                     deliveryAddress = addr.streetAddress
                                 )
-                                Toast.makeText(context, "Loaded ${addr.label} address!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Loaded ${addr.label} address & pickup hub!", Toast.LENGTH_SHORT).show()
                             },
                             storeProfile = storeProfile,
                             partnerFolder = activePartnerFolder,
@@ -982,6 +1002,7 @@ fun CheckoutScreen(
                                     Toast.makeText(context, cardMsg, Toast.LENGTH_LONG).show()
                                 }
                             },
+                            onOpenChangeLocation = { showRelocationDialog = true },
                             viewModel = viewModel
                         )
                     }
@@ -1343,6 +1364,35 @@ fun CheckoutScreen(
             }
         )
     }
+
+    if (showRelocationDialog) {
+        ChangeDeliveryAndPickupStationDialog(
+            initialFullName = fullName,
+            initialPhone = phone,
+            initialAddress = address,
+            stations = pickupStations,
+            initialStation = selectedPickupStation,
+            onDismiss = { showRelocationDialog = false },
+            onConfirmRelocation = { updatedName, updatedPhone, newAddress, newStation ->
+                val resolvedName = updatedName.ifBlank { fullName }
+                val resolvedPhone = updatedPhone.ifBlank { phone }
+                viewModel.updateDeliveryAddressAndPickupStationForRelocation(
+                    fullName = resolvedName,
+                    phoneNumber = resolvedPhone,
+                    newDeliveryAddress = newAddress,
+                    newPickupStation = newStation,
+                    keepPickupDeliveryZone = (selectedDeliveryZone.id == "zone_pickup")
+                ) { _, msg ->
+                    hasManuallyEditedDelivery = true
+                    fullName = resolvedName
+                    phone = resolvedPhone
+                    address = newAddress
+                    showRelocationDialog = false
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        )
+    }
 }
 
 // ==============================================================
@@ -1370,7 +1420,8 @@ private fun SelectDeliveryConditionStep(
     selectedPickupStation: PickupStation = DeliveryZoneHelper.defaultPickupStations.first(),
     pickupLateFeeNaira: Double = com.example.data.model.PickupStationPolicy.DEFAULT_LATE_PICKUP_FEE_NAIRA,
     onSelectPickupState: (String) -> Unit = {},
-    onSelectPickupStation: (PickupStation) -> Unit = {}
+    onSelectPickupStation: (PickupStation) -> Unit = {},
+    onOpenChangeLocation: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier.fillMaxWidth()
@@ -1431,7 +1482,64 @@ private fun SelectDeliveryConditionStep(
                     if (autoAddress.isNotBlank()) {
                         Text(text = "Address: $autoAddress", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    Text(
+                        text = "Nearest Pickup Hub: ${selectedPickupStation.stationName} (${selectedPickupStation.state})",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = CyberCyan
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = onOpenChangeLocation,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberCyan),
+                        border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("checkout_step1_change_delivery_pickup_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.EditLocationAlt,
+                            contentDescription = "Change Delivery or Pickup Station",
+                            tint = CyberCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Change Delivery / Pickup Station",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CyberCyan
+                        )
+                    }
                 }
+            }
+        } else {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onOpenChangeLocation,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberCyan),
+                border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.65f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("checkout_step1_change_delivery_pickup_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.EditLocationAlt,
+                    contentDescription = "Change Delivery or Pickup Station",
+                    tint = CyberCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Change Delivery / Pickup Station",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = CyberCyan
+                )
             }
         }
 
@@ -2704,6 +2812,47 @@ private fun PaymentConfirmedStatusStep(
                 }
             }
 
+            if (order != null) {
+                val checkoutCatalog by viewModel.allProducts.collectAsState()
+                val podAccountsMap by viewModel.podGeneratedAccounts.collectAsState()
+                if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OrderPodPaystackAccountCard(
+                        order = order,
+                        generatedAccount = podAccountsMap[order.orderId],
+                        onGenerateOneTimeAccount = {
+                            viewModel.generatePaystackOneTimeAccountForOrder(order.orderId) { _, msg, _ ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                OrderOneHourActionWindowCard(
+                    order = order,
+                    catalogProducts = checkoutCatalog,
+                    onSubstituteOrder = { prod, note ->
+                        viewModel.substituteOrModifyOrderWithinOneHour(
+                            orderId = order.orderId,
+                            substituteProduct = prod,
+                            note = note
+                        ) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                    },
+                    onEditOrderDetails = { addr, note ->
+                        viewModel.substituteOrModifyOrderWithinOneHour(
+                            orderId = order.orderId,
+                            deliveryAddressOverride = addr,
+                            note = note
+                        ) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                    },
+                    onCancelOrder = { reason ->
+                        viewModel.cancelCustomerOrder(order.orderId, reason) { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                )
+            }
+
             // ==============================================================
             // UPLOADED PAYMENT RECEIPT SLIP PREVIEW
             // ==============================================================
@@ -3310,6 +3459,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
     onToggleSaveCardForFuture: (Boolean) -> Unit = {},
     activePendingOrder: Order? = null,
     onPayWithSavedCard: (SavedPaymentCard) -> Unit = {},
+    onOpenChangeLocation: () -> Unit = {},
     viewModel: MainViewModel
 ) {
     val effectivePayableTotal = (total - couponDiscountAmount - loyaltyDiscountAmount).coerceAtLeast(0.0)
@@ -4187,7 +4337,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         color = SuccessGreen
                     )
                     Text(
-                        text = "Prepaid payments stay safely locked in escrow until you confirm delivery (or 24-hour return window expires). Cancellations/returns credit your ODIYA Wallet.",
+                        text = "Prepaid payments stay locked in escrow for 24h after delivery, while Payment on Delivery transfers stay locked for 1 hour so you can inspect & test at home before release.",
                         fontSize = 10.5.sp,
                         lineHeight = 14.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -4934,8 +5084,8 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         Spacer(modifier = Modifier.height(8.dp))
 
         PaymentOptionCard(
-            title = "Payment on Delivery (POD)",
-            subtitle = "Pay cash or transfer with dispatch rider on doorstep arrival",
+            title = "Payment on Delivery (Paystack One-Time Account)",
+            subtitle = "Pay via Paystack one-time generated account at doorstep — Dispatch rider confirms payment",
             brandColor = SuccessGreen,
             icon = Icons.Default.LocalShipping,
             isSelected = selectedPaymentMethod == PaymentMethod.CASH_ON_DELIVERY,
@@ -4949,13 +5099,13 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Doorstep Cash / Rider Transfer Verification",
+                        text = "Paystack One-Time Account + Dispatch Rider Confirmation",
                         fontWeight = FontWeight.Bold,
                         color = SuccessGreen,
                         fontSize = 12.5.sp
                     )
                     Text(
-                        text = "No upfront bank receipt required. Pay cash or transfer directly to our dispatch rider upon inspection of your package.",
+                        text = "When your order arrives, Paystack generates a one-time transfer account for exact payment. Our dispatch rider confirms the Paystack credit alert before handing over your parcel, protecting funds in ODIYA Escrow.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -4971,7 +5121,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         Text(
             text = when {
                 isPosTransferSelected -> "3. Upload Payment Receipt (Optional for POS Machine)"
-                isPodSelected -> "3. Payment Receipt (Not Required for Payment on Delivery)"
+                isPodSelected -> "3. Paystack One-Time POD (No Pre-Transfer Receipt Required)"
                 else -> "3. Upload Payment Receipt (Paystack / OPay / Moniepoint / PalmPay)"
             },
             style = MaterialTheme.typography.titleMedium,
@@ -4980,7 +5130,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         Text(
             text = when {
                 isPosTransferSelected -> "POS receipt upload is optional — submit directly or upload your merchant bank receipt from your phone Inbox or Gallery below, then click Submit Order and Payment Receipt."
-                isPodSelected -> "Payment on Delivery selected — tap Submit Order and Payment Receipt below to place your order immediately."
+                isPodSelected -> "Payment on Delivery via Paystack one-time generated account selected — tap Submit Order below to lock your order and generate your Paystack delivery account."
                 else -> "Tap Share -> ODIYA logo inside Paystack, OPay, Moniepoint, or PalmPay (or click Send Receipt as PDF/Word in the portal) to auto-paste your receipt here automatically, or upload from Phone Gallery / Inbox below."
             },
             style = MaterialTheme.typography.bodySmall,
@@ -5296,6 +5446,54 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("checkout_address_input")
                 )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Store,
+                        contentDescription = "Nearest ODIYA Pickup Station",
+                        tint = SuccessGreen,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Nearest Pickup Hub: ${selectedPickupStation.stationName} (${selectedPickupStation.state})",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SuccessGreen,
+                        modifier = Modifier.testTag("checkout_customer_pickup_station_label")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedButton(
+                    onClick = onOpenChangeLocation,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberCyan),
+                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("checkout_change_delivery_pickup_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.EditLocationAlt,
+                        contentDescription = "Change Delivery or Pickup Station",
+                        tint = CyberCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Change Delivery / Pickup Station",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CyberCyan
+                    )
+                }
             }
         }
 

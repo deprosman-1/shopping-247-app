@@ -229,14 +229,25 @@ Deno.serve(async (req: Request) => {
     const hostingFeeKobo = Math.round(Number(data?.metadata?.hosting_fee_kobo ?? 0));
     const partnerNetKobo = Math.round(Number(data?.metadata?.partner_net_kobo ?? 0));
 
-    let orderId = String(data?.metadata?.order_id ?? "").trim();
+    const rawOrderId = String(
+      data?.metadata?.parent_order_id ?? data?.metadata?.order_id ?? data?.metadata?.batch_order_id ?? "",
+    ).trim();
+    let orderId = rawOrderId.replace(/-B\d+$/i, "").trim();
     if (!orderId) {
       const { data: existingTx } = await supabase
         .from("paystack_transactions")
         .select("order_id")
         .eq("reference", reference)
         .maybeSingle();
-      orderId = String(existingTx?.order_id ?? "");
+      orderId = String(existingTx?.order_id ?? "").replace(/-B\d+$/i, "").trim();
+    }
+    if (!orderId) {
+      const { data: matchedByRef } = await supabase
+        .from("orders")
+        .select("order_id")
+        .eq("payment_reference", reference)
+        .maybeSingle();
+      orderId = String(matchedByRef?.order_id ?? "").trim();
     }
 
     const txCustomerEmail = String(data?.metadata?.customer_email ?? data?.customer?.email ?? "");

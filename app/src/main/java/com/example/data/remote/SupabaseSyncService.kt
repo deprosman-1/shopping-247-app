@@ -376,6 +376,17 @@ class SupabaseSyncService(
                 if ("partner_commission_percent" !in excludedColumns) put("partner_commission_percent", product.partnerCommissionPercent)
                 if ("partner_batch_id" !in excludedColumns) put("partner_batch_id", product.partnerBatchId)
             }
+            if (product.partnerIdentifierLabel.isNotBlank()) {
+                if ("partner_identifier_label" !in excludedColumns) put("partner_identifier_label", product.partnerIdentifierLabel)
+                if ("partner_identifier_icon" !in excludedColumns) put("partner_identifier_icon", product.partnerIdentifierIcon)
+            }
+        }
+        val tagMarker = "[PartnerID:"
+        if (product.partnerIdentifierLabel.isNotBlank() && !product.description.contains(tagMarker)) {
+            put(
+                "description",
+                "${product.description.trim()}\n[PartnerID:${product.partnerIdentifierIcon.trim()}|${product.partnerIdentifierLabel.trim()}]".trim()
+            )
         }
     }
 
@@ -1916,6 +1927,12 @@ class SupabaseSyncService(
                                 )
                             }
 
+                            val parsedIdTag = Regex("""\[PartnerID:([^|\]]*)\|([^\]]+)]""").find(description)
+                            val partnerIdentifierIcon = obj.optCleanString("partner_identifier_icon")
+                                .ifBlank { parsedIdTag?.groupValues?.getOrNull(1)?.trim().orEmpty() }
+                            val partnerIdentifierLabel = obj.optCleanString("partner_identifier_label")
+                                .ifBlank { parsedIdTag?.groupValues?.getOrNull(2)?.trim().orEmpty() }
+
                             productsList.add(
                                 Product(
                                     id = id,
@@ -1940,7 +1957,9 @@ class SupabaseSyncService(
                                     partnerCommissionPercent = partnerCommissionPercent,
                                     partnerBatchId = partnerBatchId,
                                     isCatalogLocked = isCatalogLocked,
-                                    variantPrices = com.example.data.model.ProductVariantPrice.decodeListFromJson(variantPricesJson)
+                                    variantPrices = com.example.data.model.ProductVariantPrice.decodeListFromJson(variantPricesJson),
+                                    partnerIdentifierLabel = partnerIdentifierLabel,
+                                    partnerIdentifierIcon = partnerIdentifierIcon
                                 )
                             )
                         } catch (rowEx: Exception) {
@@ -2969,7 +2988,9 @@ class SupabaseSyncService(
                                     }
                                 },
                                 sampleProductName = o.optString("sampleProductName", ""),
-                                sampleProductImageUrl = o.optString("sampleProductImageUrl", "")
+                                sampleProductImageUrl = o.optString("sampleProductImageUrl", ""),
+                                partnerIdentifierLabel = o.optString("partnerIdentifierLabel", ""),
+                                partnerIdentifierIcon = o.optString("partnerIdentifierIcon", "🏷️")
                             )
                         )
                     }
@@ -3009,7 +3030,9 @@ class SupabaseSyncService(
                                 adminNote = s.optString("adminNote", ""),
                                 submittedAt = s.optLong("submittedAt", System.currentTimeMillis()),
                                 verifiedAt = s.optLong("verifiedAt", 0L),
-                                uploadedToCloudAt = s.optLong("uploadedToCloudAt", 0L)
+                                uploadedToCloudAt = s.optLong("uploadedToCloudAt", 0L),
+                                partnerIdentifierLabel = s.optString("partnerIdentifierLabel", ""),
+                                partnerIdentifierIcon = s.optString("partnerIdentifierIcon", "🏷️")
                             )
                         )
                     }
@@ -3177,6 +3200,8 @@ class SupabaseSyncService(
                                 })
                                 put("sampleProductName", o.sampleProductName)
                                 put("sampleProductImageUrl", o.sampleProductImageUrl)
+                                put("partnerIdentifierLabel", o.partnerIdentifierLabel)
+                                put("partnerIdentifierIcon", o.partnerIdentifierIcon)
                             })
                         }
                     })
@@ -3204,6 +3229,8 @@ class SupabaseSyncService(
                                 put("submittedAt", s.submittedAt)
                                 put("verifiedAt", s.verifiedAt)
                                 put("uploadedToCloudAt", s.uploadedToCloudAt)
+                                put("partnerIdentifierLabel", s.partnerIdentifierLabel)
+                                put("partnerIdentifierIcon", s.partnerIdentifierIcon)
                             })
                         }
                     })

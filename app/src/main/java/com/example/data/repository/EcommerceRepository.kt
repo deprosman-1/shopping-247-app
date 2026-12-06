@@ -1436,6 +1436,9 @@ class EcommerceRepository(
         val parsedGallery = if (galleryUrlsJson.isNotBlank()) {
             galleryUrlsJson.split("|").map { it.trim() }.filter { it.isNotBlank() }
         } else emptyList()
+        val parsedIdTag = Regex("""\[PartnerID:([^|\]]*)\|([^\]]+)]""").find(description)
+        val parsedIdIcon = parsedIdTag?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val parsedIdLabel = parsedIdTag?.groupValues?.getOrNull(2)?.trim().orEmpty()
         return Product(
             id = id,
             title = title,
@@ -1462,12 +1465,18 @@ class EcommerceRepository(
             partnerCommissionPercent = partnerCommissionPercent,
             partnerBatchId = partnerBatchId,
             isCatalogLocked = isCatalogLocked,
-            variantPrices = ProductVariantPrice.decodeListFromJson(variantPricesJson)
+            variantPrices = ProductVariantPrice.decodeListFromJson(variantPricesJson),
+            partnerIdentifierLabel = parsedIdLabel,
+            partnerIdentifierIcon = parsedIdIcon
         )
     }
 
     private fun Product.toEntity(): ProductEntity {
         val colorsStr = availableColors.joinToString(";") { "${it.name}|${it.hex}" }
+        val cleanBaseDesc = description.replace(Regex("""\n?\[PartnerID:[^\]]*]"""), "").trim()
+        val encodedDesc = if (partnerIdentifierLabel.isNotBlank()) {
+            "$cleanBaseDesc\n[PartnerID:${partnerIdentifierIcon.trim()}|${partnerIdentifierLabel.trim()}]".trim()
+        } else description
         return ProductEntity(
             id = id,
             title = title,
@@ -1481,7 +1490,7 @@ class EcommerceRepository(
             stockQuantity = stockQuantity,
             imageUrl = imageUrl,
             model3dType = model3dType,
-            description = description,
+            description = encodedDesc,
             rating = rating,
             reviewCount = reviewCount,
             sku = sku,
@@ -1603,6 +1612,22 @@ class EcommerceRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun updateOrderDetailsInDbAndCloud(updatedOrder: Order): Result<Order> = withContext(Dispatchers.IO) {
+        try {
+            dao.insertOrder(updatedOrder.toEntity())
+            if (!supabaseSync.isPlaceholderConfig()) {
+                val res = supabaseSync.syncOrderToCloud(updatedOrder)
+                lastCloudSyncError = if (res.isFailure) res.exceptionOrNull()?.message else null
+            }
+            Result.success(updatedOrder)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveAdminProductsBatchToCloud(products: List<Product>): Result<Pair<Int, List<Product>>> =
+        uploadPartnerBatchToCloud(products)
 
     fun getCustomerWishlist(customerId: String): Flow<List<String>> {
         return dao.getCustomerWishlist(customerId).map { raw ->

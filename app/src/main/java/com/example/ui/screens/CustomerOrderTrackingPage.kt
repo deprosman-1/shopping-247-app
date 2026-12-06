@@ -81,7 +81,11 @@ import com.example.data.model.PaymentMethod
 import com.example.data.model.StatusUpdate
 import com.example.data.model.OrderPickupBatch
 import com.example.data.model.PickupStationPolicy
+import com.example.data.model.Product
+import com.example.data.remote.PaystackOneTimeAccountResult
 import com.example.ui.components.CustomerActivePickupBatchesSection
+import com.example.ui.components.OrderOneHourActionWindowCard
+import com.example.ui.components.OrderPodPaystackAccountCard
 import com.example.ui.components.OrderProgressStepper
 import com.example.ui.components.PickupStationConditionsAndReturnPolicyCard
 import com.example.ui.theme.AccentGold
@@ -110,6 +114,8 @@ fun CustomerOrderTrackingPage(
     val orderPickupBatches by viewModel.orderPickupBatches.collectAsState()
     val pickupLateFeeNaira by viewModel.pickupLateFeeNaira.collectAsState()
     val currentCustomer by viewModel.currentCustomer.collectAsState()
+    val catalogProducts by viewModel.allProducts.collectAsState()
+    val podGeneratedAccounts by viewModel.podGeneratedAccounts.collectAsState()
     val scopedPickupBatches = remember(orderPickupBatches, scopedOrders, currentCustomer?.id) {
         val scopedIds = scopedOrders.map { it.orderId }.toSet()
         if (scopedIds.isNotEmpty()) {
@@ -157,6 +163,32 @@ fun CustomerOrderTrackingPage(
         },
         pickupBatches = scopedPickupBatches,
         pickupLateFeeNaira = pickupLateFeeNaira,
+        catalogProducts = catalogProducts,
+        podGeneratedAccounts = podGeneratedAccounts,
+        onSubstituteOrder = { orderId, product, note ->
+            viewModel.substituteOrModifyOrderWithinOneHour(
+                orderId = orderId,
+                substituteProduct = product,
+                note = note
+            ) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+        },
+        onEditOrderDetails = { orderId, address, note ->
+            viewModel.substituteOrModifyOrderWithinOneHour(
+                orderId = orderId,
+                deliveryAddressOverride = address,
+                note = note
+            ) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+        },
+        onCancelOrder = { orderId, reason ->
+            viewModel.cancelCustomerOrder(orderId, reason) { _, msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        },
+        onGeneratePodAccount = { orderId ->
+            viewModel.generatePaystackOneTimeAccountForOrder(orderId) { _, msg, _ ->
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        },
         modifier = modifier
     )
 }
@@ -177,7 +209,13 @@ fun CustomerOrderTrackingContent(
     modifier: Modifier = Modifier,
     onConfirmDeliveryEscrow: (String) -> Unit = {},
     pickupBatches: List<OrderPickupBatch> = emptyList(),
-    pickupLateFeeNaira: Double = PickupStationPolicy.DEFAULT_LATE_PICKUP_FEE_NAIRA
+    pickupLateFeeNaira: Double = PickupStationPolicy.DEFAULT_LATE_PICKUP_FEE_NAIRA,
+    catalogProducts: List<Product> = emptyList(),
+    podGeneratedAccounts: Map<String, PaystackOneTimeAccountResult> = emptyMap(),
+    onSubstituteOrder: (orderId: String, product: Product, note: String) -> Unit = { _, _, _ -> },
+    onEditOrderDetails: (orderId: String, address: String, note: String) -> Unit = { _, _, _ -> },
+    onCancelOrder: (orderId: String, reason: String) -> Unit = { _, _ -> },
+    onGeneratePodAccount: (orderId: String) -> Unit = {}
 ) {
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
@@ -532,9 +570,15 @@ fun CustomerOrderTrackingContent(
                     isRefreshing = trackingState.isLoading && trackingState.focusedOrderId == order.orderId,
                     nairaFormat = nairaFormat,
                     dateFormat = dateFormat,
+                    catalogProducts = catalogProducts,
+                    podAccount = podGeneratedAccounts[order.orderId],
                     onRefreshOrder = { onRefreshOrder(order.orderId) },
                     onViewReceipt = { onViewReceipt(order) },
-                    onConfirmDeliveryEscrow = { onConfirmDeliveryEscrow(order.orderId) }
+                    onConfirmDeliveryEscrow = { onConfirmDeliveryEscrow(order.orderId) },
+                    onSubstituteOrder = { prod, note -> onSubstituteOrder(order.orderId, prod, note) },
+                    onEditOrderDetails = { addr, note -> onEditOrderDetails(order.orderId, addr, note) },
+                    onCancelOrder = { reason -> onCancelOrder(order.orderId, reason) },
+                    onGeneratePodAccount = { onGeneratePodAccount(order.orderId) }
                 )
             }
         }
@@ -581,9 +625,15 @@ private fun TrackedOrderDetailCard(
     isRefreshing: Boolean,
     nairaFormat: NumberFormat,
     dateFormat: SimpleDateFormat,
+    catalogProducts: List<Product> = emptyList(),
+    podAccount: PaystackOneTimeAccountResult? = null,
     onRefreshOrder: () -> Unit,
     onViewReceipt: () -> Unit,
-    onConfirmDeliveryEscrow: () -> Unit = {}
+    onConfirmDeliveryEscrow: () -> Unit = {},
+    onSubstituteOrder: (Product, String) -> Unit = { _, _ -> },
+    onEditOrderDetails: (String, String) -> Unit = { _, _ -> },
+    onCancelOrder: (String) -> Unit = {},
+    onGeneratePodAccount: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val statusColor = when (order.status) {
@@ -901,6 +951,22 @@ private fun TrackedOrderDetailCard(
                     }
                 }
             }
+
+            if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
+                OrderPodPaystackAccountCard(
+                    order = order,
+                    generatedAccount = podAccount,
+                    onGenerateOneTimeAccount = onGeneratePodAccount
+                )
+            }
+
+            OrderOneHourActionWindowCard(
+                order = order,
+                catalogProducts = catalogProducts,
+                onSubstituteOrder = onSubstituteOrder,
+                onEditOrderDetails = onEditOrderDetails,
+                onCancelOrder = onCancelOrder
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

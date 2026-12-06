@@ -261,4 +261,24 @@ object DeliveryZoneHelper {
                 it.statesSummary.contains(name, ignoreCase = true)
         } ?: zones[1]
     }
+
+    fun findZoneForStation(station: PickupStation): DeliveryZoneOption {
+        val state = station.state.trim()
+        val region = station.regionName.trim()
+        return when {
+            state.equals("Lagos", ignoreCase = true) && region.contains("Island", ignoreCase = true) ->
+                zones.firstOrNull { it.id == "zone_lagos_island" } ?: zones[2]
+            state.equals("Lagos", ignoreCase = true) ->
+                zones.firstOrNull { it.id == "zone_lagos_mainland" } ?: zones[1]
+            state.contains("Abuja", ignoreCase = true) ->
+                zones.firstOrNull { it.id == "zone_abuja" } ?: findByName(state)
+            region.equals("South-West", ignoreCase = true) ->
+                zones.firstOrNull { it.id == "zone_southwest" } ?: findByName(state)
+            region.equals("South-South", ignoreCase = true) || region.equals("South-East", ignoreCase = true) ->
+                zones.firstOrNull { it.id == "zone_south_east_south" } ?: findByName(state)
+            region.startsWith("North", ignoreCase = true) ->
+                zones.firstOrNull { it.id == "zone_north" } ?: findByName(state)
+            else -> findByName(state)
+        }
+    }
 }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -1024,7 +1026,8 @@ fun AdminControlRoomScreen(
                     11 -> LiveCallsAdminTab(viewModel = viewModel)
                     14 -> AdminEscrowLedgerSection(
                         viewModel = viewModel,
-                        orders = orders
+                        orders = orders,
+                        onRequestFullScreen = { isSectionFullScreen = true }
                     )
                 }
             }
@@ -2941,6 +2944,13 @@ private fun ProductManagementTab(
     var description by remember { mutableStateOf("") }
     var formResetNonce by remember { mutableIntStateOf(0) }
 
+    val partnerOrganizations by viewModel.partnerOrganizations.collectAsState()
+    var selectedPartnerId by remember { mutableStateOf("") }
+    var partnerSelectorExpanded by remember { mutableStateOf(false) }
+    var customPartnerIdentifierLabel by remember { mutableStateOf("") }
+    var customPartnerIdentifierIcon by remember { mutableStateOf("🏷️") }
+    var batchProductQueue by remember { mutableStateOf<List<Product>>(emptyList()) }
+
     var adminSearchQuery by remember { mutableStateOf("") }
     var activeAdminSubView by remember { mutableStateOf(requestedSubView) } // "CATALOG", "ALERTS", "ADD_FORM"
     var selectedCategoryFilter by remember { mutableStateOf("All") }
@@ -2968,11 +2978,16 @@ private fun ProductManagementTab(
                 it.sku.contains(adminSearchQuery, ignoreCase = true))
     }
 
-    fun resetForm() {
+    fun resetForm(keepPartnerSelection: Boolean = false) {
         isEditing = false
         editingId = ""
         title = ""
-        category = ProductCategory.CLOTHES.displayName
+        if (!keepPartnerSelection) {
+            category = ProductCategory.CLOTHES.displayName
+            selectedPartnerId = ""
+            customPartnerIdentifierLabel = ""
+            customPartnerIdentifierIcon = "🏷️"
+        }
         brand = ""
         availableBrands = ""
         availableSizes = ""
@@ -3151,12 +3166,18 @@ private fun ProductManagementTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (isEditing) "✏️ Edit Product in Cloud & DB" else "➕ Add New 3D Catalog Product",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isEditing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Catalog Capacity: ${products.size} / ${MainViewModel.MAX_CATALOG_CAPACITY} Items",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CyberCyan,
+                                fontWeight = FontWeight.Bold
                             )
                             if (isEditing) {
                                 Text(
@@ -3175,7 +3196,107 @@ private fun ProductManagementTab(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Partner & Paystack Split Identifier Selector
+                    val chosenPartner = partnerOrganizations.find { it.id == selectedPartnerId }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Partner Split & Catalog Identifier Badge",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = AccentGold
+                            )
+                            ExposedDropdownMenuBox(
+                                expanded = partnerSelectorExpanded,
+                                onExpandedChange = { partnerSelectorExpanded = !partnerSelectorExpanded }
+                            ) {
+                                OutlinedTextField(
+                                    value = chosenPartner?.let {
+                                        "${it.partnerIdentifierIcon.ifBlank { "🏷️" }} ${it.businessName} (${it.partnerIdentifierLabel.ifBlank { it.id }} • ${it.stipulatedCommissionPercent}%)"
+                                    } ?: "ODIYA Direct Store (No Partner Split)",
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    label = { Text("Assign Partner / Split Account") },
+                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = partnerSelectorExpanded) },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .menuAnchor()
+                                        .fillMaxWidth()
+                                        .testTag("admin_product_partner_selector")
+                                )
+                                ExposedDropdownMenu(
+                                    expanded = partnerSelectorExpanded,
+                                    onDismissRequest = { partnerSelectorExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("ODIYA Direct Store (No Partner Split)", fontWeight = FontWeight.Bold) },
+                                        onClick = {
+                                            selectedPartnerId = ""
+                                            customPartnerIdentifierLabel = ""
+                                            partnerSelectorExpanded = false
+                                        }
+                                    )
+                                    partnerOrganizations.forEach { partner ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    "${partner.partnerIdentifierIcon.ifBlank { "🏷️" }} ${partner.businessName} • ${partner.partnerIdentifierLabel.ifBlank { partner.id }} (${partner.stipulatedCommissionPercent}%)"
+                                                )
+                                            },
+                                            onClick = {
+                                                selectedPartnerId = partner.id
+                                                customPartnerIdentifierLabel = partner.partnerIdentifierLabel.ifBlank { "ID-${partner.id.takeLast(4)}" }
+                                                customPartnerIdentifierIcon = partner.partnerIdentifierIcon.ifBlank { "🏷️" }
+                                                partnerSelectorExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = customPartnerIdentifierLabel,
+                                    onValueChange = { customPartnerIdentifierLabel = it },
+                                    label = { Text("Identifier Code/Label") },
+                                    placeholder = { Text("e.g. PTR-CLTH-01") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("admin_product_identifier_label_input")
+                                )
+                                OutlinedTextField(
+                                    value = customPartnerIdentifierIcon,
+                                    onValueChange = { customPartnerIdentifierIcon = it.take(4) },
+                                    label = { Text("Icon") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .width(86.dp)
+                                        .testTag("admin_product_identifier_icon_input")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("🏷️", "⭐", "💎", "🛍️", "👑", "🔥", "✅", "🚀").forEach { iconChoice ->
+                                    FilterChip(
+                                        selected = customPartnerIdentifierIcon == iconChoice,
+                                        onClick = { customPartnerIdentifierIcon = iconChoice },
+                                        label = { Text(iconChoice, fontSize = 13.sp) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     OutlinedTextField(
                         value = title,
@@ -4013,80 +4134,97 @@ private fun ProductManagementTab(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    fun buildValidatedDraftProduct(): Product? {
+                        val fallbackBrand = brand.trim().ifBlank {
+                            variantPrices.firstOrNull()?.brand.orEmpty()
+                        }
+                        val effectiveBasePriceVal = basePrice.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            ?: variantPrices.minOfOrNull { it.amount }
+                            ?: 0.0
+                        if (title.isBlank() || fallbackBrand.isBlank() || effectiveBasePriceVal <= 0.0) {
+                            Toast.makeText(context, "Please enter title, brand, and price (or add variant prices)", Toast.LENGTH_SHORT).show()
+                            return null
+                        }
+                        if (imageUrl.isBlank()) {
+                            Toast.makeText(context, "Please pick the product photo from gallery or paste an image URL", Toast.LENGTH_LONG).show()
+                            return null
+                        }
+                        val priceVal = effectiveBasePriceVal
+                        val costVal = costPrice.toDoubleOrNull() ?: (priceVal * 0.70)
+                        val qtyVal = quantity.toIntOrNull() ?: 10
+                        val cleanMainImage = imageUrl.trim()
+                        val cleanGallery = galleryUrls.map { it.trim() }
+                            .filter { it.isNotBlank() && it != cleanMainImage }
+                            .distinct()
+
+                        val mergedBrands = buildList {
+                            if (availableBrands.isNotBlank()) {
+                                availableBrands.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { add(it) }
+                            } else {
+                                add(fallbackBrand)
+                            }
+                            variantPrices.forEach { vp ->
+                                if (vp.brand.isNotBlank() && none { it.equals(vp.brand, true) }) add(vp.brand)
+                            }
+                        }
+                        val mergedSizes = buildList {
+                            if (availableSizes.isNotBlank()) {
+                                availableSizes.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { add(it) }
+                            } else if (variantPrices.isEmpty()) {
+                                add("Standard")
+                            }
+                            variantPrices.forEach { vp ->
+                                if (vp.size.isNotBlank() && none { it.equals(vp.size, true) }) add(vp.size)
+                            }
+                        }.ifEmpty { listOf("Standard") }
+                        val mergedColors = buildList {
+                            val baseColors = if (selectedColors.isNotEmpty()) selectedColors else listOf(ProductColor("Black", "#000000"))
+                            baseColors.forEach { add(it) }
+                            variantPrices.forEach { vp ->
+                                if (vp.colorName.isNotBlank() && none { it.name.equals(vp.colorName, true) }) {
+                                    add(ProductColor(vp.colorName, vp.colorHex))
+                                }
+                            }
+                        }
+                        val linkedPartner = partnerOrganizations.find { it.id == selectedPartnerId }
+                        val resolvedIdLabel = customPartnerIdentifierLabel.trim().ifBlank {
+                            linkedPartner?.partnerIdentifierLabel?.takeIf { it.isNotBlank() }.orEmpty()
+                        }
+                        val resolvedIdIcon = if (resolvedIdLabel.isNotBlank() || linkedPartner != null) {
+                            customPartnerIdentifierIcon.trim().ifBlank {
+                                linkedPartner?.partnerIdentifierIcon?.takeIf { it.isNotBlank() } ?: "🏷️"
+                            }
+                        } else ""
+
+                        return Product(
+                            id = if (isEditing && editingId.isNotBlank()) editingId else UUID.randomUUID().toString(),
+                            title = title.trim(),
+                            category = category,
+                            brand = fallbackBrand,
+                            availableBrands = mergedBrands,
+                            availableSizes = mergedSizes,
+                            availableColors = mergedColors,
+                            basePrice = priceVal,
+                            costPrice = costVal,
+                            discountPercent = discountPercent.toIntOrNull() ?: 0,
+                            stockQuantity = qtyVal,
+                            imageUrl = cleanMainImage,
+                            galleryUrls = cleanGallery,
+                            model3dType = model3dType,
+                            description = description.ifBlank { "High-end product with full 3D interactive preview." },
+                            createdAt = System.currentTimeMillis(),
+                            partnerId = linkedPartner?.id.orEmpty(),
+                            partnerName = linkedPartner?.businessName.orEmpty(),
+                            partnerCommissionPercent = linkedPartner?.stipulatedCommissionPercent ?: 0.0,
+                            variantPrices = variantPrices,
+                            partnerIdentifierLabel = resolvedIdLabel,
+                            partnerIdentifierIcon = resolvedIdIcon
+                        )
+                    }
+
                     Button(
                         onClick = {
-                            val fallbackBrand = brand.trim().ifBlank {
-                                variantPrices.firstOrNull()?.brand.orEmpty()
-                            }
-                            val effectiveBasePriceVal = basePrice.toDoubleOrNull()?.takeIf { it > 0.0 }
-                                ?: variantPrices.minOfOrNull { it.amount }
-                                ?: 0.0
-                            if (title.isBlank() || fallbackBrand.isBlank() || effectiveBasePriceVal <= 0.0) {
-                                Toast.makeText(context, "Please enter title, brand, and price (or add variant prices)", Toast.LENGTH_SHORT).show()
-                                return@Button
-                            }
-                            if (imageUrl.isBlank()) {
-                                Toast.makeText(context, "Please pick the product photo from gallery or paste an image URL", Toast.LENGTH_LONG).show()
-                                return@Button
-                            }
-                            val priceVal = effectiveBasePriceVal
-                            val costVal = costPrice.toDoubleOrNull() ?: (priceVal * 0.70)
-                            val qtyVal = quantity.toIntOrNull() ?: 10
-                            val cleanMainImage = imageUrl.trim()
-                            val cleanGallery = galleryUrls.map { it.trim() }
-                                .filter { it.isNotBlank() && it != cleanMainImage }
-                                .distinct()
-
-                            val mergedBrands = buildList {
-                                if (availableBrands.isNotBlank()) {
-                                    availableBrands.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { add(it) }
-                                } else {
-                                    add(fallbackBrand)
-                                }
-                                variantPrices.forEach { vp ->
-                                    if (vp.brand.isNotBlank() && none { it.equals(vp.brand, true) }) add(vp.brand)
-                                }
-                            }
-                            val mergedSizes = buildList {
-                                if (availableSizes.isNotBlank()) {
-                                    availableSizes.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { add(it) }
-                                } else if (variantPrices.isEmpty()) {
-                                    add("Standard")
-                                }
-                                variantPrices.forEach { vp ->
-                                    if (vp.size.isNotBlank() && none { it.equals(vp.size, true) }) add(vp.size)
-                                }
-                            }.ifEmpty { listOf("Standard") }
-                            val mergedColors = buildList {
-                                val baseColors = if (selectedColors.isNotEmpty()) selectedColors else listOf(ProductColor("Black", "#000000"))
-                                baseColors.forEach { add(it) }
-                                variantPrices.forEach { vp ->
-                                    if (vp.colorName.isNotBlank() && none { it.name.equals(vp.colorName, true) }) {
-                                        add(ProductColor(vp.colorName, vp.colorHex))
-                                    }
-                                }
-                            }
-
-                            val newProd = Product(
-                                id = if (isEditing && editingId.isNotBlank()) editingId else UUID.randomUUID().toString(),
-                                title = title.trim(),
-                                category = category,
-                                brand = fallbackBrand,
-                                availableBrands = mergedBrands,
-                                availableSizes = mergedSizes,
-                                availableColors = mergedColors,
-                                basePrice = priceVal,
-                                costPrice = costVal,
-                                discountPercent = discountPercent.toIntOrNull() ?: 0,
-                                stockQuantity = qtyVal,
-                                imageUrl = cleanMainImage,
-                                galleryUrls = cleanGallery,
-                                model3dType = model3dType,
-                                description = description.ifBlank { "High-end product with full 3D interactive preview." },
-                                createdAt = System.currentTimeMillis(),
-                                variantPrices = variantPrices
-                            )
-
+                            val newProd = buildValidatedDraftProduct() ?: return@Button
                             val wasEditing = isEditing
                             viewModel.saveProductFromAdminWithStatus(newProd) { syncedToCloud, cloudErr ->
                                 val msg = when {
@@ -4111,6 +4249,118 @@ private fun ProductManagementTab(
                         Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(if (isEditing) "Update & Sync Product to Cloud" else "Save & Sync Product to Supabase Cloud", fontWeight = FontWeight.Bold)
+                    }
+
+                    if (!isEditing) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val draft = buildValidatedDraftProduct() ?: return@OutlinedButton
+                                if (products.size + batchProductQueue.size >= MainViewModel.MAX_CATALOG_CAPACITY) {
+                                    Toast.makeText(context, "Catalog reached 5,000-product maximum capacity.", Toast.LENGTH_LONG).show()
+                                    return@OutlinedButton
+                                }
+                                batchProductQueue = batchProductQueue + draft
+                                Toast.makeText(
+                                    context,
+                                    "Added '${draft.title}' (${draft.category}) to batch queue (${batchProductQueue.size} staged).",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                resetForm(keepPartnerSelection = true)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_add_more_batch_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.2.dp, CyberCyan)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, tint = CyberCyan, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Add More to Batch Queue (${batchProductQueue.size})",
+                                fontWeight = FontWeight.Bold,
+                                color = CyberCyan
+                            )
+                        }
+
+                        if (batchProductQueue.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = CyberCyan.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_batch_queue_card")
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Batch Upload Queue (${batchProductQueue.size} Products Across Categories)",
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.sp,
+                                        color = CyberCyan
+                                    )
+                                    batchProductQueue.forEachIndexed { idx, qItem ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "#${idx + 1} ${qItem.title} (${qItem.category})",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val tagSummary = if (qItem.partnerIdentifierLabel.isNotBlank()) {
+                                                    " • ${qItem.partnerIdentifierIcon} ${qItem.partnerIdentifierLabel}"
+                                                } else ""
+                                                Text(
+                                                    text = "${nairaFormat.format(qItem.basePrice)} • Qty ${qItem.stockQuantity}$tagSummary",
+                                                    fontSize = 10.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    batchProductQueue = batchProductQueue.filterNot { it.id == qItem.id }
+                                                }
+                                            ) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Remove from batch", tint = Color(0xFFEF4444))
+                                            }
+                                        }
+                                        if (idx < batchProductQueue.lastIndex) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val toUpload = batchProductQueue
+                                            viewModel.saveAdminProductsBatch(toUpload) { savedCount, syncedCount, errMsg ->
+                                                if (savedCount > 0) {
+                                                    batchProductQueue = emptyList()
+                                                }
+                                                val feedback = errMsg ?: "✅ Batch saved $savedCount product(s), synced $syncedCount to Cloud!"
+                                                Toast.makeText(context, feedback, Toast.LENGTH_LONG).show()
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("admin_save_batch_button")
+                                    ) {
+                                        Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Save & Sync All Batch Items (${batchProductQueue.size})", fontWeight = FontWeight.Black)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -4649,6 +4899,12 @@ private fun ProductManagementTab(
                         imageUrl = item.imageUrl
                         galleryUrls = item.galleryUrls
                         variantPrices = item.variantPrices
+                        selectedPartnerId = item.partnerId
+                        customPartnerIdentifierLabel = item.partnerIdentifierLabel
+                        customPartnerIdentifierIcon = item.partnerIdentifierIcon.ifBlank { "🏷️" }
+                        selectedPartnerId = item.partnerId
+                        customPartnerIdentifierLabel = item.partnerIdentifierLabel
+                        customPartnerIdentifierIcon = item.partnerIdentifierIcon.ifBlank { "🏷️" }
                         description = item.description
                         coroutineScope.launch { listState.animateScrollToItem(0) }
                         Toast.makeText(context, "Loaded '${item.title}' into Edit Form at top", Toast.LENGTH_SHORT).show()
@@ -6500,6 +6756,132 @@ private fun AdminOrderWorkflowActionsRow(
             }
         }
 
+        if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY &&
+            !order.isCreditAlertConfirmed &&
+            order.status != OrderStatus.CANCELLED
+        ) {
+            val podAccounts by viewModel.podGeneratedAccounts.collectAsState()
+            val podAccount = podAccounts[order.orderId]
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = PaystackTeal.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (podAccount != null) {
+                            "POD Paystack 1-Time Acct: ${podAccount.bankName} • ${podAccount.accountNumber} (${podAccount.accountName})"
+                        } else {
+                            "Payment on Delivery — Paystack 1-Time Generated Account & Dispatch Verification"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PaystackTeal
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.generatePaystackOneTimeAccountForOrder(order.orderId) { _, msg, _ ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_gen_pod_paystack_${order.orderId}")
+                        ) {
+                            Text(
+                                text = if (podAccount == null) "Gen Paystack 1-Time Acct" else "Regen 1-Time Acct",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.confirmPodPaymentByDispatchRider(order.orderId) { _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_rider_confirm_pod_${order.orderId}")
+                        ) {
+                            Text("Rider Confirmed Paystack Paid", fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY &&
+            !order.isCreditAlertConfirmed &&
+            order.status != OrderStatus.CANCELLED
+        ) {
+            val podAccounts by viewModel.podGeneratedAccounts.collectAsState()
+            val podAccount = podAccounts[order.orderId]
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = PaystackTeal.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (podAccount != null) {
+                            "POD Paystack 1-Time Acct: ${podAccount.bankName} • ${podAccount.accountNumber} (${podAccount.accountName})"
+                        } else {
+                            "Payment on Delivery — Paystack 1-Time Generated Account & Dispatch Verification"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PaystackTeal
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.generatePaystackOneTimeAccountForOrder(order.orderId) { _, msg, _ ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_gen_pod_paystack_${order.orderId}")
+                        ) {
+                            Text(
+                                text = if (podAccount == null) "Gen Paystack 1-Time Acct" else "Regen 1-Time Acct",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.confirmPodPaymentByDispatchRider(order.orderId) { _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_rider_confirm_pod_${order.orderId}")
+                        ) {
+                            Text("Rider Confirmed Paystack Paid", fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -6834,6 +7216,80 @@ private fun AdminFullOrderAndReceiptBlock(
                 viewModel = viewModel
             )
 
+            val allReturnRequests by viewModel.returnRequests.collectAsState()
+            val matchingReturnReqs = remember(allReturnRequests, order.orderId) {
+                allReturnRequests.filter { it.orderId == order.orderId }
+            }
+            if (matchingReturnReqs.isNotEmpty()) {
+                matchingReturnReqs.forEach { rReq ->
+                    var rNote by remember(rReq.id) { mutableStateOf(rReq.adminNote) }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AccentGold.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Return/Refund Request ${rReq.id} • ${rReq.status.label}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = AccentGold
+                            )
+                            Text("Reason: ${rReq.reason}", fontSize = 11.sp)
+                            OutlinedTextField(
+                                value = rNote,
+                                onValueChange = { rNote = it },
+                                label = { Text("Resolution Note") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.updateReturnRefundStatus(
+                                            requestId = rReq.id,
+                                            status = ReturnRefundStatus.APPROVED_RETURN,
+                                            adminNote = rNote.ifBlank { "Return approved — please ship item back." }
+                                        )
+                                        Toast.makeText(context, "Approved return ${rReq.id}", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) { Text("Approve Return", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                Button(
+                                    onClick = {
+                                        viewModel.updateReturnRefundStatus(
+                                            requestId = rReq.id,
+                                            status = ReturnRefundStatus.REFUNDED,
+                                            adminNote = rNote.ifBlank { "Refund processed successfully." }
+                                        )
+                                        Toast.makeText(context, "Marked ${rReq.id} as Refunded", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) { Text("Mark Refunded", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.updateReturnRefundStatus(
+                                            requestId = rReq.id,
+                                            status = ReturnRefundStatus.DECLINED,
+                                            adminNote = rNote.ifBlank { "Request did not meet return policy criteria." }
+                                        )
+                                        Toast.makeText(context, "Declined ${rReq.id}", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) { Text("Declined", color = Color(0xFFEF4444), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+                }
+            }
+
             AdminOrderWorkflowActionsRow(
                 order = order,
                 viewModel = viewModel,
@@ -6842,6 +7298,23 @@ private fun AdminFullOrderAndReceiptBlock(
             )
         }
     }
+}
+
+private fun orderRecencyLabelAndColor(index: Int, createdAt: Long, nowMs: Long = System.currentTimeMillis()): Pair<String, Color> {
+    val ageMs = (nowMs - createdAt).coerceAtLeast(0L)
+    val label = when {
+        index == 0 && ageMs < 15 * 60_000L -> "JUST NOW"
+        ageMs < 60 * 60_000L -> "WITHIN 1 HOUR"
+        ageMs < 24 * 3_600_000L -> "RECENT"
+        else -> "PREVIOUS"
+    }
+    val tint = when (label) {
+        "JUST NOW" -> SuccessGreen
+        "WITHIN 1 HOUR" -> CyberCyan
+        "RECENT" -> AccentGold
+        else -> Color(0xFF94A3B8)
+    }
+    return label to tint
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -6989,24 +7462,62 @@ private fun PaymentReceiptsTab(
                         }
                     }
 
+                    val folderNow = remember(folder.orders) { System.currentTimeMillis() }
+                    val sortedFolderOrders = remember(folder.orders) { folder.orders.sortedByDescending { it.createdAt } }
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
                         contentPadding = PaddingValues(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        items(folder.orders, key = { it.orderId }) { ord ->
-                            AdminFullOrderAndReceiptBlock(
-                                order = ord,
-                                customerFolderName = folder.customerName,
-                                nairaFormat = nairaFormat,
-                                dateFormat = dateFormat,
-                                context = context,
-                                viewModel = viewModel,
-                                onZoomReceipt = { url -> fullZoomReceiptUrl = url },
-                                onOpenOrderReceiptPage = { viewingReceiptImageOrderId = ord.orderId }
-                            )
+                        itemsIndexed(sortedFolderOrders, key = { _, it -> it.orderId }) { idx, ord ->
+                            val (recencyTag, recencyColor) = orderRecencyLabelAndColor(idx, ord.createdAt, folderNow)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = recencyColor.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.2.dp, recencyColor.copy(alpha = 0.6f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_folder_order_banner_${ord.orderId}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "#${idx + 1} — ${folder.customerName.uppercase()} ORDER — $recencyTag",
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 11.5.sp,
+                                            color = recencyColor
+                                        )
+                                        Text(
+                                            text = dateFormat.format(Date(ord.createdAt)),
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                AdminFullOrderAndReceiptBlock(
+                                    order = ord,
+                                    customerFolderName = folder.customerName,
+                                    nairaFormat = nairaFormat,
+                                    dateFormat = dateFormat,
+                                    context = context,
+                                    viewModel = viewModel,
+                                    onZoomReceipt = { url -> fullZoomReceiptUrl = url },
+                                    onOpenOrderReceiptPage = { viewingReceiptImageOrderId = ord.orderId }
+                                )
+                                if (idx < sortedFolderOrders.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 2.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                        modifier = Modifier.padding(top = 6.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -7391,73 +7902,96 @@ private fun PaymentReceiptsTab(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
                             // Separated Orders + Receipts paired inside this single Customer Folder
-                            folder.orders.forEach { ord ->
+                            val sortedOrdersPreview = folder.orders.sortedByDescending { it.createdAt }
+                            val listNow = System.currentTimeMillis()
+                            sortedOrdersPreview.forEachIndexed { idx, ord ->
+                                val (recencyTag, recencyColor) = orderRecencyLabelAndColor(idx, ord.createdAt, listNow)
                                 Card(
                                     onClick = { viewingReceiptImageOrderId = ord.orderId },
                                     shape = RoundedCornerShape(12.dp),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                    border = BorderStroke(1.2.dp, recencyColor.copy(alpha = 0.55f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("admin_folder_order_item_${ord.orderId}")
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Surface(
+                                            color = recencyColor.copy(alpha = 0.14f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
                                             Text(
-                                                text = "🧾 ${ord.orderId} • ${ord.paymentMethod.title}",
-                                                fontWeight = FontWeight.Black,
-                                                fontSize = 12.sp,
-                                                fontFamily = FontFamily.Monospace
-                                            )
-                                            Text(
-                                                text = "${dateFormat.format(Date(ord.createdAt))} • ${ord.status.label}",
-                                                fontSize = 10.5.sp,
-                                                color = if (ord.isCreditAlertConfirmed) SuccessGreen else AccentGold,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "Ref: ${ord.paymentReference.ifBlank { "Recorded" }} • Tap to open Full Order & Receipt",
+                                                text = "#${idx + 1} • ${folder.customerName.uppercase()} ORDER • $recencyTag",
                                                 fontSize = 10.sp,
-                                                color = CyberCyan
+                                                fontWeight = FontWeight.Black,
+                                                color = recencyColor,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                             )
-                                            if (isExpandedReceiptView) {
-                                                val parsed = OrderSlipFormatter.parseOrderSlipDetails(ord)
-                                                Spacer(modifier = Modifier.height(4.dp))
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = "Address: ${parsed.cleanDeliveryAddress}",
-                                                    fontSize = 10.5.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    text = "🧾 ${ord.orderId} • ${ord.paymentMethod.title}",
+                                                    fontWeight = FontWeight.Black,
+                                                    fontSize = 12.sp,
+                                                    fontFamily = FontFamily.Monospace
                                                 )
-                                                if (parsed.deliveryConditionAndFee.isNotBlank()) {
+                                                Text(
+                                                    text = "${dateFormat.format(Date(ord.createdAt))} • ${ord.status.label}",
+                                                    fontSize = 10.5.sp,
+                                                    color = if (ord.isCreditAlertConfirmed) SuccessGreen else AccentGold,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "Ref: ${ord.paymentReference.ifBlank { "Recorded" }} • Tap to open Full Order & Receipt",
+                                                    fontSize = 10.sp,
+                                                    color = CyberCyan
+                                                )
+                                                if (isExpandedReceiptView) {
+                                                    val parsed = OrderSlipFormatter.parseOrderSlipDetails(ord)
+                                                    Spacer(modifier = Modifier.height(4.dp))
                                                     Text(
-                                                        text = "Shipping: ${parsed.deliveryConditionAndFee}",
+                                                        text = "Address: ${parsed.cleanDeliveryAddress}",
                                                         fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = MaterialTheme.colorScheme.primary
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
-                                                }
-                                                parsed.items.forEach { li ->
-                                                    Text(
-                                                        text = "• ${li.titleAndSpecs} ${if (li.lineTotalText.isNotBlank()) "(${li.lineTotalText})" else ""}",
-                                                        fontSize = 10.5.sp,
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    )
+                                                    if (parsed.deliveryConditionAndFee.isNotBlank()) {
+                                                        Text(
+                                                            text = "Shipping: ${parsed.deliveryConditionAndFee}",
+                                                            fontSize = 10.5.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                    parsed.items.forEach { li ->
+                                                        Text(
+                                                            text = "• ${li.titleAndSpecs} ${if (li.lineTotalText.isNotBlank()) "(${li.lineTotalText})" else ""}",
+                                                            fontSize = 10.5.sp,
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                    }
                                                 }
                                             }
+                                            Text(
+                                                text = nairaFormat.format(ord.totalAmount),
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 12.5.sp,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
                                         }
-                                        Text(
-                                            text = nairaFormat.format(ord.totalAmount),
-                                            fontWeight = FontWeight.Black,
-                                            fontSize = 12.5.sp,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
                                     }
+                                }
+                                if (idx < sortedOrdersPreview.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 1.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                    )
                                 }
                             }
 
@@ -14144,8 +14678,11 @@ private fun ReturnsAndSupportAdminTab(
                                             adminNote = noteInput.ifBlank { "Return approved — please ship item back." }
                                         )
                                         Toast.makeText(context, "Approved return ${req.id}", Toast.LENGTH_SHORT).show()
-                                    }
-                                ) { Text("Approve Return", fontSize = 11.sp) }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_approve_return_${req.id}")
+                                ) { Text("Approve Return", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                                 Button(
                                     onClick = {
                                         viewModel.updateReturnRefundStatus(
@@ -14155,8 +14692,11 @@ private fun ReturnsAndSupportAdminTab(
                                         )
                                         Toast.makeText(context, "Marked ${req.id} as Refunded", Toast.LENGTH_SHORT).show()
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
-                                ) { Text("Mark Refunded", color = Color.White, fontSize = 11.sp) }
+                                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_mark_refunded_${req.id}")
+                                ) { Text("Mark Refunded", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                                 OutlinedButton(
                                     onClick = {
                                         viewModel.updateReturnRefundStatus(
@@ -14165,8 +14705,11 @@ private fun ReturnsAndSupportAdminTab(
                                             adminNote = noteInput.ifBlank { "Request did not meet return policy criteria." }
                                         )
                                         Toast.makeText(context, "Declined ${req.id}", Toast.LENGTH_SHORT).show()
-                                    }
-                                ) { Text("Decline", color = Color(0xFFEF4444), fontSize = 11.sp) }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_decline_return_${req.id}")
+                                ) { Text("Declined", color = Color(0xFFEF4444), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                             }
                         }
                     }

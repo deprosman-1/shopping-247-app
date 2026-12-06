@@ -293,7 +293,7 @@ fun CustomerWalletPage(
                     )
                 }
                 Text(
-                    text = "Verified online payments stay safely held in ODIYA Escrow until you confirm delivery (or the 24-hour return window expires).",
+                    text = "Prepaid payments stay held in ODIYA Escrow for 24 hours, and Payment on Delivery payments stay held for 1 hour so you can inspect & test at home before release.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

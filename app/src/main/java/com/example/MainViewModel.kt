@@ -50,6 +50,7 @@ import com.example.data.model.PromoCoupon
 import com.example.data.model.ReturnRefundRequest
 import com.example.data.model.ReturnRefundStatus
 import com.example.data.model.SavedAddress
+import com.example.data.model.StatusUpdate
 import com.example.data.model.StoreProfileConfig
 import com.example.data.model.SupabaseConfig
 import com.example.data.model.SupportTicket
@@ -227,6 +228,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val checkoutSessionNonce: StateFlow<Long> = _checkoutSessionNonce.asStateFlow()
 
     private val confirmedCreditNotifiedOrderIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val creditedPartnerOrderKeys: MutableSet<String> by lazy {
+        java.util.Collections.synchronizedSet(
+            (adminPrefs.getStringSet("credited_partner_order_keys", emptySet()) ?: emptySet()).toMutableSet()
+        )
+    }
+
+    private fun markPartnerOrderKeyCredited(orderId: String, partnerId: String): Boolean {
+        if (orderId.isBlank() || partnerId.isBlank()) return false
+        val key = "$orderId::$partnerId"
+        val added = creditedPartnerOrderKeys.add(key)
+        if (added) {
+            adminPrefs.edit().putStringSet("credited_partner_order_keys", creditedPartnerOrderKeys.toSet()).apply()
+        }
+        return added
+    }
 
     fun playWelcomeAudio() {
         voiceManager.speakAppWelcome()
@@ -4711,10 +4727,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             confirmedCreditNotifiedOrderIds.add(orderId)
             repository.updateOrderStatus(orderId, promotedStatus, newNote)
-            if (ord.paymentMethod != PaymentMethod.CASH_ON_DELIVERY &&
-                ord.paymentMethod != PaymentMethod.POS_TRANSFER &&
-                ord.escrowStatus == EscrowStatus.NONE
-            ) {
+            if (ord.escrowStatus == EscrowStatus.NONE) {
                 lockOrderFundsInEscrowInternal(
                     ord.copy(
                         status = promotedStatus,
@@ -4723,6 +4736,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }
+            creditPendingPartnerSharesForOrder(
+                orderId = orderId,
+                portalRef = portalRef,
+                orderFallback = ord
+            )
             val updatedQueue = _offlineQueue.value.filterNot {
                 it.type == OfflineActionType.PAYMENT_CREDIT_SYNC && it.referenceId == orderId
             }
@@ -4756,6 +4774,189 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     put("ref", portalRef)
                 }
             )
+        }
+    }
+
+    private fun loadPodGeneratedAccounts(): Map<String, com.example.data.remote.PaystackOneTimeAccountResult> {
+        val raw = adminPrefs.getString("pod_paystack_one_time_accounts_json", null) ?: return emptyMap()
+        return try {
+            val root = JSONObject(raw)
+            val result = mutableMapOf<String, com.example.data.remote.PaystackOneTimeAccountResult>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val oid = keys.next()
+                val obj = root.optJSONObject(oid) ?: continue
+                result[oid] = com.example.data.remote.PaystackOneTimeAccountResult(
+                    success = true,
+                    accountNumber = obj.optString("accountNumber"),
+                    bankName = obj.optString("bankName"),
+                    accountName = obj.optString("accountName"),
+                    reference = obj.optString("reference"),
+                    expiresAt = obj.optString("expiresAt"),
+                    message = obj.optString("message")
+                )
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun persistPodGeneratedAccounts(map: Map<String, com.example.data.remote.PaystackOneTimeAccountResult>) {
+        val root = JSONObject()
+        map.forEach { (oid, acct) ->
+            root.put(oid, JSONObject().apply {
+                put("accountNumber", acct.accountNumber)
+                put("bankName", acct.bankName)
+                put("accountName", acct.accountName)
+                put("reference", acct.reference)
+                put("expiresAt", acct.expiresAt)
+                put("message", acct.message)
+            })
+        }
+        adminPrefs.edit().putString("pod_paystack_one_time_accounts_json", root.toString()).apply()
+    }
+
+    private val _podGeneratedAccounts = MutableStateFlow(loadPodGeneratedAccounts())
+    val podGeneratedAccounts: StateFlow<Map<String, com.example.data.remote.PaystackOneTimeAccountResult>> =
+        _podGeneratedAccounts.asStateFlow()
+
+    fun generatePaystackOneTimeAccountForOrder(
+        orderId: String,
+        onResult: (Boolean, String, com.example.data.remote.PaystackOneTimeAccountResult?) -> Unit = { _, _, _ -> }
+    ) {
+        val ord = allOrders.value.find { it.orderId == orderId }
+        if (ord == null) {
+            onResult(false, "Order $orderId not found.", null)
+            return
+        }
+        if (ord.totalAmount <= 0.0) {
+            onResult(false, "Order amount is ₦0 — no Paystack transfer required.", null)
+            return
+        }
+        viewModelScope.launch {
+            val sbCfg = repository.supabaseSync.getConfig()
+            val profile = _storeProfile.value
+            val res = paystackGateway.generateOneTimePickupAccount(
+                supabaseUrl = sbCfg.url,
+                supabaseAnonKey = sbCfg.anonKey,
+                overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                parentOrderId = ord.orderId,
+                batchOrderId = ord.orderId,
+                amountNaira = ord.totalAmount,
+                customerName = ord.customerName,
+                customerPhone = ord.customerPhone,
+                supportEmail = profile.supportEmail,
+                purpose = if (ord.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
+                    "PAYMENT_ON_DELIVERY_ONE_TIME_ACCOUNT"
+                } else {
+                    "ORDER_ONE_TIME_ACCOUNT"
+                }
+            )
+            if (res.success && res.accountNumber.isNotBlank()) {
+                val updatedMap = _podGeneratedAccounts.value.toMutableMap().apply {
+                    put(ord.orderId, res)
+                }
+                _podGeneratedAccounts.value = updatedMap
+                persistPodGeneratedAccounts(updatedMap)
+                val acctNote = "Paystack One-Time Account Assigned (${res.bankName}: ${res.accountNumber} • Ref ${res.reference}). Dispatch rider confirms payment on delivery."
+                val nextOrder = ord.copy(
+                    paymentAccount = "${res.bankName}: ${res.accountNumber} (${res.accountName})",
+                    paymentReference = res.reference,
+                    verificationNote = acctNote
+                )
+                repository.updateOrderDetailsInDbAndCloud(nextOrder)
+                if (_activeReceipt.value?.orderId == ord.orderId) {
+                    _activeReceipt.value = nextOrder
+                }
+                dispatchSupabasePushNotification(
+                    title = "Paystack One-Time Account Ready (${ord.orderId})",
+                    body = "Transfer ₦${ord.totalAmount.toInt()} to ${res.bankName} Acct ${res.accountNumber} (${res.accountName}). Dispatch rider confirms payment on arrival.",
+                    category = "PAYMENT",
+                    referenceId = ord.orderId,
+                    dedupKey = "pod_dva_${ord.orderId}_${res.reference}",
+                    targetCustomerId = ord.customerId,
+                    targetPhone = ord.customerPhone,
+                    targetEmail = ord.customerEmail,
+                    audience = "CUSTOMER"
+                )
+                onResult(true, res.message, res)
+            } else {
+                onResult(false, res.message, null)
+            }
+        }
+    }
+
+    fun confirmPodPaymentByDispatchRider(
+        orderId: String,
+        riderNote: String = "",
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val ord = allOrders.value.find { it.orderId == orderId }
+        if (ord == null) {
+            onResult(false, "Order $orderId not found.")
+            return
+        }
+        viewModelScope.launch {
+            val nowMs = System.currentTimeMillis()
+            val podInspectionReleaseAt = nowMs + POD_INSPECTION_ESCROW_WINDOW_MS
+            val cleanRef = ord.paymentReference.ifBlank {
+                _podGeneratedAccounts.value[orderId]?.reference.orEmpty()
+            }.ifBlank { "POD-PSK-${orderId.takeLast(6)}" }
+            val extra = riderNote.trim().ifBlank { "Dispatch rider confirmed Paystack one-time transfer payment on delivery" }
+            val fullNote = "$extra • Ref $cleanRef • Funds Held in ODIYA Escrow (1-Hr Home Inspection Window)"
+            setOrderCreditState(orderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
+            confirmedCreditNotifiedOrderIds.add(orderId)
+            val updated = ord.copy(
+                status = OrderStatus.DELIVERED,
+                paymentReference = cleanRef,
+                verificationNote = fullNote,
+                isCreditAlertConfirmed = true,
+                creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED,
+                escrowReleaseAt = podInspectionReleaseAt,
+                statusUpdates = ord.statusUpdates + StatusUpdate(
+                    status = OrderStatus.DELIVERED,
+                    timestamp = nowMs,
+                    note = fullNote
+                )
+            )
+            repository.updateOrderDetailsInDbAndCloud(updated)
+            if (updated.escrowStatus == EscrowStatus.NONE) {
+                lockOrderFundsInEscrowInternal(updated)
+            }
+            creditPendingPartnerSharesForOrder(
+                orderId = orderId,
+                portalRef = cleanRef,
+                orderFallback = updated
+            )
+            val enrichedReceiptOrder = _escrowLedger.value.find { it.orderId == orderId }?.let { entry ->
+                updated.copy(
+                    escrowStatus = entry.status,
+                    escrowAmount = entry.grossAmount,
+                    escrowReleaseAt = entry.releaseAfterAt
+                )
+            } ?: updated
+            if (_activeReceipt.value?.orderId == orderId) {
+                _activeReceipt.value = enrichedReceiptOrder
+            }
+            ShopNotificationHelper.notifyPaymentConfirmedReceipt(
+                context = getApplication(),
+                orderId = orderId,
+                portalTitle = "Paystack One-Time POD (1-Hr Inspection Escrow)",
+                amountText = "₦${String.format(java.util.Locale.US, "%,.0f", ord.totalAmount)}"
+            )
+            dispatchSupabasePushNotification(
+                title = "POD Payment Confirmed • 1-Hr Escrow Active ($orderId)",
+                body = "Dispatch rider confirmed your Paystack one-time transfer ($cleanRef). Funds stay held in ODIYA Escrow for 1 hour while you inspect & test your item at home.",
+                category = "PAYMENT",
+                referenceId = orderId,
+                dedupKey = "pod_rider_paid_$orderId",
+                targetCustomerId = ord.customerId,
+                targetPhone = ord.customerPhone,
+                targetEmail = ord.customerEmail,
+                audience = "CUSTOMER"
+            )
+            onResult(true, "Dispatch rider confirmed Paystack payment for $orderId!")
         }
     }
 
@@ -5249,21 +5450,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val profile = _storeProfile.value
         val recentCutoff = System.currentTimeMillis() - (72L * 60L * 60L * 1000L)
         val pendingPaystackOrders = allOrders.value
-            .filter {
-                it.paymentMethod == PaymentMethod.PAYSTACK &&
-                    it.status == OrderStatus.PENDING_VERIFICATION &&
-                    !it.isCreditAlertConfirmed &&
-                    it.paymentReference.isNotBlank() &&
-                    it.createdAt >= recentCutoff
+            .filter { ord ->
+                val hasPaystackRef = ord.paymentReference.startsWith("PSK", ignoreCase = true) ||
+                    _podGeneratedAccounts.value.containsKey(ord.orderId)
+                (ord.paymentMethod == PaymentMethod.PAYSTACK || hasPaystackRef) &&
+                    ord.status == OrderStatus.PENDING_VERIFICATION &&
+                    !ord.isCreditAlertConfirmed &&
+                    ord.paymentReference.isNotBlank() &&
+                    ord.createdAt >= recentCutoff
             }
-            .take(3)
+            .take(5)
         pendingPaystackOrders.forEach { ord ->
             val verifyRes = runCatching {
                 paystackGateway.verifyTransaction(
                     supabaseUrl = sbCfg.url,
                     supabaseAnonKey = sbCfg.anonKey,
                     overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
-                    reference = ord.paymentReference
+                    reference = ord.paymentReference,
+                    orderIdFallback = ord.orderId
                 )
             }.getOrNull() ?: return@forEach
             if (verifyRes.success) {
@@ -5278,6 +5482,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else if (st in setOf("pending", "ongoing", "processing", "queued")) {
                     setOrderCreditState(ord.orderId, false, CreditVerificationStatus.NETWORK_DELAYED_PENDING)
                 }
+            }
+        }
+
+        // Also reconcile pending Pickup Station batches that have Paystack One-Time Account references
+        val pendingBatches = _orderPickupBatches.value
+            .filter { !it.isPaystackConfirmedByAgent && it.paystackOneTimeReference.isNotBlank() }
+            .take(4)
+        pendingBatches.forEach { batch ->
+            val verifyRes = runCatching {
+                paystackGateway.verifyTransaction(
+                    supabaseUrl = sbCfg.url,
+                    supabaseAnonKey = sbCfg.anonKey,
+                    overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                    reference = batch.paystackOneTimeReference,
+                    orderIdFallback = batch.parentOrderId
+                )
+            }.getOrNull()
+            if (verifyRes?.success == true) {
+                confirmPickupBatchPaymentByAgent(batch.batchOrderId)
             }
         }
     }
@@ -5440,6 +5663,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _currentCustomer.value = customer
                     _wishlistIds.value = customer.wishlistProductIds.toSet()
                     saveCustomerDeliveryInfo(customer.fullName, customer.phoneNumber, customer.deliveryAddress)
+                    val savedCustStationId = adminPrefs.getString("customer_pickup_station_id_${customer.id}", "").orEmpty()
+                    if (savedCustStationId.isNotBlank()) {
+                        _pickupStations.value.firstOrNull { it.id == savedCustStationId && it.isActive }?.let {
+                            selectPickupStation(it)
+                        }
+                    }
                     viewModelScope.launch {
                         if (!repository.supabaseSync.isPlaceholderConfig()) {
                             repository.supabaseSync.syncCustomerToCloud(customer)
@@ -5462,7 +5691,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun signUp(name: String, pass: String, phone: String, address: String = "", email: String = "", onSuccess: () -> Unit, onError: (String) -> Unit) {
+    fun signUp(
+        name: String,
+        pass: String,
+        phone: String,
+        address: String = "",
+        email: String = "",
+        preferredPickupStation: PickupStation? = null,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
         viewModelScope.launch {
             val res = repository.registerCustomer(fullName = name, password = pass, phone = phone, address = address, email = email)
             res.fold(
@@ -5475,6 +5713,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _currentCustomer.value = customer
                     _wishlistIds.value = customer.wishlistProductIds.toSet()
                     saveCustomerDeliveryInfo(customer.fullName, customer.phoneNumber, customer.deliveryAddress)
+                    if (preferredPickupStation != null) {
+                        selectPickupStation(preferredPickupStation)
+                        if (_selectedDeliveryZone.value.id != "zone_pickup") {
+                            selectDeliveryZone(DeliveryZoneHelper.findZoneForStation(preferredPickupStation))
+                        }
+                        if (customer.deliveryAddress.isNotBlank()) {
+                            saveSavedAddress(
+                                SavedAddress(
+                                    label = "Home",
+                                    recipientName = customer.fullName,
+                                    phoneNumber = customer.phoneNumber,
+                                    streetAddress = customer.deliveryAddress,
+                                    stateZone = preferredPickupStation.state,
+                                    isDefault = true,
+                                    pickupStationId = preferredPickupStation.id,
+                                    pickupStationName = preferredPickupStation.stationName,
+                                    pickupStationState = preferredPickupStation.state
+                                )
+                            )
+                        }
+                    }
                     val syncErr = repository.lastCloudSyncError
                     if (syncErr.isNullOrBlank()) {
                         _cloudStatusMessage.value = "✅ Account '${customer.fullName}' synced live to Store Admin!"
@@ -5681,6 +5940,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveAdminProductsBatch(
+        products: List<Product>,
+        onComplete: (savedCount: Int, syncedCount: Int, errorMessage: String?) -> Unit
+    ) {
+        if (products.isEmpty()) {
+            onComplete(0, 0, "Add at least one product to the batch queue first.")
+            return
+        }
+        val existingCount = allProducts.value.size
+        val remainingCapacity = (MAX_CATALOG_CAPACITY - existingCount).coerceAtLeast(0)
+        if (remainingCapacity <= 0) {
+            onComplete(0, 0, "Catalog reached $MAX_CATALOG_CAPACITY-product maximum capacity.")
+            return
+        }
+        val clippedBatch = products.take(remainingCapacity)
+        viewModelScope.launch {
+            _isSupabaseBusy.value = true
+            _cloudStatusMessage.value = "☁️ Saving & syncing batch of ${clippedBatch.size} product(s) across categories..."
+            val res = repository.saveAdminProductsBatchToCloud(clippedBatch)
+            _isSupabaseBusy.value = false
+            res.fold(
+                onSuccess = { (syncedCount, savedList) ->
+                    savedList.firstOrNull()?.let { broadcastNewProductAlert(it) }
+                    val msg = if (syncedCount > 0) {
+                        "✅ Saved ${savedList.size} product(s) locally & synced $syncedCount to Supabase Cloud!"
+                    } else {
+                        "✅ Saved ${savedList.size} product(s) to local catalog (Link Supabase Cloud to sync remotely)."
+                    }
+                    _cloudStatusMessage.value = msg
+                    onComplete(savedList.size, syncedCount, null)
+                },
+                onFailure = { err ->
+                    val errMsg = err.message ?: "Batch upload failed"
+                    _cloudStatusMessage.value = "❌ Batch upload error: $errMsg"
+                    onComplete(0, 0, errMsg)
+                }
+            )
+        }
+    }
+
     fun deleteProductFromAdmin(productId: String) {
         viewModelScope.launch {
             repository.deleteProduct(productId)
@@ -5696,10 +5995,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (status == OrderStatus.DELIVERED && matchingOrder != null && matchingOrder.escrowStatus == EscrowStatus.HELD) {
                 val nowDelivMs = System.currentTimeMillis()
-                val twentyFourHoursCap = nowDelivMs + (24L * 60L * 60L * 1000L)
+                val isPodOrder = isPaymentOnDeliveryOrder(matchingOrder.paymentMethod)
+                val windowCap = nowDelivMs + escrowHoldWindowMsFor(matchingOrder.paymentMethod)
                 val existingEntry = _escrowLedger.value.find { it.orderId == orderId }
                 val existingDeadline = existingEntry?.releaseAfterAt?.takeIf { it > 0L } ?: matchingOrder.escrowReleaseAt
-                val cappedDeadline = if (existingDeadline > 0L) minOf(existingDeadline, twentyFourHoursCap) else twentyFourHoursCap
+                val cappedDeadline = if (existingDeadline > 0L) minOf(existingDeadline, windowCap) else windowCap
                 val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
                 setOrderEscrowMeta(
                     orderId,
@@ -5712,7 +6012,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (existingEntry != null && existingEntry.status == EscrowStatus.HELD && existingEntry.releaseAfterAt != cappedDeadline) {
                     val updatedEntry = existingEntry.copy(
                         releaseAfterAt = cappedDeadline,
-                        note = "Delivered — buyer has 24 hours to confirm or Escrow auto-releases"
+                        note = if (isPodOrder) {
+                            "Delivered (POD) — buyer has 1 hour to inspect & test at home before Escrow auto-releases"
+                        } else {
+                            "Delivered — buyer has 24 hours to confirm or Escrow auto-releases"
+                        }
                     )
                     val nextLedger = listOf(updatedEntry) + _escrowLedger.value.filterNot { it.orderId == orderId }
                     _escrowLedger.value = nextLedger
@@ -5752,71 +6056,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 audience = "CUSTOMER"
             )
             if (status == OrderStatus.CONFIRMED || status == OrderStatus.VERIFIED) {
-                if (wasPending && matchingOrder != null && matchingOrder.partnerId.isNotBlank()) {
-                    val partnerOrg = _partnerOrganizations.value.find { it.id == matchingOrder.partnerId }
-                    val partnerProd = allProducts.value.filter { it.partnerId == matchingOrder.partnerId }
-                    val commPct = partnerProd.firstOrNull()?.partnerCommissionPercent
-                        ?: partnerOrg?.stipulatedCommissionPercent
-                        ?: 10.0
-                    val shareAmt = matchingOrder.partnerCommissionAmount.takeIf { it > 0.0 }
-                        ?: (matchingOrder.totalAmount * (commPct / 100.0))
-                    val netAmt = matchingOrder.partnerNetPayout.takeIf { it > 0.0 }
-                        ?: (matchingOrder.totalAmount - shareAmt).coerceAtLeast(0.0)
-                    val alreadyCreditedAtPayment = _partnerTransactions.value.any {
-                        it.orderId == matchingOrder.orderId &&
-                            it.partnerId == matchingOrder.partnerId &&
-                            it.type == PartnerTransactionType.CUSTOMER_ORDER_PAYMENT_ALERT
-                    }
-                    val confirmedTxn = PartnerFolderTransaction(
-                        partnerId = matchingOrder.partnerId,
-                        partnerName = matchingOrder.partnerName.ifBlank { partnerOrg?.businessName ?: "Partner" },
-                        type = PartnerTransactionType.ORDER_CONFIRMED_SALE,
-                        productName = matchingOrder.itemsSummary.replace("\n", " | ").take(120),
-                        category = partnerOrg?.primaryCategory ?: "",
-                        quantity = 1,
-                        grossAmount = matchingOrder.totalAmount,
-                        commissionPercent = commPct,
-                        commissionProfitAmount = shareAmt,
-                        partnerNetAmount = netAmt,
-                        orderId = matchingOrder.orderId,
-                        customerName = matchingOrder.customerName,
-                        customerPhone = matchingOrder.customerPhone,
-                        paymentMethod = matchingOrder.paymentMethod.title,
-                        paymentAccount = matchingOrder.paymentAccount,
-                        paymentReference = matchingOrder.paymentReference,
-                        receiptImageUrl = matchingOrder.receiptImageUrl,
-                        alertSentToAdmin = true,
-                        alertSentToPartner = true,
-                        note = "Confirmed Sale Settlement: $note"
-                    )
-                    appendPartnerTransaction(confirmedTxn)
-                    if (!alreadyCreditedAtPayment) {
-                        val updatedOrgs = _partnerOrganizations.value.map { org ->
-                            if (org.id == matchingOrder.partnerId) {
-                                org.copy(
-                                    totalAutoDeducted247Share = org.totalAutoDeducted247Share + shareAmt,
-                                    totalAutoPartnerNetDeposited = org.totalAutoPartnerNetDeposited + netAmt
-                                )
-                            } else org
-                        }
-                        _partnerOrganizations.value = updatedOrgs
-                        persistPartnerOrganizations(updatedOrgs)
-                    }
-                    pushPartnerLedgerAsync(preferLocal = true)
-                    _latestPartnerPaymentAlert.value = confirmedTxn
-                    val naira = java.text.NumberFormat.getCurrencyInstance(java.util.Locale("en", "NG")).apply {
-                        maximumFractionDigits = 0
-                    }
-                    ShopNotificationHelper.notifyPartnerPaymentAlert(
-                        context = getApplication(),
-                        partnerName = confirmedTxn.partnerName,
-                        orderId = matchingOrder.orderId,
-                        grossAmountText = naira.format(confirmedTxn.grossAmount),
-                        commissionProfitText = naira.format(confirmedTxn.commissionProfitAmount),
-                        partnerPayoutText = naira.format(confirmedTxn.partnerNetAmount),
-                        paymentAccount = confirmedTxn.paymentAccount
-                    )
-                }
+                creditPendingPartnerSharesForOrder(
+                    orderId = orderId,
+                    portalRef = note,
+                    orderFallback = matchingOrder
+                )
                 voiceManager.speakText("Order Confirmation Alert! Order $orderId for customer $cName has been CONFIRMED and queued for processing.")
             } else if (status == OrderStatus.OUT_FOR_DELIVERY) {
                 voiceManager.speakText("Dispatch Alert! Order $orderId for customer $cName is now out for delivery.")
@@ -6623,7 +6867,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     },
                     sampleProductName = obj.optString("sampleProductName", ""),
-                    sampleProductImageUrl = obj.optString("sampleProductImageUrl", "")
+                    sampleProductImageUrl = obj.optString("sampleProductImageUrl", ""),
+                    partnerIdentifierLabel = obj.optString("partnerIdentifierLabel", ""),
+                    partnerIdentifierIcon = obj.optString("partnerIdentifierIcon", "🏷️")
                 )
             }
         } catch (_: Exception) {
@@ -6684,6 +6930,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 })
                 put("sampleProductName", p.sampleProductName)
                 put("sampleProductImageUrl", p.sampleProductImageUrl)
+                put("partnerIdentifierLabel", p.partnerIdentifierLabel)
+                put("partnerIdentifierIcon", p.partnerIdentifierIcon)
             })
         }
         adminPrefs.edit().putString("partner_organizations_json", arr.toString()).apply()
@@ -6725,7 +6973,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     adminNote = obj.optString("adminNote"),
                     submittedAt = obj.optLong("submittedAt", System.currentTimeMillis()),
                     verifiedAt = obj.optLong("verifiedAt", 0L),
-                    uploadedToCloudAt = obj.optLong("uploadedToCloudAt", 0L)
+                    uploadedToCloudAt = obj.optLong("uploadedToCloudAt", 0L),
+                    partnerIdentifierLabel = obj.optString("partnerIdentifierLabel", ""),
+                    partnerIdentifierIcon = obj.optString("partnerIdentifierIcon", "🏷️")
                 )
             }
         } catch (_: Exception) {
@@ -6758,6 +7008,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("submittedAt", s.submittedAt)
                 put("verifiedAt", s.verifiedAt)
                 put("uploadedToCloudAt", s.uploadedToCloudAt)
+                put("partnerIdentifierLabel", s.partnerIdentifierLabel)
+                put("partnerIdentifierIcon", s.partnerIdentifierIcon)
             })
         }
         adminPrefs.edit().putString("partner_submissions_json", arr.toString()).apply()
@@ -6871,6 +7123,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         const val THIRTY_DAYS_MS: Long = 30L * 86_400_000L
+        const val ORDER_MODIFICATION_WINDOW_MS: Long = 60L * 60L * 1000L
+        const val POD_INSPECTION_ESCROW_WINDOW_MS: Long = 60L * 60L * 1000L
+        const val PREPAID_ESCROW_WINDOW_MS: Long = 24L * 60L * 60L * 1000L
+        const val MAX_CATALOG_CAPACITY: Int = 5_000
+
+        fun isPaymentOnDeliveryOrder(paymentMethod: PaymentMethod): Boolean =
+            paymentMethod == PaymentMethod.CASH_ON_DELIVERY || paymentMethod == PaymentMethod.POS_TRANSFER
+
+        fun escrowHoldWindowMsFor(paymentMethod: PaymentMethod): Long =
+            if (isPaymentOnDeliveryOrder(paymentMethod)) POD_INSPECTION_ESCROW_WINDOW_MS else PREPAID_ESCROW_WINDOW_MS
+
+        fun remainingPodEscrowInspectionMs(
+            order: Order,
+            nowMs: Long = System.currentTimeMillis()
+        ): Long {
+            if (!isPaymentOnDeliveryOrder(order.paymentMethod) ||
+                order.escrowStatus != EscrowStatus.HELD ||
+                order.status == OrderStatus.CANCELLED ||
+                order.escrowReleaseAt <= 0L
+            ) {
+                return 0L
+            }
+            return (order.escrowReleaseAt - nowMs).coerceAtLeast(0L)
+        }
+
+        fun remainingOrderModificationWindowMs(
+            order: Order,
+            nowMs: Long = System.currentTimeMillis()
+        ): Long {
+            if (order.status == OrderStatus.OUT_FOR_DELIVERY ||
+                order.status == OrderStatus.DELIVERED ||
+                order.status == OrderStatus.CANCELLED
+            ) {
+                return 0L
+            }
+            val deadline = order.createdAt + ORDER_MODIFICATION_WINDOW_MS
+            return (deadline - nowMs).coerceAtLeast(0L)
+        }
+
+        fun canModifyOrCancelOrderWithinOneHour(
+            order: Order,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean = remainingOrderModificationWindowMs(order, nowMs) > 0L
 
         fun parseHostingDurationDays(duration: String): Long {
             val clean = duration.trim().lowercase()
@@ -7472,6 +7767,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         selectedCategories: List<String> = emptyList(),
         sampleProductName: String = "",
         sampleProductImageUrl: String = "",
+        partnerIdentifierLabel: String = "",
+        partnerIdentifierIcon: String = "🏷️",
         onComplete: (PartnerOrganization) -> Unit
     ) {
         val cleanPaystackBank = paystackBankCode.trim().ifBlank {
@@ -7495,6 +7792,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 primaryCategory.split(",").map { it.trim() }.filter { it.isNotBlank() }.ifEmpty { listOf("Clothes") }
             }
         val resolvedPrimaryCat = primaryCategory.trim().ifBlank { cleanCategories.joinToString(", ") }
+        val autoLabel = partnerIdentifierLabel.trim().ifBlank {
+            val codePrefix = businessName.trim().uppercase().replace(Regex("[^A-Z0-9]"), "").take(4).ifBlank { "PRT" }
+            "ID-$codePrefix-${(10..99).random()}"
+        }
+        val autoIcon = partnerIdentifierIcon.trim().ifBlank { "🏷️" }
         val newPartner = PartnerOrganization(
             businessName = businessName.trim(),
             ownerName = ownerName.trim(),
@@ -7527,7 +7829,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             customerId = customerId.trim(),
             selectedCategories = cleanCategories,
             sampleProductName = sampleProductName.trim(),
-            sampleProductImageUrl = sampleProductImageUrl.trim()
+            sampleProductImageUrl = sampleProductImageUrl.trim(),
+            partnerIdentifierLabel = autoLabel,
+            partnerIdentifierIcon = autoIcon
         )
         val updated = listOf(newPartner) + _partnerOrganizations.value
         _partnerOrganizations.value = updated
@@ -7556,6 +7860,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         paystackAccountName: String? = null,
         paystackSubaccountCode: String? = null,
         autoDeductHostingFromPaystackSplit: Boolean? = null,
+        partnerIdentifierLabel: String? = null,
+        partnerIdentifierIcon: String? = null,
         onComplete: (Boolean, String) -> Unit
     ) {
         val current = _partnerOrganizations.value
@@ -7597,7 +7903,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             paystackAccountNumber = paystackAccountNumber?.filter { it.isDigit() } ?: existing.paystackAccountNumber,
             paystackAccountName = paystackAccountName?.trim()?.ifBlank { existing.businessName } ?: existing.paystackAccountName,
             paystackSubaccountCode = paystackSubaccountCode?.trim() ?: existing.paystackSubaccountCode,
-            autoDeductHostingFromPaystackSplit = autoDeductHostingFromPaystackSplit ?: existing.autoDeductHostingFromPaystackSplit
+            autoDeductHostingFromPaystackSplit = autoDeductHostingFromPaystackSplit ?: existing.autoDeductHostingFromPaystackSplit,
+            partnerIdentifierLabel = partnerIdentifierLabel?.trim()?.ifBlank { existing.partnerIdentifierLabel }
+                ?: existing.partnerIdentifierLabel,
+            partnerIdentifierIcon = partnerIdentifierIcon?.trim()?.ifBlank { existing.partnerIdentifierIcon }
+                ?: existing.partnerIdentifierIcon
         )
         val updated = current.map { if (it.id == partnerId) finalized else it }
         _partnerOrganizations.value = updated
@@ -7648,7 +7958,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         paystackAccountName: String? = null,
         paystackSubaccountCode: String? = null,
         pendingHostingFeeBalance: Double? = null,
-        autoDeductHostingFromPaystackSplit: Boolean? = null
+        autoDeductHostingFromPaystackSplit: Boolean? = null,
+        partnerIdentifierLabel: String? = null,
+        partnerIdentifierIcon: String? = null
     ) {
         val updated = _partnerOrganizations.value.map { p ->
             if (p.id == partnerId) {
@@ -7671,7 +7983,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     paystackAccountName = paystackAccountName?.trim()?.ifBlank { p.businessName } ?: p.paystackAccountName,
                     paystackSubaccountCode = paystackSubaccountCode?.trim() ?: p.paystackSubaccountCode,
                     pendingHostingFeeBalance = pendingHostingFeeBalance?.coerceAtLeast(0.0) ?: p.pendingHostingFeeBalance,
-                    autoDeductHostingFromPaystackSplit = autoDeductHostingFromPaystackSplit ?: p.autoDeductHostingFromPaystackSplit
+                    autoDeductHostingFromPaystackSplit = autoDeductHostingFromPaystackSplit ?: p.autoDeductHostingFromPaystackSplit,
+                    partnerIdentifierLabel = partnerIdentifierLabel?.trim() ?: p.partnerIdentifierLabel,
+                    partnerIdentifierIcon = partnerIdentifierIcon?.trim()?.ifBlank { p.partnerIdentifierIcon }
+                        ?: p.partnerIdentifierIcon
                 )
             } else p
         }
@@ -7804,6 +8119,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "BATCH-${java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())}"
             }
             val safeCommission = commissionPercent.coerceIn(0.5, 90.0)
+            val resolvedIdLabel = partner.partnerIdentifierLabel.ifBlank { "ID-${partner.id.takeLast(4)}" }
+            val resolvedIdIcon = partner.partnerIdentifierIcon.ifBlank { "🏷️" }
             val sub = PartnerProductSubmission(
                 partnerId = partner.id,
                 partnerName = partner.businessName,
@@ -7820,7 +8137,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 description = description.trim().ifBlank { "${productName.trim()} by ${brand.trim()} — Hosted via ${partner.businessName}" },
                 batchNumber = cleanBatch,
                 status = PartnerSubmissionStatus.PENDING_ADMIN_VERIFICATION,
-                submittedAt = System.currentTimeMillis()
+                submittedAt = System.currentTimeMillis(),
+                partnerIdentifierLabel = resolvedIdLabel,
+                partnerIdentifierIcon = resolvedIdIcon
             )
             val updated = listOf(sub) + _partnerSubmissions.value
             _partnerSubmissions.value = updated
@@ -7841,12 +8160,89 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     commissionPercent = safeCommission,
                     commissionProfitAmount = grossBatchValue * (safeCommission / 100.0),
                     partnerNetAmount = grossBatchValue * (1.0 - safeCommission / 100.0),
-                    note = "Staged to Admin Control Room (NOT yet on Supabase Cloud)"
+                    note = "Staged to Admin Control Room [$resolvedIdIcon $resolvedIdLabel] (NOT yet on Supabase Cloud)"
                 )
             )
             pushPartnerLedgerAsync(preferLocal = true)
             voiceManager.speakText("Partner ${partner.businessName} uploaded ${sub.productName} to Admin Control Room for verification.")
             onComplete(true, "'${sub.productName}' uploaded to Admin Control Room Staging (NOT yet on Supabase Cloud) for Admin verification.")
+        }
+    }
+
+    fun submitPartnerProductsBatchToAdminStaging(
+        partnerId: String,
+        items: List<PartnerProductSubmission>,
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val partner = _partnerOrganizations.value.find { it.id == partnerId }
+        if (partner == null) {
+            onComplete(false, "Partner organization not found.")
+            return
+        }
+        if (partner.status != PartnerAgreementStatus.FINALIZED) {
+            onComplete(false, "MOU must be finalized by ODIYA before uploading batch products.")
+            return
+        }
+        if (partner.isCatalogLocked) {
+            onComplete(false, "Partner Catalog Lock is active. Request Admin unlock first.")
+            return
+        }
+        if (items.isEmpty()) {
+            onComplete(false, "Add at least one product to the partner batch queue first.")
+            return
+        }
+        if (allProducts.value.size + items.size > MAX_CATALOG_CAPACITY) {
+            onComplete(false, "Batch exceeds maximum catalog capacity of $MAX_CATALOG_CAPACITY items.")
+            return
+        }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val preparedSubs = items.map { draft ->
+                val localImg = if (draft.imageUrl.isNotBlank()) {
+                    repository.persistLocalPartnerStagingImage(partnerId, draft.imageUrl)
+                } else ""
+                val idLabel = draft.partnerIdentifierLabel.ifBlank {
+                    partner.partnerIdentifierLabel.ifBlank { "ID-${partner.id.takeLast(4)}" }
+                }
+                val idIcon = draft.partnerIdentifierIcon.ifBlank {
+                    partner.partnerIdentifierIcon.ifBlank { "🏷️" }
+                }
+                draft.copy(
+                    partnerId = partner.id,
+                    partnerName = partner.businessName,
+                    imageUrl = localImg,
+                    status = PartnerSubmissionStatus.PENDING_ADMIN_VERIFICATION,
+                    submittedAt = now,
+                    partnerIdentifierLabel = idLabel,
+                    partnerIdentifierIcon = idIcon
+                )
+            }
+            val updated = preparedSubs + _partnerSubmissions.value
+            _partnerSubmissions.value = updated
+            persistPartnerSubmissions(updated)
+
+            preparedSubs.forEach { sub ->
+                val grossBatchValue = sub.sellingPrice * sub.quantity
+                appendPartnerTransaction(
+                    PartnerFolderTransaction(
+                        partnerId = partner.id,
+                        partnerName = partner.businessName,
+                        type = PartnerTransactionType.PRODUCT_UPLOADED_TO_ADMIN,
+                        productId = sub.id,
+                        productName = sub.productName,
+                        category = sub.category,
+                        batchNumber = sub.batchNumber,
+                        quantity = sub.quantity,
+                        grossAmount = grossBatchValue,
+                        commissionPercent = sub.commissionPercent,
+                        commissionProfitAmount = grossBatchValue * (sub.commissionPercent / 100.0),
+                        partnerNetAmount = grossBatchValue * (1.0 - sub.commissionPercent / 100.0),
+                        note = "Batch Staged [${sub.partnerIdentifierIcon} ${sub.partnerIdentifierLabel}] (${sub.category})"
+                    )
+                )
+            }
+            pushPartnerLedgerAsync(preferLocal = true)
+            onComplete(true, "Staged ${preparedSubs.size} product(s) across categories to Admin Control Room for verification.")
         }
     }
 
@@ -7991,6 +8387,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val sizes = sub.sizesCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }.ifEmpty { listOf("Standard") }
                 val existingProdId = sub.publishedProductId.ifBlank { "part-${sub.id.lowercase()}" }
                 val partnerOrg = _partnerOrganizations.value.find { it.id == sub.partnerId }
+                val resolvedIdLabel = sub.partnerIdentifierLabel.ifBlank { partnerOrg?.partnerIdentifierLabel.orEmpty() }
+                val resolvedIdIcon = sub.partnerIdentifierIcon.ifBlank { partnerOrg?.partnerIdentifierIcon ?: "🏷️" }
                 Product(
                     id = existingProdId,
                     title = sub.productName,
@@ -8019,7 +8417,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     partnerName = sub.partnerName,
                     partnerCommissionPercent = sub.commissionPercent,
                     partnerBatchId = sub.batchNumber,
-                    isCatalogLocked = partnerOrg?.isCatalogLocked == true
+                    isCatalogLocked = partnerOrg?.isCatalogLocked == true,
+                    partnerIdentifierLabel = resolvedIdLabel,
+                    partnerIdentifierIcon = resolvedIdIcon
                 )
             }
 
@@ -8147,7 +8547,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 note = "Auto-Split: ${String.format(java.util.Locale.US, "%.1f", avgPct)}% (${naira.format(commissionProfit)}) -> ODIYA | Balance (${naira.format(partnerNet)}) -> $partnerName"
             )
             appendPartnerTransaction(txn)
-            if (creditPartnerTotals) {
+            if (creditPartnerTotals && markPartnerOrderKeyCredited(order.orderId, partnerId)) {
                 val updatedOrgs = _partnerOrganizations.value.map { org ->
                     if (org.id == partnerId) {
                         org.copy(
@@ -8169,6 +8569,153 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 partnerPayoutText = naira.format(partnerNet),
                 paymentAccount = txn.paymentAccount
             )
+        }
+        pushPartnerLedgerAsync(preferLocal = true)
+    }
+
+    private fun creditPendingPartnerSharesForOrder(
+        orderId: String,
+        portalRef: String = "",
+        orderFallback: Order? = null
+    ) {
+        if (orderId.isBlank()) return
+        val pendingAlerts = _partnerTransactions.value.filter {
+            it.orderId == orderId && it.type == PartnerTransactionType.CUSTOMER_ORDER_PAYMENT_ALERT
+        }
+        val naira = java.text.NumberFormat.getCurrencyInstance(java.util.Locale("en", "NG")).apply {
+            maximumFractionDigits = 0
+        }
+        var orgsChanged = false
+        var currentOrgs = _partnerOrganizations.value
+
+        if (pendingAlerts.isNotEmpty()) {
+            pendingAlerts.groupBy { it.partnerId }.forEach { (partnerId, txns) ->
+                if (partnerId.isBlank()) return@forEach
+                val alreadyConfirmedSale = _partnerTransactions.value.any {
+                    it.orderId == orderId &&
+                        it.partnerId == partnerId &&
+                        it.type == PartnerTransactionType.ORDER_CONFIRMED_SALE
+                }
+                val shareAmt = txns.sumOf { it.commissionProfitAmount }
+                val netAmt = txns.sumOf { it.partnerNetAmount }
+                val grossAmt = txns.sumOf { it.grossAmount }
+                val sample = txns.first()
+                if (markPartnerOrderKeyCredited(orderId, partnerId)) {
+                    currentOrgs = currentOrgs.map { org ->
+                        if (org.id == partnerId) {
+                            org.copy(
+                                totalAutoDeducted247Share = org.totalAutoDeducted247Share + shareAmt,
+                                totalAutoPartnerNetDeposited = org.totalAutoPartnerNetDeposited + netAmt
+                            )
+                        } else org
+                    }
+                    orgsChanged = true
+                }
+                if (!alreadyConfirmedSale) {
+                    val confirmedTxn = PartnerFolderTransaction(
+                        partnerId = partnerId,
+                        partnerName = sample.partnerName,
+                        type = PartnerTransactionType.ORDER_CONFIRMED_SALE,
+                        productId = sample.productId,
+                        productName = txns.joinToString(", ") { it.productName }.take(120),
+                        category = sample.category,
+                        batchNumber = sample.batchNumber,
+                        quantity = txns.sumOf { it.quantity },
+                        grossAmount = grossAmt,
+                        commissionPercent = sample.commissionPercent,
+                        commissionProfitAmount = shareAmt,
+                        partnerNetAmount = netAmt,
+                        orderId = orderId,
+                        customerName = sample.customerName,
+                        customerPhone = sample.customerPhone,
+                        paymentMethod = sample.paymentMethod,
+                        paymentAccount = sample.paymentAccount,
+                        paymentReference = portalRef.ifBlank { sample.paymentReference },
+                        receiptImageUrl = sample.receiptImageUrl,
+                        alertSentToAdmin = true,
+                        alertSentToPartner = true,
+                        note = "Confirmed Sale Settlement: ${portalRef.ifBlank { "Payment Confirmed" }}"
+                    )
+                    appendPartnerTransaction(confirmedTxn)
+                    _latestPartnerPaymentAlert.value = confirmedTxn
+                    ShopNotificationHelper.notifyPartnerPaymentAlert(
+                        context = getApplication(),
+                        partnerName = confirmedTxn.partnerName,
+                        orderId = orderId,
+                        grossAmountText = naira.format(grossAmt),
+                        commissionProfitText = naira.format(shareAmt),
+                        partnerPayoutText = naira.format(netAmt),
+                        paymentAccount = confirmedTxn.paymentAccount
+                    )
+                }
+            }
+        } else if (orderFallback != null && orderFallback.partnerId.isNotBlank()) {
+            val partnerId = orderFallback.partnerId
+            val partnerOrg = currentOrgs.find { it.id == partnerId }
+            val partnerProd = allProducts.value.filter { it.partnerId == partnerId }
+            val commPct = partnerProd.firstOrNull()?.partnerCommissionPercent
+                ?: partnerOrg?.stipulatedCommissionPercent
+                ?: 10.0
+            val shareAmt = orderFallback.partnerCommissionAmount.takeIf { it > 0.0 }
+                ?: (orderFallback.totalAmount * (commPct / 100.0))
+            val netAmt = orderFallback.partnerNetPayout.takeIf { it > 0.0 }
+                ?: (orderFallback.totalAmount - shareAmt).coerceAtLeast(0.0)
+            if (markPartnerOrderKeyCredited(orderId, partnerId)) {
+                currentOrgs = currentOrgs.map { org ->
+                    if (org.id == partnerId) {
+                        org.copy(
+                            totalAutoDeducted247Share = org.totalAutoDeducted247Share + shareAmt,
+                            totalAutoPartnerNetDeposited = org.totalAutoPartnerNetDeposited + netAmt
+                        )
+                    } else org
+                }
+                orgsChanged = true
+            }
+            val alreadyConfirmedSale = _partnerTransactions.value.any {
+                it.orderId == orderId &&
+                    it.partnerId == partnerId &&
+                    it.type == PartnerTransactionType.ORDER_CONFIRMED_SALE
+            }
+            if (!alreadyConfirmedSale) {
+                val confirmedTxn = PartnerFolderTransaction(
+                    partnerId = partnerId,
+                    partnerName = orderFallback.partnerName.ifBlank { partnerOrg?.businessName ?: "Partner" },
+                    type = PartnerTransactionType.ORDER_CONFIRMED_SALE,
+                    productName = orderFallback.itemsSummary.replace("\n", " | ").take(120),
+                    category = partnerOrg?.primaryCategory ?: "",
+                    quantity = 1,
+                    grossAmount = orderFallback.totalAmount,
+                    commissionPercent = commPct,
+                    commissionProfitAmount = shareAmt,
+                    partnerNetAmount = netAmt,
+                    orderId = orderFallback.orderId,
+                    customerName = orderFallback.customerName,
+                    customerPhone = orderFallback.customerPhone,
+                    paymentMethod = orderFallback.paymentMethod.title,
+                    paymentAccount = orderFallback.paymentAccount,
+                    paymentReference = portalRef.ifBlank { orderFallback.paymentReference },
+                    receiptImageUrl = orderFallback.receiptImageUrl,
+                    alertSentToAdmin = true,
+                    alertSentToPartner = true,
+                    note = "Confirmed Sale Settlement: ${portalRef.ifBlank { "Payment Confirmed" }}"
+                )
+                appendPartnerTransaction(confirmedTxn)
+                _latestPartnerPaymentAlert.value = confirmedTxn
+                ShopNotificationHelper.notifyPartnerPaymentAlert(
+                    context = getApplication(),
+                    partnerName = confirmedTxn.partnerName,
+                    orderId = orderFallback.orderId,
+                    grossAmountText = naira.format(confirmedTxn.grossAmount),
+                    commissionProfitText = naira.format(confirmedTxn.commissionProfitAmount),
+                    partnerPayoutText = naira.format(confirmedTxn.partnerNetAmount),
+                    paymentAccount = confirmedTxn.paymentAccount
+                )
+            }
+        }
+
+        if (orgsChanged) {
+            _partnerOrganizations.value = currentOrgs
+            persistPartnerOrganizations(currentOrgs)
         }
         pushPartnerLedgerAsync(preferLocal = true)
     }
@@ -8566,7 +9113,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     phoneNumber = obj.optString("phoneNumber", ""),
                     streetAddress = obj.optString("streetAddress", ""),
                     stateZone = obj.optString("stateZone", "Lagos Mainland"),
-                    isDefault = obj.optBoolean("isDefault", false)
+                    isDefault = obj.optBoolean("isDefault", false),
+                    pickupStationId = obj.optString("pickupStationId", ""),
+                    pickupStationName = obj.optString("pickupStationName", ""),
+                    pickupStationState = obj.optString("pickupStationState", "")
                 )
             }
         } catch (_: Exception) {
@@ -8585,6 +9135,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("streetAddress", a.streetAddress)
                 put("stateZone", a.stateZone)
                 put("isDefault", a.isDefault)
+                put("pickupStationId", a.pickupStationId)
+                put("pickupStationName", a.pickupStationName)
+                put("pickupStationState", a.pickupStationState)
             })
         }
         adminPrefs.edit().putString("saved_addresses_json", arr.toString()).apply()
@@ -8599,7 +9152,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             recipientName = address.recipientName.trim(),
             phoneNumber = address.phoneNumber.trim(),
             streetAddress = address.streetAddress.trim(),
-            stateZone = address.stateZone.trim().ifBlank { "Lagos Mainland" }
+            stateZone = address.stateZone.trim().ifBlank { "Lagos Mainland" },
+            pickupStationId = address.pickupStationId.trim(),
+            pickupStationName = address.pickupStationName.trim(),
+            pickupStationState = address.pickupStationState.trim()
         )
         val shouldBeDefault = clean.isDefault || _savedAddresses.value.isEmpty()
         val existingFiltered = _savedAddresses.value.filterNot { it.id == clean.id }.map {
@@ -8610,6 +9166,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistSavedAddresses(updated)
         if (shouldBeDefault) {
             saveCustomerDeliveryInfo(clean.recipientName, clean.phoneNumber, clean.streetAddress)
+            if (clean.pickupStationId.isNotBlank()) {
+                _pickupStations.value.firstOrNull { it.id == clean.pickupStationId && it.isActive }?.let {
+                    selectPickupStation(it)
+                }
+            }
         }
     }
 
@@ -8629,6 +9190,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updated.find { it.isDefault }?.let { def ->
             saveCustomerDeliveryInfo(def.recipientName, def.phoneNumber, def.streetAddress)
             selectDeliveryZone(DeliveryZoneHelper.findByName(def.stateZone))
+            if (def.pickupStationId.isNotBlank()) {
+                _pickupStations.value.firstOrNull { it.id == def.pickupStationId && it.isActive }?.let {
+                    selectPickupStation(it)
+                }
+            }
         }
     }
 
@@ -8771,7 +9337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelCustomerOrder(
         orderId: String,
-        reason: String = "Cancelled by customer prior to dispatch",
+        reason: String = "Cancelled by customer within 1-hour cancellation window",
         onComplete: (Boolean, String) -> Unit
     ) {
         val order = allOrders.value.find { it.orderId == orderId }
@@ -8780,11 +9346,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (order.status == OrderStatus.OUT_FOR_DELIVERY || order.status == OrderStatus.DELIVERED || order.status == OrderStatus.CANCELLED) {
-            onComplete(false, "Orders that are ${order.status.label} cannot be cancelled directly. Use Request Return/Refund instead.")
+            onComplete(false, "Orders that are ${order.status.label} cannot be cancelled directly. Use Request Return/Refund within 24 hours of delivery.")
+            return
+        }
+        if (!canModifyOrCancelOrderWithinOneHour(order)) {
+            onComplete(false, "The 1-hour order cancellation window has expired. Order is locked for fulfillment; please contact Live Support or Request Return within 24h after delivery.")
             return
         }
         viewModelScope.launch {
-            val note = reason.trim().ifBlank { "Cancelled by customer prior to dispatch" }
+            val note = reason.trim().ifBlank { "Cancelled by customer within 1-hour window" }
             val res = repository.updateOrderStatus(orderId, OrderStatus.CANCELLED, note)
             if (res.isSuccess) {
                 var walletNote = ""
@@ -8809,9 +9379,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         summary = "Sync Order Cancellation ($orderId)"
                     )
                 }
-                onComplete(true, "Order $orderId cancelled and inventory restored$walletNote")
+                onComplete(true, "Order $orderId cancelled within 1-hour window and inventory restored$walletNote")
             } else {
                 onComplete(false, res.exceptionOrNull()?.message ?: "Unable to cancel order.")
+            }
+        }
+    }
+
+    fun substituteOrModifyOrderWithinOneHour(
+        orderId: String,
+        substituteProduct: Product? = null,
+        deliveryAddressOverride: String? = null,
+        note: String = "",
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val order = allOrders.value.find { it.orderId == orderId }
+        if (order == null) {
+            onComplete(false, "Order not found.")
+            return
+        }
+        if (!canModifyOrCancelOrderWithinOneHour(order)) {
+            onComplete(false, "1-hour change/substitution window has expired and actions are now inactivated.")
+            return
+        }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val cleanNewAddr = deliveryAddressOverride?.trim()?.takeIf { it.isNotBlank() }
+            val nextAddr = if (cleanNewAddr != null) {
+                val zoneTag = Regex("""(\[Delivery:[^\]]*])""").find(order.deliveryAddress)?.groupValues?.getOrNull(1).orEmpty()
+                if (zoneTag.isNotBlank() && !cleanNewAddr.contains("[Delivery:")) "$cleanNewAddr $zoneTag" else cleanNewAddr
+            } else {
+                order.deliveryAddress
+            }
+            val nextSummary = if (substituteProduct != null) {
+                val subPrice = substituteProduct.basePrice.toInt()
+                "1x ${substituteProduct.title} (${substituteProduct.brand}, ${substituteProduct.availableSizes.firstOrNull() ?: "Standard"}, ${substituteProduct.availableColors.firstOrNull()?.name ?: "Default"}) @ ₦$subPrice [Substituted within 1h]"
+            } else {
+                order.itemsSummary
+            }
+            val priceDeltaNote = if (substituteProduct != null) {
+                val delta = substituteProduct.basePrice - order.totalAmount
+                when {
+                    delta > 50.0 -> " | Price Diff +₦${delta.toInt()}"
+                    delta < -50.0 -> " | Price Diff -₦${(-delta).toInt()} (Wallet credit on confirm)"
+                    else -> ""
+                }
+            } else ""
+            val cleanChangeNote = buildString {
+                append("Customer 1h Update: ")
+                if (substituteProduct != null) append("Substituted -> ${substituteProduct.title}$priceDeltaNote")
+                if (cleanNewAddr != null) {
+                    if (substituteProduct != null) append(" • ")
+                    append("Updated delivery address")
+                }
+                if (note.isNotBlank()) {
+                    append(" • Note: ${note.trim()}")
+                }
+            }
+            val updatedOrder = order.copy(
+                deliveryAddress = nextAddr,
+                itemsSummary = nextSummary,
+                verificationNote = cleanChangeNote,
+                statusUpdates = order.statusUpdates + StatusUpdate(
+                    status = order.status,
+                    timestamp = now,
+                    note = cleanChangeNote
+                )
+            )
+            val res = repository.updateOrderDetailsInDbAndCloud(updatedOrder)
+            if (res.isSuccess) {
+                if (_activeReceipt.value?.orderId == orderId) {
+                    _activeReceipt.value = updatedOrder
+                }
+                dispatchSupabasePushNotification(
+                    title = "1-Hour Order Update (${order.orderId})",
+                    body = cleanChangeNote,
+                    category = "ORDER",
+                    referenceId = order.orderId,
+                    dedupKey = "ord_mod_${order.orderId}_$now",
+                    targetCustomerId = order.customerId,
+                    targetPhone = order.customerPhone,
+                    targetEmail = order.customerEmail,
+                    audience = "ALL"
+                )
+                onComplete(true, "Order ${order.orderId} updated within 1-hour window!")
+            } else {
+                onComplete(false, res.exceptionOrNull()?.message ?: "Failed to update order.")
             }
         }
     }
@@ -10524,10 +11177,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectPickupStation(station: PickupStation) {
         _selectedPickupState.value = station.state
         _selectedPickupStationId.value = station.id
-        adminPrefs.edit()
-            .putString("selected_pickup_state", station.state)
-            .putString("selected_pickup_station_id", station.id)
-            .apply()
+        adminPrefs.edit().apply {
+            putString("selected_pickup_state", station.state)
+            putString("selected_pickup_station_id", station.id)
+            _currentCustomer.value?.id?.takeIf { it.isNotBlank() }?.let { cid ->
+                putString("customer_pickup_station_id_$cid", station.id)
+            }
+        }.apply()
+    }
+
+    fun updateDeliveryAddressAndPickupStationForRelocation(
+        fullName: String = "",
+        phoneNumber: String = "",
+        newDeliveryAddress: String,
+        newPickupStation: PickupStation,
+        keepPickupDeliveryZone: Boolean = false,
+        onComplete: ((Boolean, String) -> Unit)? = null
+    ) {
+        val cleanAddress = newDeliveryAddress.trim()
+        if (cleanAddress.isBlank()) {
+            onComplete?.invoke(false, "Please enter your new delivery address.")
+            return
+        }
+        val curInfo = _savedDeliveryInfo.value
+        val curCust = _currentCustomer.value
+        val resolvedName = fullName.trim()
+            .ifBlank { curCust?.fullName?.trim().orEmpty() }
+            .ifBlank { curInfo.fullName.trim() }
+        val resolvedPhone = phoneNumber.trim()
+            .ifBlank { curCust?.phoneNumber?.trim().orEmpty() }
+            .ifBlank { curInfo.phoneNumber.trim() }
+
+        saveCustomerDeliveryInfo(resolvedName, resolvedPhone, cleanAddress)
+        selectPickupStation(newPickupStation)
+
+        val nextZone = if (keepPickupDeliveryZone || _selectedDeliveryZone.value.id == "zone_pickup") {
+            DeliveryZoneHelper.zones.first()
+        } else {
+            DeliveryZoneHelper.findZoneForStation(newPickupStation)
+        }
+        selectDeliveryZone(nextZone)
+
+        val currentDefault = _savedAddresses.value.firstOrNull { it.isDefault } ?: _savedAddresses.value.firstOrNull()
+        saveSavedAddress(
+            SavedAddress(
+                id = currentDefault?.id ?: UUID.randomUUID().toString(),
+                label = currentDefault?.label?.ifBlank { "Home" } ?: "Home",
+                recipientName = resolvedName,
+                phoneNumber = resolvedPhone,
+                streetAddress = cleanAddress,
+                stateZone = newPickupStation.state,
+                isDefault = true,
+                pickupStationId = newPickupStation.id,
+                pickupStationName = newPickupStation.stationName,
+                pickupStationState = newPickupStation.state
+            )
+        )
+        persistDeliveryInfoLocally(
+            fullName = resolvedName,
+            phoneNumber = resolvedPhone,
+            deliveryAddress = cleanAddress
+        )
+        onComplete?.invoke(
+            true,
+            "✅ Updated delivery address & nearest pickup station (${newPickupStation.stationName}, ${newPickupStation.state})."
+        )
     }
 
     fun addOrUpdatePickupStation(
@@ -11240,8 +11954,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun lockOrderFundsInEscrowInternal(order: Order) {
         if (order.totalAmount <= 0.0) return
         val now = System.currentTimeMillis()
-        val oneDayMs = 24L * 60L * 60L * 1000L
-        val releaseAt = order.escrowReleaseAt.takeIf { it > now } ?: (now + oneDayMs)
+        val isPodOrder = isPaymentOnDeliveryOrder(order.paymentMethod)
+        val holdWindowMs = escrowHoldWindowMsFor(order.paymentMethod)
+        val releaseAt = order.escrowReleaseAt.takeIf { it > now && (!isPodOrder || it <= now + holdWindowMs) }
+            ?: (now + holdWindowMs)
         val fee = order.partnerCommissionAmount.coerceAtLeast(0.0)
         val netVendor = if (order.partnerId.isNotBlank()) order.partnerNetPayout.coerceAtLeast(0.0) else (order.totalAmount - fee).coerceAtLeast(0.0)
 
@@ -11272,7 +11988,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             status = EscrowStatus.HELD,
             heldAt = now,
             releaseAfterAt = releaseAt,
-            note = "Held in ODIYA Buyer-Protection Escrow until buyer confirms delivery or 24-hour (1-day) window expires"
+            note = if (isPodOrder) {
+                "Held in ODIYA Buyer-Protection Escrow for 1-hour home inspection & testing after delivery payment"
+            } else {
+                "Held in ODIYA Buyer-Protection Escrow until buyer confirms delivery or 24-hour (1-day) window expires"
+            }
         )
         val nextLedger = listOf(entry) + _escrowLedger.value.filterNot { it.orderId == order.orderId }
         _escrowLedger.value = nextLedger
@@ -11858,14 +12578,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.status == EscrowStatus.HELD && it.releaseAfterAt in 1L..nowMillis
         }
         if (expiredEntries.isNotEmpty()) {
+            val ordersById = allOrders.value.associateBy { it.orderId }
             val nextLedger = _escrowLedger.value.map { entry ->
                 if (entry.status == EscrowStatus.HELD && entry.releaseAfterAt in 1L..nowMillis) {
                     val prevMeta = _orderEscrowMetaMap.value[entry.orderId] ?: OrderEscrowMeta()
                     setOrderEscrowMeta(entry.orderId, prevMeta.copy(escrowStatus = EscrowStatus.RELEASED))
+                    val ord = ordersById[entry.orderId]
+                    val isPodEntry = (ord != null && isPaymentOnDeliveryOrder(ord.paymentMethod)) ||
+                        entry.note.contains("1-hour", ignoreCase = true)
                     entry.copy(
                         status = EscrowStatus.RELEASED,
                         releasedAt = nowMillis,
-                        note = "Auto-released after 24-hour (1-day) buyer confirmation window expired"
+                        note = if (isPodEntry) {
+                            "Auto-released after 1-hour POD home inspection window expired"
+                        } else {
+                            "Auto-released after 24-hour (1-day) buyer confirmation window expired"
+                        }
                     )
                 } else entry
             }

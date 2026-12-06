@@ -11,7 +11,10 @@ data class SavedAddress(
     val phoneNumber: String = "",
     val streetAddress: String = "",
     val stateZone: String = "Lagos Mainland",
-    val isDefault: Boolean = false
+    val isDefault: Boolean = false,
+    val pickupStationId: String = "",
+    val pickupStationName: String = "",
+    val pickupStationState: String = ""
 )
 
 @Immutable

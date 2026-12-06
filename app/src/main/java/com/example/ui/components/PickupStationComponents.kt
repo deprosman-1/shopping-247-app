@@ -20,8 +20,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
@@ -32,14 +35,18 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,6 +61,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -903,3 +911,250 @@ fun AdminOrderPickupBatchControlsCard(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NearestPickupStationDropdown(
+    stations: List<PickupStation>,
+    selectedStation: PickupStation?,
+    onSelectStation: (PickupStation) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String = "Nearest ODIYA Pickup Station",
+    dropdownTestTag: String = "nearest_pickup_station_dropdown"
+) {
+    val activeStations = remember(stations) {
+        stations.filter { it.isActive }
+            .ifEmpty { DeliveryZoneHelper.defaultPickupStations }
+            .sortedWith(compareBy({ it.state.lowercase() }, { it.stationName.lowercase() }))
+    }
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ExposedDropdownMenuBox(
+            expanded = expanded,
+            onExpandedChange = { expanded = !expanded }
+        ) {
+            OutlinedTextField(
+                value = if (selectedStation != null) {
+                    "${selectedStation.stationName} (${selectedStation.state})"
+                } else {
+                    ""
+                },
+                onValueChange = {},
+                readOnly = true,
+                label = { Text(label) },
+                placeholder = { Text("Select nearest ODIYA Pickup Station") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Store,
+                        contentDescription = null,
+                        tint = SuccessGreen,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                    .fillMaxWidth()
+                    .testTag(dropdownTestTag)
+            )
+            ExposedDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier.heightIn(max = 320.dp)
+            ) {
+                activeStations.forEach { stn ->
+                    val isSelected = selectedStation?.id == stn.id
+                    DropdownMenuItem(
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "${stn.state} — ${stn.stationName}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold,
+                                    color = if (isSelected) SuccessGreen else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${stn.address} (${stn.regionName})",
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = if (isSelected) SuccessGreen else CyberCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = {
+                            onSelectStation(stn)
+                            expanded = false
+                        },
+                        modifier = Modifier.testTag("${dropdownTestTag}_item_${stn.id}")
+                    )
+                }
+            }
+        }
+
+        if (selectedStation != null) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = SuccessGreen.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Selected Hub: ${selectedStation.stationName} (${selectedStation.state})",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SuccessGreen
+                    )
+                    Text(
+                        text = selectedStation.address,
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (selectedStation.contactPhone.isNotBlank()) {
+                        Text(
+                            text = "Station Phone: ${selectedStation.contactPhone}",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CyberCyan
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ChangeDeliveryAndPickupStationDialog(
+    initialFullName: String,
+    initialPhone: String,
+    initialAddress: String,
+    stations: List<PickupStation>,
+    initialStation: PickupStation,
+    onDismiss: () -> Unit,
+    onConfirmRelocation: (fullName: String, phone: String, newAddress: String, newStation: PickupStation) -> Unit
+) {
+    val context = LocalContext.current
+    var nameInput by remember(initialFullName) { mutableStateOf(initialFullName) }
+    var phoneInput by remember(initialPhone) { mutableStateOf(initialPhone) }
+    var addressInput by remember(initialAddress) { mutableStateOf(initialAddress) }
+    var chosenStation by remember(initialStation) { mutableStateOf(initialStation) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.LocationOn,
+                    contentDescription = null,
+                    tint = SuccessGreen,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Change Delivery / Pickup Station",
+                    fontWeight = FontWeight.Black,
+                    fontSize = 16.sp
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .testTag("relocation_delivery_pickup_dialog"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Relocated to a new area or state? Update your delivery address and choose your nearest ODIYA pickup station in your new location.",
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    label = { Text("Recipient Full Name") },
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("relocation_name_input")
+                )
+                OutlinedTextField(
+                    value = phoneInput,
+                    onValueChange = { phoneInput = it },
+                    label = { Text("Phone Number") },
+                    leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("relocation_phone_input")
+                )
+                OutlinedTextField(
+                    value = addressInput,
+                    onValueChange = { addressInput = it },
+                    label = { Text("New Delivery Address *") },
+                    placeholder = { Text("New street number, estate, landmark, city/state") },
+                    leadingIcon = { Icon(Icons.Default.Home, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    minLines = 2,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("relocation_address_input")
+                )
+                NearestPickupStationDropdown(
+                    stations = stations,
+                    selectedStation = chosenStation,
+                    onSelectStation = { chosenStation = it },
+                    label = "New Nearest ODIYA Pickup Station",
+                    dropdownTestTag = "relocation_pickup_station_dropdown"
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (addressInput.isBlank()) {
+                        Toast.makeText(context, "Please enter your new delivery address.", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    onConfirmRelocation(
+                        nameInput.trim(),
+                        phoneInput.trim(),
+                        addressInput.trim(),
+                        chosenStation
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("confirm_relocation_save_button")
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Save New Location", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+

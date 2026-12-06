@@ -90,7 +90,9 @@ data class PartnerOrganization(
     val customerId: String = "",
     val selectedCategories: List<String> = emptyList(),
     val sampleProductName: String = "",
-    val sampleProductImageUrl: String = ""
+    val sampleProductImageUrl: String = "",
+    val partnerIdentifierLabel: String = "",
+    val partnerIdentifierIcon: String = "🏷️"
 )
 
 enum class PartnershipInterestStatus(val label: String) {
@@ -136,7 +138,9 @@ data class PartnerProductSubmission(
     val adminNote: String = "",
     val submittedAt: Long = System.currentTimeMillis(),
     val verifiedAt: Long = 0L,
-    val uploadedToCloudAt: Long = 0L
+    val uploadedToCloudAt: Long = 0L,
+    val partnerIdentifierLabel: String = "",
+    val partnerIdentifierIcon: String = "🏷️"
 )
 
 data class PartnerFolderTransaction(
@@ -165,3 +169,94 @@ data class PartnerFolderTransaction(
     val timestamp: Long = System.currentTimeMillis(),
     val note: String = ""
 )
+
+data class PartnerMouFinancialAnalysis(
+    val usdToNgnRate: Double,
+    val projectedUnitsPerMonth: Int,
+    val averageUnitPriceNaira: Double,
+    val monthlyHostingFeeNaira: Double,
+    val commissionPercent: Double,
+    val staffPaymentMonthlyNaira: Double,
+    val equipmentMaintenanceMonthlyNaira: Double,
+    val otherOperatingCostMonthlyNaira: Double,
+    val taxRatePercent: Double,
+    val grossMerchandiseValueNaira: Double,
+    val commissionRevenueNaira: Double,
+    val totalMonthlyRevenueNaira: Double,
+    val totalRunningCostNaira: Double,
+    val preTaxNetProfitNaira: Double,
+    val taxAmountNaira: Double,
+    val postTaxNetProfitNaira: Double,
+    val netProfitMarginPercent: Double,
+    val breakEvenUnitsNeeded: Int
+) {
+    val safeFx: Double get() = usdToNgnRate.coerceAtLeast(1.0)
+    val postTaxNetProfitUsd: Double get() = postTaxNetProfitNaira / safeFx
+    val totalMonthlyRevenueUsd: Double get() = totalMonthlyRevenueNaira / safeFx
+    val totalRunningCostUsd: Double get() = totalRunningCostNaira / safeFx
+    val monthlyHostingFeeUsd: Double get() = monthlyHostingFeeNaira / safeFx
+    val taxAmountUsd: Double get() = taxAmountNaira / safeFx
+    val isProfitable: Boolean get() = postTaxNetProfitNaira > 0.0
+}
+
+fun computePartnerMouProfitAnalysis(
+    usdToNgnRate: Double,
+    projectedUnitsPerMonth: Int,
+    averageUnitPriceNaira: Double,
+    monthlyHostingFeeNaira: Double,
+    commissionPercent: Double,
+    staffPaymentMonthlyNaira: Double,
+    equipmentMaintenanceMonthlyNaira: Double,
+    otherOperatingCostMonthlyNaira: Double,
+    taxRatePercent: Double
+): PartnerMouFinancialAnalysis {
+    val safeFx = usdToNgnRate.coerceAtLeast(1.0)
+    val units = projectedUnitsPerMonth.coerceAtLeast(0)
+    val unitPrice = averageUnitPriceNaira.coerceAtLeast(0.0)
+    val hosting = monthlyHostingFeeNaira.coerceAtLeast(0.0)
+    val commPct = commissionPercent.coerceIn(0.0, 95.0)
+    val staffCost = staffPaymentMonthlyNaira.coerceAtLeast(0.0)
+    val equipCost = equipmentMaintenanceMonthlyNaira.coerceAtLeast(0.0)
+    val otherCost = otherOperatingCostMonthlyNaira.coerceAtLeast(0.0)
+    val safeTaxPct = taxRatePercent.coerceIn(0.0, 60.0)
+
+    val gmv = units * unitPrice
+    val commRevenue = gmv * (commPct / 100.0)
+    val totalRevenue = hosting + commRevenue
+    val totalRunningCost = staffCost + equipCost + otherCost
+    val preTaxProfit = totalRevenue - totalRunningCost
+    val taxAmount = if (preTaxProfit > 0.0) preTaxProfit * (safeTaxPct / 100.0) else 0.0
+    val postTaxProfit = preTaxProfit - taxAmount
+    val marginPct = if (totalRevenue > 0.0) (postTaxProfit / totalRevenue) * 100.0 else 0.0
+
+    val perUnitComm = unitPrice * (commPct / 100.0)
+    val shortfallAfterHosting = (totalRunningCost - hosting).coerceAtLeast(0.0)
+    val breakEvenUnits = if (shortfallAfterHosting <= 0.0) {
+        0
+    } else if (perUnitComm > 0.0) {
+        kotlin.math.ceil(shortfallAfterHosting / perUnitComm).toInt()
+    } else {
+        Int.MAX_VALUE
+    }
+
+    return PartnerMouFinancialAnalysis(
+        usdToNgnRate = safeFx,
+        projectedUnitsPerMonth = units,
+        averageUnitPriceNaira = unitPrice,
+        monthlyHostingFeeNaira = hosting,
+        commissionPercent = commPct,
+        staffPaymentMonthlyNaira = staffCost,
+        equipmentMaintenanceMonthlyNaira = equipCost,
+        otherOperatingCostMonthlyNaira = otherCost,
+        taxRatePercent = safeTaxPct,
+        grossMerchandiseValueNaira = gmv,
+        commissionRevenueNaira = commRevenue,
+        totalMonthlyRevenueNaira = totalRevenue,
+        totalRunningCostNaira = totalRunningCost,
+        preTaxNetProfitNaira = preTaxProfit,
+        taxAmountNaira = taxAmount,
+        postTaxNetProfitNaira = postTaxProfit,
+        netProfitMarginPercent = marginPct,
+        breakEvenUnitsNeeded = breakEvenUnits
+    )
+}

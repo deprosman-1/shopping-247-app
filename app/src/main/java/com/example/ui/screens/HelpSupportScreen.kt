@@ -108,12 +108,12 @@ fun HelpSupportScreen(
                 "At Checkout, pick your delivery zone, select Paystack, OPay, Moniepoint MFB, PalmPay, POS Transfer, or Payment on Delivery, transfer to the official ODIYA account, and attach your transfer receipt photo. Admin verifies payments promptly and sends an instant notification."
             ),
             FaqEntry(
-                "How do I track or cancel my order?",
-                "Open Account -> Order Tracking to view real-time status (Awaiting Confirmation -> Confirmed -> Out for Delivery -> Delivered). Pre-dispatch orders can be cancelled immediately with one tap, automatically restoring reserved stock."
+                "How do I track, modify, or cancel my order?",
+                "Open Account -> Order Tracking or your Checkout receipt to view real-time status (Awaiting Confirmation -> Confirmed -> Out for Delivery -> Delivered). Product substitution, order changes, and cancellation must be made within 1 hour of placing your order using the live countdown actions under your sent order — after 1 hour or dispatch, those buttons are inactivated automatically."
             ),
             FaqEntry(
                 "What is the Return & Refund policy?",
-                "Delivered items with wrong sizing, defects, or transport damage are eligible for Return or Refund within 7 days. Open Orders -> Request Return/Refund, select your reason, and attach photo proof via the Android Photo Picker."
+                "Delivered items with wrong sizing, defects, or transport damage are eligible for Return or Refund within 24 hours of delivery. For Payment on Delivery orders, funds stay protected in ODIYA Escrow for 1 hour after rider payment confirmation so you can inspect and test your item at home before release. Open Orders -> Request Return/Refund, select your reason, and attach photo proof via the Android Photo Picker."
             ),
             FaqEntry(
                 "How do Loyalty Points & Referral Credits work?",
@@ -555,9 +555,9 @@ fun HelpSupportScreen(
                                 Text("Terms of Sale & Partner Hosting", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                             }
                             Text(
-                                text = "1. Order Confirmation: Bank/POS transfers are verified before dispatch; Payment on Delivery orders are confirmed via phone/WhatsApp.\n" +
-                                    "2. Cancellations: Orders may be cancelled prior to dispatch from Receipts & Tracking.\n" +
-                                    "3. Returns & Refunds: Eligible items may be submitted for return/refund within 7 days of delivery with clear photo documentation.\n" +
+                                text = "1. Order Confirmation: Bank/POS transfers are verified before dispatch; Payment on Delivery orders use a Paystack one-time generated account confirmed by the dispatch rider before handover.\n" +
+                                    "2. Order Changes, Substitution & Cancellations: Product substitution, order modifications, and cancellations must be made within 1 hour of placing your order using the live 1-hour countdown actions; after 1 hour, those options auto-inactivate.\n" +
+                                    "3. Returns & Refunds: Eligible items may be submitted for return/refund within 24 hours of delivery with clear photo documentation.\n" +
                                     "4. Partner Sellers: Verified partner business items hosted on ODIYA follow identical warranty, delivery ETA, and customer protection standards.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

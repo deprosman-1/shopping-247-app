@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Handshake
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VolumeUp
@@ -71,6 +73,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.example.ui.components.ChangeDeliveryAndPickupStationDialog
 import com.example.ui.components.CustomerPreOrdersList
 import com.example.ui.components.PreOrderRequestCard
 import androidx.compose.runtime.Composable
@@ -114,7 +117,10 @@ fun WelcomeCustomerOnlyPage(
 ) {
     val context = LocalContext.current
     val savedDeliveryInfo by viewModel.savedDeliveryInfo.collectAsState()
+    val pickupStations by viewModel.pickupStations.collectAsState()
+    val selectedPickupStation by viewModel.selectedPickupStation.collectAsState()
     val resolvedAddress = customer.deliveryAddress.ifBlank { savedDeliveryInfo.deliveryAddress }.trim()
+    var showChangeLocationDialog by rememberSaveable { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // Customer Name, Phone Number & Delivery Address ONLY (No Email/Gmail)
@@ -206,6 +212,51 @@ fun WelcomeCustomerOnlyPage(
                             modifier = Modifier.testTag("welcome_customer_address_only")
                         )
                     }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Store,
+                        contentDescription = "Nearest ODIYA Pickup Station",
+                        tint = AccentGold,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Pickup Hub: ${selectedPickupStation.stationName} (${selectedPickupStation.state})",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = AccentGold,
+                        modifier = Modifier.testTag("welcome_customer_pickup_station")
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { showChangeLocationDialog = true },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentGold),
+                    border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("welcome_change_delivery_pickup_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.EditLocationAlt,
+                        contentDescription = "Change Delivery or Pickup Station",
+                        tint = AccentGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Change Delivery / Pickup Station",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = AccentGold
+                    )
                 }
             }
         }
@@ -346,6 +397,28 @@ fun WelcomeCustomerOnlyPage(
                         onClick = { showDeleteAccountDialog = false }
                     ) {
                         Text("Cancel")
+                    }
+                }
+            )
+        }
+
+        if (showChangeLocationDialog) {
+            ChangeDeliveryAndPickupStationDialog(
+                initialFullName = customer.fullName.ifBlank { savedDeliveryInfo.fullName },
+                initialPhone = customer.phoneNumber.ifBlank { savedDeliveryInfo.phoneNumber },
+                initialAddress = resolvedAddress,
+                stations = pickupStations,
+                initialStation = selectedPickupStation,
+                onDismiss = { showChangeLocationDialog = false },
+                onConfirmRelocation = { updatedName, updatedPhone, newAddress, newStation ->
+                    viewModel.updateDeliveryAddressAndPickupStationForRelocation(
+                        fullName = updatedName,
+                        phoneNumber = updatedPhone,
+                        newDeliveryAddress = newAddress,
+                        newPickupStation = newStation
+                    ) { _, msg ->
+                        showChangeLocationDialog = false
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     }
                 }
             )

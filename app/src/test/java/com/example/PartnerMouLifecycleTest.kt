@@ -201,6 +201,8 @@ class PartnerMouLifecycleTest {
         pumpLooper(8)
 
         assertTrue(placedOrderId.isNotBlank())
+        viewModel.recordOrderCreditAlertReceived(placedOrderId, "OPAY-998877")
+        pumpLooper(8)
         val afterPayment = viewModel.partnerOrganizations.value.first { it.id == partnerId }
         assertEquals(10000.0, afterPayment.totalAutoDeducted247Share, 0.01)
         assertEquals(40000.0, afterPayment.totalAutoPartnerNetDeposited, 0.01)

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
@@ -108,6 +110,7 @@ import com.example.MainViewModel
 import com.example.data.model.HostingPeriodUnit
 import com.example.data.model.PartnerAgreementStatus
 import com.example.data.model.PartnerOrganization
+import com.example.data.model.PartnerProductSubmission
 import com.example.data.model.PartnerSubmissionStatus
 import com.example.data.model.PartnerTransactionType
 import com.example.data.model.ProductCategory
@@ -291,6 +294,8 @@ fun PartnerPortalScreen(
                     var nextOfKinName by rememberSaveable { mutableStateOf("") }
                     var nextOfKinGender by rememberSaveable { mutableStateOf("Male") }
                     var nextOfKinPhone by rememberSaveable { mutableStateOf("") }
+                    var partnerIdentifierLabel by rememberSaveable { mutableStateOf("") }
+                    var partnerIdentifierIcon by rememberSaveable { mutableStateOf("🏷️") }
 
                     LaunchedEffect(pendingDraft?.id) {
                         val draft = pendingDraft ?: return@LaunchedEffect
@@ -597,11 +602,51 @@ fun PartnerPortalScreen(
                                                 }
                                             },
                                             label = { Text(cat.displayName, fontSize = 11.5.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium) },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = Color(0xFF064E3B),
-                                                selectedLabelColor = AccentGold
-                                            ),
-                                            modifier = Modifier.testTag("partner_mou_category_${cat.name.lowercase()}")
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = Color(0xFF064E3B),
+                                                    selectedLabelColor = AccentGold
+                                                ),
+                                                modifier = Modifier.testTag("partner_mou_category_${cat.name.lowercase()}")
+                                            )
+                                        }
+                                    }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Partner Distinctive Catalog Identifier (For Paystack Split & Badge)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Black,
+                                    color = AccentGold
+                                )
+                                Text(
+                                    text = "Appears on every hosted product in the store catalog and tells Paystack which partner earns the split on mixed-cart orders.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = partnerIdentifierLabel,
+                                    onValueChange = { partnerIdentifierLabel = it },
+                                    label = { Text("Partner Identifier Label / Number (e.g. PTR-01)") },
+                                    placeholder = { Text("Leave blank to auto-generate e.g. ID-ABCD-42") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("partner_mou_identifier_label_input")
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf("🏷️", "⭐", "💎", "🛍️", "👑", "🔥", "✅", "🚀").forEach { iconOpt ->
+                                        FilterChip(
+                                            selected = partnerIdentifierIcon == iconOpt,
+                                            onClick = { partnerIdentifierIcon = iconOpt },
+                                            label = { Text(iconOpt, fontSize = 14.sp) },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("partner_mou_identifier_icon_$iconOpt")
                                         )
                                     }
                                 }
@@ -952,12 +997,13 @@ fun PartnerPortalScreen(
                                 ) {
                                     val feeAmt = monthlyHostingPayment.toDoubleOrNull() ?: 0.0
                                     val commVal = commissionPercent.toDoubleOrNull() ?: 10.0
+                                    val badgePreview = "$partnerIdentifierIcon ${partnerIdentifierLabel.trim().ifBlank { "[Auto Identifier Code]" }}"
                                     Text(
                                         text = """
                                             THIS MEMORANDUM OF UNDERSTANDING is entered on $agreementDate between ${storeProfile.storeName} ("Host Platform") and ${businessName.ifBlank { "[Partner Business]" }} ("Partner").
                                             
-                                            1. Category & Supply: Partner supplies authentic '${selectedCategories.joinToString(", ")}' items at ${agreedQtyPerPeriod.ifBlank { "20" }} units ${periodUnit.label} for a hosting duration of $hostingDuration.
-                                            2. Automated Per-Product MOU % Split: When a customer pays for a Partner product, $commVal% is automatically deducted to ${storeProfile.storeName}'s account and the remaining balance is deposited to the Partner's account.
+                                            1. Category, Identifier & Supply: Partner ($badgePreview) supplies authentic '${selectedCategories.joinToString(", ")}' items at ${agreedQtyPerPeriod.ifBlank { "20" }} units ${periodUnit.label} for a hosting duration of $hostingDuration.
+                                            2. Automated Per-Product MOU % Split: When a customer pays for a Partner product, $commVal% is automatically deducted to ${storeProfile.storeName}'s account and the remaining balance is deposited to the Partner's account via Paystack transaction split matched to $badgePreview.
                                             3. Automated 30-Day Hosting Deduction: Monthly Hosting Payment of ${nairaFormat.format(feeAmt)} is automatically deducted every 30-day cycle from the Partner's account to ${storeProfile.storeName}'s account.
                                             4. End-of-Period Catalog Lock, Renewal & Termination: At the end of each hosting period, Admin clicks Catalog Lock to pause customer Add-to-Cart while keeping products displayed. On renewal, Admin unlocks the Catalog Lock. On contract termination, Admin permanently deletes all Partner product images and information.
                                             5. Offline Sale Add-to-Cart Rule & Accrued Fee Right: Whenever a Partner sells any hosted product offline, Partner must log into this app (Tab 3: Offline Sale) and Add-to-Cart the sold product to remove the exact quantity sold. If Partner fails to do so, ${storeProfile.storeName} reserves the right to collect the accrued hosting unit cost percentage ($commVal%) from that product.
@@ -1034,7 +1080,9 @@ fun PartnerPortalScreen(
                                     customerId = pendingDraft?.customerId ?: viewModel.currentCustomer.value?.id.orEmpty(),
                                     selectedCategories = selectedCategories,
                                     sampleProductName = sampleProductName.trim(),
-                                    sampleProductImageUrl = sampleProductImageUri
+                                    sampleProductImageUrl = sampleProductImageUri,
+                                    partnerIdentifierLabel = partnerIdentifierLabel.trim(),
+                                    partnerIdentifierIcon = partnerIdentifierIcon.trim().ifBlank { "🏷️" }
                                 ) { created ->
                                     viewModel.clearPendingPartnershipDraft()
                                     selectedPartnerId = created.id
@@ -1077,6 +1125,10 @@ fun PartnerPortalScreen(
                     // =============================================================
                     var uploadDescription by rememberSaveable { mutableStateOf("") }
                     var uploadBatchNumber by rememberSaveable { mutableStateOf("") }
+                    var uploadIdentifierLabelOverride by rememberSaveable(activePartner?.id) {
+                        mutableStateOf(activePartner?.partnerIdentifierLabel.orEmpty())
+                    }
+                    var stagedPartnerBatch by remember { mutableStateOf<List<PartnerProductSubmission>>(emptyList()) }
                     var pickedImageUri by remember(uploadImageUri) {
                         mutableStateOf<Uri?>(uploadImageUri.takeIf { it.isNotBlank() }?.let { Uri.parse(it) })
                     }
@@ -1246,11 +1298,46 @@ fun PartnerPortalScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text(
-                                            text = "Upload Categorized Product to Admin Control Room",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Black,
-                                            color = CyberCyan
+                                        val resolvedBadgeIcon = partner.partnerIdentifierIcon.ifBlank { "🏷️" }
+                                        val resolvedBadgeLabel = uploadIdentifierLabelOverride.trim().ifBlank {
+                                            partner.partnerIdentifierLabel.ifBlank { "ID-${partner.id.takeLast(4)}" }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Upload Categorized Product to Admin Control Room",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Black,
+                                                color = CyberCyan,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = AccentGold.copy(alpha = 0.16f),
+                                                border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.55f))
+                                            ) {
+                                                Text(
+                                                    text = "$resolvedBadgeIcon $resolvedBadgeLabel",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = AccentGold,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+
+                                        OutlinedTextField(
+                                            value = uploadIdentifierLabelOverride,
+                                            onValueChange = { uploadIdentifierLabelOverride = it },
+                                            label = { Text("Category / Partner Batch Identifier Label") },
+                                            placeholder = { Text(resolvedBadgeLabel) },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("partner_upload_identifier_input")
                                         )
 
                                         val mouCategories = partner.selectedCategories
@@ -1442,6 +1529,120 @@ fun PartnerPortalScreen(
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text("Send to Admin Control Room Staging", fontWeight = FontWeight.Black)
                                         }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                val price = uploadSellingPrice.toDoubleOrNull() ?: 0.0
+                                                val qty = uploadQuantity.toIntOrNull() ?: 0
+                                                val promo = uploadPromoPercent.toIntOrNull() ?: 0
+                                                val comm = uploadCommissionPercent.toDoubleOrNull() ?: partner.stipulatedCommissionPercent
+                                                if (uploadProductName.isBlank() || uploadBrand.isBlank() || price <= 0.0 || qty <= 0) {
+                                                    Toast.makeText(context, "Enter Product Name, Brand, Qty > 0, and Price > 0 first.", Toast.LENGTH_SHORT).show()
+                                                    return@OutlinedButton
+                                                }
+                                                val draft = PartnerProductSubmission(
+                                                    partnerId = partner.id,
+                                                    partnerName = partner.businessName,
+                                                    category = uploadCategory,
+                                                    productName = uploadProductName.trim(),
+                                                    brand = uploadBrand.trim(),
+                                                    quantity = qty,
+                                                    sizesCsv = uploadSizesCsv.trim().ifBlank { "Standard" },
+                                                    colors = uploadColors.ifEmpty { listOf(ProductColor("Default", "#1E40AF")) },
+                                                    sellingPrice = price,
+                                                    promoDiscountPercent = promo.coerceIn(0, 90),
+                                                    commissionPercent = comm.coerceIn(0.5, 90.0),
+                                                    imageUrl = pickedImageUri?.toString().orEmpty(),
+                                                    description = uploadDescription.trim(),
+                                                    batchNumber = uploadBatchNumber.trim().ifBlank { "BATCH-${uploadCategory.take(4).uppercase()}" },
+                                                    partnerIdentifierLabel = resolvedBadgeLabel,
+                                                    partnerIdentifierIcon = resolvedBadgeIcon
+                                                )
+                                                stagedPartnerBatch = stagedPartnerBatch + draft
+                                                uploadProductName = ""
+                                                uploadSellingPrice = ""
+                                                uploadDescription = ""
+                                                pickedImageUri = null
+                                                uploadImageUri = ""
+                                                Toast.makeText(context, "Added '${draft.productName}' (${draft.category}) to batch queue (${stagedPartnerBatch.size}).", Toast.LENGTH_SHORT).show()
+                                            },
+                                            border = BorderStroke(1.2.dp, AccentGold),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("partner_add_more_batch_button")
+                                        ) {
+                                            Icon(Icons.Default.Add, contentDescription = null, tint = AccentGold, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Add More to Batch Queue (${stagedPartnerBatch.size})", fontWeight = FontWeight.Bold, color = AccentGold)
+                                        }
+
+                                        if (stagedPartnerBatch.isNotEmpty()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = AccentGold.copy(alpha = 0.08f),
+                                                border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.45f)),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("partner_staged_batch_queue_card")
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text(
+                                                        text = "Queued Category Batch (${stagedPartnerBatch.size} Items Ready)",
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Black,
+                                                        color = AccentGold
+                                                    )
+                                                    stagedPartnerBatch.forEachIndexed { idx, item ->
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.SpaceBetween
+                                                        ) {
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                    text = "#${idx + 1} ${item.productName} (${item.category})",
+                                                                    fontSize = 11.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = "${nairaFormat.format(item.sellingPrice)} • Qty ${item.quantity} • ${item.partnerIdentifierIcon} ${item.partnerIdentifierLabel}",
+                                                                    fontSize = 10.sp,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                            IconButton(
+                                                                onClick = { stagedPartnerBatch = stagedPartnerBatch.filterNot { it.id == item.id } }
+                                                            ) {
+                                                                Icon(Icons.Default.Delete, contentDescription = "Remove item", tint = Color(0xFFEF4444))
+                                                            }
+                                                        }
+                                                    }
+                                                    Button(
+                                                        onClick = {
+                                                            val toSubmit = stagedPartnerBatch
+                                                            viewModel.submitPartnerProductsBatchToAdminStaging(partner.id, toSubmit) { ok, msg ->
+                                                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                                if (ok) stagedPartnerBatch = emptyList()
+                                                            }
+                                                        },
+                                                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("partner_submit_batch_button")
+                                                    ) {
+                                                        Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text("Send All Batch Items (${stagedPartnerBatch.size}) to Admin Staging", fontWeight = FontWeight.Black)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1496,7 +1697,7 @@ fun PartnerPortalScreen(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                                 Text(
-                                                    "ODIYA Fee: ${sub.commissionPercent}% • Batch: ${sub.batchNumber}",
+                                                    "ODIYA Fee: ${sub.commissionPercent}% • Batch: ${sub.batchNumber} • ${sub.partnerIdentifierIcon.ifBlank { "🏷️" }} ${sub.partnerIdentifierLabel.ifBlank { partner.partnerIdentifierLabel }}",
                                                     fontSize = 10.5.sp,
                                                     color = CyberCyan,
                                                     fontWeight = FontWeight.SemiBold

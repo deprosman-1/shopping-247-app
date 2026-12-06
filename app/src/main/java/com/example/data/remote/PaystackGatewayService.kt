@@ -86,7 +86,9 @@ data class PartnerPaystackSplitAllocation(
     val commissionPercent: Double,
     val commissionNaira: Double,
     val hostingOffsetNaira: Double,
-    val partnerNetNaira: Double
+    val partnerNetNaira: Double,
+    val partnerIdentifierLabel: String = "",
+    val partnerIdentifierIcon: String = ""
 ) {
     val partnerNetKobo: Long get() = Math.round(partnerNetNaira * 100.0).coerceAtLeast(0L)
     val commissionKobo: Long get() = Math.round(commissionNaira * 100.0).coerceAtLeast(0L)
@@ -274,6 +276,11 @@ class PaystackGatewayService {
             totalHostingOffset += hostingOffset
             totalPartnerNet += finalPartnerNet
 
+            val resolvedIdLabel = org?.partnerIdentifierLabel?.takeIf { it.isNotBlank() }
+                ?: pItems.firstOrNull()?.product?.partnerIdentifierLabel.orEmpty()
+            val resolvedIdIcon = org?.partnerIdentifierIcon?.takeIf { it.isNotBlank() }
+                ?: pItems.firstOrNull()?.product?.partnerIdentifierIcon.orEmpty()
+
             allocations.add(
                 PartnerPaystackSplitAllocation(
                     partnerId = partnerId,
@@ -283,7 +290,9 @@ class PaystackGatewayService {
                     commissionPercent = effPct,
                     commissionNaira = commissionNaira,
                     hostingOffsetNaira = hostingOffset,
-                    partnerNetNaira = finalPartnerNet
+                    partnerNetNaira = finalPartnerNet,
+                    partnerIdentifierLabel = resolvedIdLabel,
+                    partnerIdentifierIcon = resolvedIdIcon
                 )
             )
         }
@@ -437,6 +446,8 @@ class PaystackGatewayService {
                         put(JSONObject().apply {
                             put("partner_id", alloc.partnerId)
                             put("partner_name", alloc.partnerName)
+                            put("partner_identifier_label", alloc.partnerIdentifierLabel)
+                            put("partner_identifier_icon", alloc.partnerIdentifierIcon)
                             put("subaccount", alloc.subaccountCode)
                             put("partner_net_kobo", alloc.partnerNetKobo)
                             put("commission_kobo", alloc.commissionKobo)
@@ -448,6 +459,7 @@ class PaystackGatewayService {
 
             put("metadata", JSONObject().apply {
                 put("order_id", orderId)
+                put("parent_order_id", orderId.replace(Regex("-B\\d+$", RegexOption.IGNORE_CASE), ""))
                 put("purpose", resolvedPurpose)
                 put("split_mode", resolvedSplitMode)
                 put("payment_mode", channelMode.name)
@@ -457,6 +469,14 @@ class PaystackGatewayService {
                 if (partnerId.isNotBlank() || activeAllocations.isNotEmpty()) {
                     put("partner_id", partnerId.ifBlank { activeAllocations.first().partnerId })
                     put("partner_name", partnerName.ifBlank { activeAllocations.first().partnerName })
+                }
+                if (splitPlan != null && splitPlan.allocations.isNotEmpty()) {
+                    put(
+                        "partner_identifiers",
+                        splitPlan.allocations.joinToString(", ") { a ->
+                            "${a.partnerIdentifierIcon} ${a.partnerIdentifierLabel.ifBlank { a.partnerName }}".trim()
+                        }
+                    )
                 }
                 if (splitPlan != null) {
                     put("odiya_share_kobo", splitPlan.odiyaTotalShareKobo)
@@ -538,7 +558,8 @@ class PaystackGatewayService {
         amountNaira: Double,
         customerName: String,
         customerPhone: String,
-        supportEmail: String
+        supportEmail: String,
+        purpose: String = "PICKUP_STATION_ONE_TIME_ACCOUNT"
     ): PaystackOneTimeAccountResult = withContext(Dispatchers.IO) {
         if (amountNaira <= 0.0) {
             return@withContext PaystackOneTimeAccountResult(false, message = "Batch amount must be greater than ₦0.")
@@ -550,7 +571,7 @@ class PaystackGatewayService {
                 message = "Connect Supabase Cloud URL & Anon Key and deploy 'paystack-init' first to issue a live Paystack one-time account."
             )
         }
-        val ref = generatePaystackReference(batchOrderId)
+        val ref = generatePaystackReference(batchOrderId.ifBlank { parentOrderId })
         val amountKobo = (amountNaira * 100.0).toLong().coerceAtLeast(100L)
         val safeEmail = buildCustomerReceiptEmail(customerPhone, supportEmail, ref)
         val initUrl = "$edgeBase/paystack-init"
@@ -558,18 +579,23 @@ class PaystackGatewayService {
             return@withContext PaystackOneTimeAccountResult(false, message = "Paystack endpoint must use strict HTTPS.")
         }
 
+        val cleanParentId = parentOrderId.replace(Regex("-B\\d+$", RegexOption.IGNORE_CASE), "").trim()
         val payload = JSONObject().apply {
             put("action", "bank_transfer_one_time")
-            put("order_id", parentOrderId)
-            put("batch_order_id", batchOrderId)
+            put("order_id", cleanParentId.ifBlank { batchOrderId })
+            put("parent_order_id", cleanParentId.ifBlank { batchOrderId })
+            put("batch_order_id", batchOrderId.ifBlank { cleanParentId })
+            put("purpose", purpose)
             put("reference", ref)
             put("amount", amountKobo)
             put("email", safeEmail)
             put("customer_name", AppDefenseManager.sanitizeTextInput(customerName, 80))
             put("customer_phone", AppDefenseManager.sanitizeTextInput(customerPhone, 32))
             put("metadata", JSONObject().apply {
-                put("order_id", parentOrderId)
-                put("batch_order_id", batchOrderId)
+                put("order_id", cleanParentId.ifBlank { batchOrderId })
+                put("parent_order_id", cleanParentId)
+                put("batch_order_id", batchOrderId.ifBlank { cleanParentId })
+                put("purpose", purpose)
                 put("customer_name", AppDefenseManager.sanitizeTextInput(customerName, 80))
                 put("customer_phone", AppDefenseManager.sanitizeTextInput(customerPhone, 32))
                 put("store_brand", "Odiya")
@@ -592,7 +618,7 @@ class PaystackGatewayService {
                 val bankName = dataObj.optString("bank_name").ifBlank {
                     dataObj.optJSONObject("bank")?.optString("name").orEmpty()
                 }.ifBlank { "Paystack Bank Transfer" }
-                val acctName = dataObj.optString("account_name").ifBlank { "ODIYA PICKUP ($batchOrderId)" }
+                val acctName = dataObj.optString("account_name").ifBlank { "ODIYA (${batchOrderId.ifBlank { cleanParentId }})" }
                 val returnedRef = dataObj.optString("reference").ifBlank { ref }
                 val expiresAt = dataObj.optString("account_expires_at").trim()
                 if (!resp.isSuccessful || !json.optBoolean("status", false) || acctNum.isBlank()) {
@@ -608,7 +634,7 @@ class PaystackGatewayService {
                     accountName = acctName,
                     reference = returnedRef,
                     expiresAt = expiresAt,
-                    message = "One-time Paystack account $acctNum ($bankName) ready for $batchOrderId."
+                    message = "One-time Paystack account $acctNum ($bankName) ready for ${batchOrderId.ifBlank { cleanParentId }}."
                 )
             }
         } catch (e: Exception) {
@@ -624,7 +650,8 @@ class PaystackGatewayService {
         supabaseUrl: String,
         supabaseAnonKey: String,
         overrideEdgeBaseUrl: String,
-        reference: String
+        reference: String,
+        orderIdFallback: String = ""
     ): PaystackVerifyResult = withContext(Dispatchers.IO) {
         val cleanRef = AppDefenseManager.sanitizeTextInput(reference, 64)
         if (cleanRef.isBlank()) {
@@ -703,7 +730,13 @@ class PaystackGatewayService {
 
             // 2. Fallback check against paystack_transactions table updated by paystack-webhook
             try {
-                val tableUrl = "$cleanSb/rest/v1/paystack_transactions?reference=eq.$cleanRef&select=reference,status,amount_naira,channel&limit=1"
+                val cleanOrd = AppDefenseManager.sanitizeTextInput(orderIdFallback, 48).trim()
+                val filterQuery = if (cleanOrd.isNotBlank()) {
+                    "or=(reference.eq.$cleanRef,order_id.eq.$cleanOrd)"
+                } else {
+                    "reference=eq.$cleanRef"
+                }
+                val tableUrl = "$cleanSb/rest/v1/paystack_transactions?$filterQuery&select=reference,status,amount_naira,channel&order=paid_at.desc.nullslast&limit=1"
                 if (AppDefenseManager.isTrustedHttpsUrl(tableUrl)) {
                     val req = Request.Builder()
                         .url(tableUrl)

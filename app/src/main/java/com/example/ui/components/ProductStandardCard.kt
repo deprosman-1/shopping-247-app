@@ -403,23 +403,50 @@ fun ProductStandardCard(
                         .fillMaxWidth()
                         .padding(10.dp)
                 ) {
-                    // Category & Wishlist Row
+                    // Category, Partner Identifier & Wishlist Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Text(
-                                text = product.category.uppercase(),
-                                color = MaterialTheme.colorScheme.primary,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+                            ) {
+                                Text(
+                                    text = product.category.uppercase(),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (product.partnerIdentifierLabel.isNotBlank() || product.partnerName.isNotBlank()) {
+                                val badgeIcon = product.partnerIdentifierIcon.ifBlank { "🏷️" }
+                                val badgeLabel = product.partnerIdentifierLabel.ifBlank { product.partnerName.take(14) }
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = AccentGold.copy(alpha = 0.16f),
+                                    border = BorderStroke(0.6.dp, AccentGold.copy(alpha = 0.55f)),
+                                    modifier = Modifier.testTag("card_partner_identifier_${product.id}")
+                                ) {
+                                    Text(
+                                        text = "$badgeIcon $badgeLabel",
+                                        color = AccentGold,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                    )
+                                }
+                            }
                         }
 
                         Row(

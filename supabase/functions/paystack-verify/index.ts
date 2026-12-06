@@ -64,7 +64,26 @@ Deno.serve(async (req: Request) => {
     if (verifyRes.ok && txData && supabaseUrl && serviceRoleKey) {
       const supabase = createClient(supabaseUrl, serviceRoleKey);
       const amountKobo = Math.round(Number(txData.amount ?? 0));
-      const orderId = String(txData.metadata?.order_id ?? "");
+      const rawMetaOrderId = String(
+        txData.metadata?.parent_order_id ?? txData.metadata?.order_id ?? txData.metadata?.batch_order_id ?? "",
+      ).trim();
+      let orderId = rawMetaOrderId.replace(/-B\d+$/i, "").trim();
+      if (!orderId) {
+        const { data: existingTx } = await supabase
+          .from("paystack_transactions")
+          .select("order_id")
+          .eq("reference", reference)
+          .maybeSingle();
+        orderId = String(existingTx?.order_id ?? "").replace(/-B\d+$/i, "").trim();
+      }
+      if (!orderId) {
+        const { data: matchedByRef } = await supabase
+          .from("orders")
+          .select("order_id")
+          .eq("payment_reference", reference)
+          .maybeSingle();
+        orderId = String(matchedByRef?.order_id ?? "").trim();
+      }
       const purpose = String(txData.metadata?.purpose ?? "ORDER_CHECKOUT").toUpperCase();
       const channel = String(txData.channel ?? "paystack");
       const splitMode = String(txData.metadata?.split_mode ?? "STANDARD");

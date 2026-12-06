@@ -148,7 +148,9 @@ data class Product(
     val partnerCommissionPercent: Double = 0.0,
     val partnerBatchId: String = "",
     val isCatalogLocked: Boolean = false,
-    val variantPrices: List<ProductVariantPrice> = emptyList()
+    val variantPrices: List<ProductVariantPrice> = emptyList(),
+    val partnerIdentifierLabel: String = "",
+    val partnerIdentifierIcon: String = ""
 ) {
     val allImageUrls: List<String>
         get() = buildList {
@@ -374,7 +376,7 @@ enum class PaymentMethod(val title: String, val subtitle: String) {
     MONIEPOINT("Moniepoint MFB", "Fast transfer to Moniepoint Commercial Account"),
     PALMPAY("PalmPay Wallet", "Direct instant transfer to official ODIYA PalmPay Account"),
     POS_TRANSFER("POS Terminal Transfer", "Offline POS card swipe or terminal slip transfer"),
-    CASH_ON_DELIVERY("Payment on Delivery", "Pay cash or card when parcel arrives at your doorstep")
+    CASH_ON_DELIVERY("Payment on Delivery", "Pay at doorstep via Paystack one-time generated account (Dispatch rider confirms payment)")
 }
 
 enum class CreditVerificationStatus(val label: String) {

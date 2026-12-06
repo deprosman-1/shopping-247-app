@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Handshake
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -99,10 +102,12 @@ import com.example.CustomerAccountDestination
 import com.example.MainViewModel
 import com.example.data.model.OrderStatus
 import com.example.data.model.SavedAddress
-import com.example.ui.components.DualAxisScrollContainer
-import com.example.ui.components.ShareAppDialog
+import com.example.ui.components.ChangeDeliveryAndPickupStationDialog
 import com.example.ui.components.CustomerActivePickupBatchesSection
+import com.example.ui.components.DualAxisScrollContainer
+import com.example.ui.components.NearestPickupStationDropdown
 import com.example.ui.components.PickupStationConditionsAndReturnPolicyCard
+import com.example.ui.components.ShareAppDialog
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.SuccessGreen
@@ -132,6 +137,8 @@ fun AuthScreen(
     val promoCoupons by viewModel.promoCoupons.collectAsState()
     val loyaltyAccount by viewModel.loyaltyAccount.collectAsState()
     val savedAddresses by viewModel.savedAddresses.collectAsState()
+    val pickupStations by viewModel.pickupStations.collectAsState()
+    val selectedPickupStation by viewModel.selectedPickupStation.collectAsState()
     val isFollowingStore by viewModel.isFollowingStore.collectAsState()
     val userWallet by viewModel.userWallet.collectAsState()
     val walletNairaFormat = remember {
@@ -149,7 +156,9 @@ fun AuthScreen(
     var signUpPhone by remember { mutableStateOf("") }
     var signUpPassword by remember { mutableStateOf("") }
     var signUpAddress by remember { mutableStateOf("") }
+    var signUpPickupStation by remember(selectedPickupStation) { mutableStateOf(selectedPickupStation) }
     var showAddAddressDialog by remember { mutableStateOf(false) }
+    var showChangeLocationDialog by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
 
     val deliveredOrderedCount = remember(allOrders, allProducts) {
@@ -317,6 +326,47 @@ fun AuthScreen(
                                                 modifier = Modifier.testTag("auth_menu_credentials_address")
                                             )
                                         }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.Store,
+                                            contentDescription = "Nearest ODIYA Pickup Station",
+                                            tint = SuccessGreen,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Pickup Hub: ${selectedPickupStation.stationName} (${selectedPickupStation.state})",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SuccessGreen,
+                                            modifier = Modifier.testTag("auth_menu_credentials_pickup_station")
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    OutlinedButton(
+                                        onClick = { showChangeLocationDialog = true },
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentGold),
+                                        border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.7f)),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("auth_menu_change_delivery_pickup_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.EditLocationAlt,
+                                            contentDescription = "Change Delivery or Pickup Station",
+                                            tint = AccentGold,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Change Delivery / Pickup Station",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = AccentGold
+                                        )
                                     }
                                 }
                             }
@@ -547,6 +597,14 @@ fun AuthScreen(
                                                     }
                                                     Text("${addr.recipientName} • ${addr.phoneNumber}", fontSize = 11.sp)
                                                     Text("${addr.streetAddress} (${addr.stateZone})", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    if (addr.pickupStationName.isNotBlank()) {
+                                                        Text(
+                                                            text = "Pickup Hub: ${addr.pickupStationName} (${addr.pickupStationState})",
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = SuccessGreen
+                                                        )
+                                                    }
                                                 }
                                                 IconButton(onClick = { viewModel.deleteSavedAddress(addr.id) }) {
                                                     Icon(Icons.Default.Delete, contentDescription = "Delete Address", tint = Color(0xFFEF4444), modifier = Modifier.size(18.dp))
@@ -911,9 +969,17 @@ fun AuthScreen(
                                     value = signUpAddress,
                                     onValueChange = { signUpAddress = it },
                                     label = { Text("Delivery Address (Optional)") },
+                                    placeholder = { Text("Street number, Area, Landmark, City/State") },
                                     leadingIcon = { Icon(Icons.Default.Home, contentDescription = null) },
                                     minLines = 2,
                                     modifier = Modifier.fillMaxWidth().testTag("auth_signup_address_input")
+                                )
+                                NearestPickupStationDropdown(
+                                    stations = pickupStations,
+                                    selectedStation = signUpPickupStation,
+                                    onSelectStation = { signUpPickupStation = it },
+                                    label = "Nearest ODIYA Pickup Station",
+                                    dropdownTestTag = "auth_signup_pickup_station_dropdown"
                                 )
                                 Button(
                                     onClick = {
@@ -927,6 +993,7 @@ fun AuthScreen(
                                             phone = signUpPhone,
                                             address = signUpAddress,
                                             email = "",
+                                            preferredPickupStation = signUpPickupStation,
                                             onSuccess = {
                                                 Toast.makeText(context, "✅ Account Created!", Toast.LENGTH_LONG).show()
                                             },
@@ -980,10 +1047,11 @@ fun AuthScreen(
 
             if (showAddAddressDialog) {
                 var addrLabel by remember { mutableStateOf("Home") }
-                var addrRecipient by remember { mutableStateOf(currentCustomer?.fullName.orEmpty()) }
-                var addrPhone by remember { mutableStateOf(currentCustomer?.phoneNumber.orEmpty()) }
+                var addrRecipient by remember { mutableStateOf(currentCustomer?.fullName.orEmpty().ifBlank { savedDeliveryInfo.fullName }) }
+                var addrPhone by remember { mutableStateOf(currentCustomer?.phoneNumber.orEmpty().ifBlank { savedDeliveryInfo.phoneNumber }) }
                 var addrStreet by remember { mutableStateOf("") }
                 var addrZone by remember { mutableStateOf(DeliveryZoneHelper.zones[1].zoneName) }
+                var addrPickupStation by remember(selectedPickupStation) { mutableStateOf(selectedPickupStation) }
 
                 AlertDialog(
                     onDismissRequest = { showAddAddressDialog = false },
@@ -997,6 +1065,13 @@ fun AuthScreen(
                             OutlinedTextField(value = addrRecipient, onValueChange = { addrRecipient = it }, label = { Text("Recipient Name") }, singleLine = true)
                             OutlinedTextField(value = addrPhone, onValueChange = { addrPhone = it }, label = { Text("Phone Number") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
                             OutlinedTextField(value = addrStreet, onValueChange = { addrStreet = it }, label = { Text("Street / Area Address") }, minLines = 2)
+                            NearestPickupStationDropdown(
+                                stations = pickupStations,
+                                selectedStation = addrPickupStation,
+                                onSelectStation = { addrPickupStation = it },
+                                label = "Nearest ODIYA Pickup Station",
+                                dropdownTestTag = "add_address_pickup_station_dropdown"
+                            )
                             Text("Delivery Zone:", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 DeliveryZoneHelper.zones.forEach { z ->
@@ -1022,15 +1097,43 @@ fun AuthScreen(
                                     phoneNumber = addrPhone.trim(),
                                     streetAddress = addrStreet.trim(),
                                     stateZone = addrZone,
-                                    isDefault = savedAddresses.isEmpty()
+                                    isDefault = savedAddresses.isEmpty(),
+                                    pickupStationId = addrPickupStation.id,
+                                    pickupStationName = addrPickupStation.stationName,
+                                    pickupStationState = addrPickupStation.state
                                 )
                             )
                             showAddAddressDialog = false
-                            Toast.makeText(context, "Delivery address saved!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Delivery address & pickup station saved!", Toast.LENGTH_SHORT).show()
                         }) { Text("Save") }
                     },
                     dismissButton = {
                         TextButton(onClick = { showAddAddressDialog = false }) { Text("Cancel") }
+                    }
+                )
+            }
+
+            if (showChangeLocationDialog) {
+                val initName = currentCustomer?.fullName?.takeIf { it.isNotBlank() } ?: savedDeliveryInfo.fullName
+                val initPhone = currentCustomer?.phoneNumber?.takeIf { it.isNotBlank() } ?: savedDeliveryInfo.phoneNumber
+                val initAddr = currentCustomer?.deliveryAddress?.takeIf { it.isNotBlank() } ?: savedDeliveryInfo.deliveryAddress
+                ChangeDeliveryAndPickupStationDialog(
+                    initialFullName = initName,
+                    initialPhone = initPhone,
+                    initialAddress = initAddr,
+                    stations = pickupStations,
+                    initialStation = selectedPickupStation,
+                    onDismiss = { showChangeLocationDialog = false },
+                    onConfirmRelocation = { newName, newPhone, newAddress, newStation ->
+                        viewModel.updateDeliveryAddressAndPickupStationForRelocation(
+                            fullName = newName,
+                            phoneNumber = newPhone,
+                            newDeliveryAddress = newAddress,
+                            newPickupStation = newStation
+                        ) { ok, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            if (ok) showChangeLocationDialog = false
+                        }
                     }
                 )
             }

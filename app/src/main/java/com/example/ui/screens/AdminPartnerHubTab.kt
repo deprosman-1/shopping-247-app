@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -96,6 +97,7 @@ import com.example.MainViewModel
 import com.example.data.model.HostingPeriodUnit
 import com.example.data.model.PartnerAgreementStatus
 import com.example.data.model.PartnerFolderTransaction
+import com.example.data.model.PartnerMouFinancialAnalysis
 import com.example.data.model.PartnerOrganization
 import com.example.data.model.PartnerProductSubmission
 import com.example.data.model.PartnerSubmissionStatus
@@ -103,6 +105,7 @@ import com.example.data.model.PartnerTransactionType
 import com.example.data.model.PartnershipInterestStatus
 import com.example.data.model.ProductCategory
 import com.example.data.model.SalesReportPeriod
+import com.example.data.model.computePartnerMouProfitAnalysis
 import com.example.data.remote.PaystackGatewayService
 import com.example.ui.components.SignaturePadBox
 import com.example.ui.components.SignaturePreviewBox
@@ -136,6 +139,13 @@ fun AdminPartnerHubTab(
     val storeProfile by viewModel.storeProfile.collectAsState()
     val isSupabaseBusy by viewModel.isSupabaseBusy.collectAsState()
     val interestOffers by viewModel.partnershipInterestRequests.collectAsState()
+    val usdToNgnRate by viewModel.usdToNgnRate.collectAsState()
+    val usdRateSource by viewModel.usdRateSource.collectAsState()
+    val isFetchingUsdRate by viewModel.isFetchingUsdRate.collectAsState()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshUsdToNgnRateIfStale()
+    }
 
     var section by rememberSaveable { mutableIntStateOf(0) } // 0=MOU Agreements, 1=Staging & Batch Cloud, 2=Folders & Analytics
     var selectedFolderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -335,38 +345,59 @@ fun AdminPartnerHubTab(
                     }
                 }
                 AdminPartnerAgreementsSection(
-                partners = partners,
-                nairaFormat = nairaFormat,
-                onCounterSignAndFinalize = { partnerId, adminSigName, adminStrokes, comm, qty, unit, fee, dur, opayN, opayNm, monieN, monieNm ->
-                    viewModel.finalizePartnerAgreement(
-                        partnerId = partnerId,
-                        adminSignatoryName = adminSigName,
-                        adminStrokes = adminStrokes,
-                        commissionPercent = comm,
-                        agreedQtyPerPeriod = qty,
-                        periodUnit = unit,
-                        monthlyHostingPayment = fee,
-                        hostingDuration = dur,
-                        opayNumber = opayN,
-                        opayName = opayNm,
-                        moniepointNumber = monieN,
-                        moniepointName = monieNm
-                    ) { _, msg ->
-                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    partners = partners,
+                    nairaFormat = nairaFormat,
+                    usdToNgnRate = usdToNgnRate,
+                    usdRateSource = usdRateSource,
+                    isFetchingFx = isFetchingUsdRate,
+                    onRefreshFx = {
+                        viewModel.refreshUsdToNgnRate { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onCounterSignAndFinalize = { partnerId, adminSigName, adminStrokes, comm, qty, unit, fee, dur, opayN, opayNm, monieN, monieNm, idLabel, idIcon ->
+                        viewModel.finalizePartnerAgreement(
+                            partnerId = partnerId,
+                            adminSignatoryName = adminSigName,
+                            adminStrokes = adminStrokes,
+                            commissionPercent = comm,
+                            agreedQtyPerPeriod = qty,
+                            periodUnit = unit,
+                            monthlyHostingPayment = fee,
+                            hostingDuration = dur,
+                            opayNumber = opayN,
+                            opayName = opayNm,
+                            moniepointNumber = monieN,
+                            moniepointName = monieNm,
+                            partnerIdentifierLabel = idLabel,
+                            partnerIdentifierIcon = idIcon
+                        ) { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    onUpdateTerms = { partnerId, comm, qty, unit, fee, dur, opayN, opayNm, monieN, monieNm, idLabel, idIcon ->
+                        viewModel.updatePartnerEditableTerms(
+                            partnerId = partnerId,
+                            commissionPercent = comm,
+                            agreedQtyPerPeriod = qty,
+                            periodUnit = unit,
+                            monthlyHostingPayment = fee,
+                            hostingDuration = dur,
+                            opayNumber = opayN,
+                            opayName = opayNm,
+                            moniepointNumber = monieN,
+                            moniepointName = monieNm,
+                            partnerIdentifierLabel = idLabel,
+                            partnerIdentifierIcon = idIcon
+                        )
+                        Toast.makeText(context, "Partner MOU editable terms, identifier & accounts updated!", Toast.LENGTH_SHORT).show()
+                    },
+                    onShareMouPdf = { p -> PartnerDocumentExporter.sharePartnerMouPdf(context, p, storeProfile) },
+                    onSaveMouPdf = { p ->
+                        pendingMouForSave = p
+                        saveMouPdfLauncher.launch("${p.id}_Signed_MOU.pdf")
                     }
-                },
-                onUpdateTerms = { partnerId, comm, qty, unit, fee, dur, opayN, opayNm, monieN, monieNm ->
-                    viewModel.updatePartnerEditableTerms(
-                        partnerId, comm, qty, unit, fee, dur, opayN, opayNm, monieN, monieNm
-                    )
-                    Toast.makeText(context, "Partner MOU editable terms & payment accounts updated!", Toast.LENGTH_SHORT).show()
-                },
-                onShareMouPdf = { p -> PartnerDocumentExporter.sharePartnerMouPdf(context, p, storeProfile) },
-                onSaveMouPdf = { p ->
-                    pendingMouForSave = p
-                    saveMouPdfLauncher.launch("${p.id}_Signed_MOU.pdf")
-                }
-            )
+                )
             }
 
             1 -> AdminPartnerStagingBatchSection(
@@ -523,15 +554,258 @@ fun AdminPartnerHubTab(
 }
 
 @Composable
+private fun AdminPartnerMouFinancialAnalyzerCard(
+    nairaFormat: NumberFormat,
+    usdToNgnRate: Double,
+    usdRateSource: String,
+    isFetchingFx: Boolean,
+    onRefreshFx: () -> Unit,
+    hostingFeeInput: String,
+    onHostingFeeChange: (String) -> Unit,
+    commissionPctInput: String,
+    onCommissionPctChange: (String) -> Unit
+) {
+    var avgPriceInput by rememberSaveable { mutableStateOf("25000") }
+    var projectedUnitsInput by rememberSaveable { mutableStateOf("40") }
+    var staffCostInput by rememberSaveable { mutableStateOf("180000") }
+    var equipmentCostInput by rememberSaveable { mutableStateOf("45000") }
+    var otherCostInput by rememberSaveable { mutableStateOf("35000") }
+    var taxRateInput by rememberSaveable { mutableStateOf("7.5") }
+    var fxOverrideInput by remember(usdToNgnRate) { mutableStateOf(usdToNgnRate.toInt().toString()) }
+
+    val effectiveFx = fxOverrideInput.toDoubleOrNull()?.takeIf { it > 0.0 } ?: usdToNgnRate
+    val analysis: PartnerMouFinancialAnalysis = remember(
+        effectiveFx, projectedUnitsInput, avgPriceInput, hostingFeeInput, commissionPctInput,
+        staffCostInput, equipmentCostInput, otherCostInput, taxRateInput
+    ) {
+        computePartnerMouProfitAnalysis(
+            usdToNgnRate = effectiveFx,
+            projectedUnitsPerMonth = projectedUnitsInput.toIntOrNull() ?: 0,
+            averageUnitPriceNaira = avgPriceInput.toDoubleOrNull() ?: 0.0,
+            monthlyHostingFeeNaira = hostingFeeInput.toDoubleOrNull() ?: 0.0,
+            commissionPercent = commissionPctInput.toDoubleOrNull() ?: 0.0,
+            staffPaymentMonthlyNaira = staffCostInput.toDoubleOrNull() ?: 0.0,
+            equipmentMaintenanceMonthlyNaira = equipmentCostInput.toDoubleOrNull() ?: 0.0,
+            otherOperatingCostMonthlyNaira = otherCostInput.toDoubleOrNull() ?: 0.0,
+            taxRatePercent = taxRateInput.toDoubleOrNull() ?: 0.0
+        )
+    }
+
+    val usdFmt = remember {
+        NumberFormat.getCurrencyInstance(Locale.US).apply {
+            maximumFractionDigits = 2
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+        border = BorderStroke(1.4.dp, CyberCyan.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_mou_financial_analyzer_card")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "MOU Pricing, USD↔NGN FX & Tax Analyzer",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 14.sp,
+                        color = CyberCyan
+                    )
+                    Text(
+                        text = "Rate: $1 = ₦${effectiveFx.toInt()} ($usdRateSource)",
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    enabled = !isFetchingFx,
+                    onClick = onRefreshFx,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_mou_refresh_fx_button")
+                ) {
+                    if (isFetchingFx) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh FX", modifier = Modifier.size(15.dp), tint = CyberCyan)
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Live FX", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = hostingFeeInput,
+                    onValueChange = { onHostingFeeChange(it.filter { c -> c.isDigit() || c == '.' }) },
+                    label = { Text("Hosting Fee (₦/mo)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("analyzer_hosting_fee_input")
+                )
+                OutlinedTextField(
+                    value = commissionPctInput,
+                    onValueChange = { onCommissionPctChange(it.filter { c -> c.isDigit() || c == '.' }) },
+                    label = { Text("Commission % / Sale") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("analyzer_commission_pct_input")
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = avgPriceInput,
+                    onValueChange = { avgPriceInput = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("Avg Product Price (₦)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("analyzer_avg_price_input")
+                )
+                OutlinedTextField(
+                    value = projectedUnitsInput,
+                    onValueChange = { projectedUnitsInput = it.filter { c -> c.isDigit() } },
+                    label = { Text("Est. Units / Mo") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("analyzer_units_input")
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = staffCostInput,
+                    onValueChange = { staffCostInput = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("Staff Pay (₦/mo)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("analyzer_staff_cost_input")
+                )
+                OutlinedTextField(
+                    value = equipmentCostInput,
+                    onValueChange = { equipmentCostInput = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("Equipment Cost (₦/mo)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("analyzer_equipment_cost_input")
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = otherCostInput,
+                    onValueChange = { otherCostInput = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("Other Running (₦/mo)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("analyzer_other_cost_input")
+                )
+                OutlinedTextField(
+                    value = taxRateInput,
+                    onValueChange = { taxRateInput = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("Tax Rate (%)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(0.75f).testTag("analyzer_tax_rate_input")
+                )
+                OutlinedTextField(
+                    value = fxOverrideInput,
+                    onValueChange = { fxOverrideInput = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("$1 = ₦") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(0.75f).testTag("analyzer_fx_rate_input")
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, if (analysis.isProfitable) SuccessGreen.copy(alpha = 0.6f) else Color(0xFFEF4444).copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_mou_profit_summary_box")
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Commission Cut (${analysis.commissionPercent}%)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(nairaFormat.format(analysis.commissionRevenueNaira), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Hosting Fee (${usdFmt.format(analysis.monthlyHostingFeeUsd)})", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(nairaFormat.format(analysis.monthlyHostingFeeNaira), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Total Revenue (NGN / USD)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${nairaFormat.format(analysis.totalMonthlyRevenueNaira)} (${usdFmt.format(analysis.totalMonthlyRevenueUsd)})", fontSize = 11.5.sp, fontWeight = FontWeight.Black, color = CyberCyan)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Total Running Costs (Staff+Equip+Other)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("-${nairaFormat.format(analysis.totalRunningCostNaira)} (${usdFmt.format(analysis.totalRunningCostUsd)})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Pre-Tax Profit", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(nairaFormat.format(analysis.preTaxNetProfitNaira), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Tax Payable (${analysis.taxRatePercent}%)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("-${nairaFormat.format(analysis.taxAmountNaira)} (${usdFmt.format(analysis.taxAmountUsd)})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = AccentGold)
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Post-Tax Net Profit", fontSize = 12.sp, fontWeight = FontWeight.Black)
+                        Text(
+                            text = "${nairaFormat.format(analysis.postTaxNetProfitNaira)} (${usdFmt.format(analysis.postTaxNetProfitUsd)})",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (analysis.isProfitable) SuccessGreen else Color(0xFFEF4444)
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        val breakEvenText = if (analysis.breakEvenUnitsNeeded == Int.MAX_VALUE) "N/A (Set >0%)" else "${analysis.breakEvenUnitsNeeded} units/mo"
+                        Text("Net Margin: ${String.format(Locale.US, "%.1f", analysis.netProfitMarginPercent)}%", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = AccentGold)
+                        Text("Break-even: $breakEvenText", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AdminPartnerAgreementsSection(
     partners: List<PartnerOrganization>,
     nairaFormat: NumberFormat,
-    onCounterSignAndFinalize: (String, String, String, Double, Int, HostingPeriodUnit, Double, String, String, String, String, String) -> Unit,
-    onUpdateTerms: (String, Double, Int, HostingPeriodUnit, Double, String, String, String, String, String) -> Unit,
+    usdToNgnRate: Double,
+    usdRateSource: String,
+    isFetchingFx: Boolean,
+    onRefreshFx: () -> Unit,
+    onCounterSignAndFinalize: (String, String, String, Double, Int, HostingPeriodUnit, Double, String, String, String, String, String, String, String) -> Unit,
+    onUpdateTerms: (String, Double, Int, HostingPeriodUnit, Double, String, String, String, String, String, String, String) -> Unit,
     onShareMouPdf: (PartnerOrganization) -> Unit,
     onSaveMouPdf: (PartnerOrganization) -> Unit
 ) {
     val context = LocalContext.current
+    var modelHostingFee by rememberSaveable { mutableStateOf("25000") }
+    var modelCommissionPct by rememberSaveable { mutableStateOf("12.0") }
+
+    AdminPartnerMouFinancialAnalyzerCard(
+        nairaFormat = nairaFormat,
+        usdToNgnRate = usdToNgnRate,
+        usdRateSource = usdRateSource,
+        isFetchingFx = isFetchingFx,
+        onRefreshFx = onRefreshFx,
+        hostingFeeInput = modelHostingFee,
+        onHostingFeeChange = { modelHostingFee = it },
+        commissionPctInput = modelCommissionPct,
+        onCommissionPctChange = { modelCommissionPct = it }
+    )
+
     if (partners.isEmpty()) {
         Card(
             shape = RoundedCornerShape(16.dp),
@@ -584,6 +858,8 @@ private fun AdminPartnerAgreementsSection(
         var editOpayName by remember(partner.id, partner.opayAccountName) { mutableStateOf(partner.opayAccountName) }
         var editMonieNum by remember(partner.id, partner.moniepointAccountNumber) { mutableStateOf(partner.moniepointAccountNumber) }
         var editMonieName by remember(partner.id, partner.moniepointAccountName) { mutableStateOf(partner.moniepointAccountName) }
+        var editIdentifierLabel by remember(partner.id, partner.partnerIdentifierLabel) { mutableStateOf(partner.partnerIdentifierLabel) }
+        var editIdentifierIcon by remember(partner.id, partner.partnerIdentifierIcon) { mutableStateOf(partner.partnerIdentifierIcon.ifBlank { "🏷️" }) }
         var adminSignatoryName by remember(partner.id) { mutableStateOf(partner.adminCounterSignatureName.ifBlank { "ODIYA Management" }) }
         var adminSigStrokes by remember(partner.id) { mutableStateOf(partner.adminCounterSignatureStrokes) }
 
@@ -610,9 +886,13 @@ private fun AdminPartnerAgreementsSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(partner.businessName, fontWeight = FontWeight.Black, fontSize = 15.sp)
                         Text(
-                            "${partner.id} • Owner: ${partner.ownerName} (${partner.ownerPhone})",
+                            text = "${partner.partnerIdentifierIcon.ifBlank { "🏷️" }} ${partner.businessName}",
+                            fontWeight = FontWeight.Black,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            "${partner.partnerIdentifierLabel.ifBlank { partner.id }} • Owner: ${partner.ownerName} (${partner.ownerPhone})",
                             fontSize = 11.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -758,6 +1038,66 @@ private fun AdminPartnerAgreementsSection(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
+                            value = editIdentifierLabel,
+                            onValueChange = { editIdentifierLabel = it },
+                            label = { Text("Partner Catalog Identifier") },
+                            placeholder = { Text("e.g. PTR-01") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = editIdentifierIcon,
+                            onValueChange = { editIdentifierIcon = it.take(4) },
+                            label = { Text("Badge Icon") },
+                            singleLine = true,
+                            modifier = Modifier.width(88.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("🏷️", "⭐", "💎", "🛍️", "👑", "🔥", "✅", "🚀").forEach { iconOpt ->
+                            FilterChip(
+                                selected = editIdentifierIcon == iconOpt,
+                                onClick = { editIdentifierIcon = iconOpt },
+                                label = { Text(iconOpt, fontSize = 13.sp) }
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = editIdentifierLabel,
+                            onValueChange = { editIdentifierLabel = it },
+                            label = { Text("Partner Catalog Identifier") },
+                            placeholder = { Text("e.g. PTR-01") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = editIdentifierIcon,
+                            onValueChange = { editIdentifierIcon = it.take(4) },
+                            label = { Text("Badge Icon") },
+                            singleLine = true,
+                            modifier = Modifier.width(88.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("🏷️", "⭐", "💎", "🛍️", "👑", "🔥", "✅", "🚀").forEach { iconOpt ->
+                            FilterChip(
+                                selected = editIdentifierIcon == iconOpt,
+                                onClick = { editIdentifierIcon = iconOpt },
+                                label = { Text(iconOpt, fontSize = 13.sp) }
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
                             value = editOpayNum,
                             onValueChange = { editOpayNum = it.filter { c -> c.isDigit() } },
                             label = { Text("Folder OPay No.") },
@@ -787,6 +1127,32 @@ private fun AdminPartnerAgreementsSection(
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            editMonthlyPay = modelHostingFee.ifBlank { editMonthlyPay }
+                            editCommission = modelCommissionPct.ifBlank { editCommission }
+                            Toast.makeText(context, "Applied Analyzer rates (₦$editMonthlyPay/mo • $editCommission%).", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Default.Analytics, contentDescription = null, modifier = Modifier.size(16.dp), tint = CyberCyan)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Apply Financial Analyzer Rates (₦$modelHostingFee • $modelCommissionPct%)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            editMonthlyPay = modelHostingFee.ifBlank { editMonthlyPay }
+                            editCommission = modelCommissionPct.ifBlank { editCommission }
+                            Toast.makeText(context, "Applied Analyzer rates (₦$editMonthlyPay/mo • $editCommission%).", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Default.Analytics, contentDescription = null, modifier = Modifier.size(16.dp), tint = CyberCyan)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Apply Financial Analyzer Rates (₦$modelHostingFee • $modelCommissionPct%)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
                     }
 
                     SignaturePreviewBox(
@@ -865,7 +1231,9 @@ private fun AdminPartnerAgreementsSection(
                                     editOpayNum,
                                     editOpayName,
                                     editMonieNum,
-                                    editMonieName
+                                    editMonieName,
+                                    editIdentifierLabel,
+                                    editIdentifierIcon
                                 )
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color.Black),
@@ -930,7 +1298,9 @@ private fun AdminPartnerAgreementsSection(
                                         editOpayNum,
                                         editOpayName,
                                         editMonieNum,
-                                        editMonieName
+                                        editMonieName,
+                                        editIdentifierLabel,
+                                        editIdentifierIcon
                                     )
                                     showCounterSignPad = false
                                     Toast.makeText(context, "✅ Admin MOU Counter-Signature saved!", Toast.LENGTH_SHORT).show()
@@ -956,7 +1326,9 @@ private fun AdminPartnerAgreementsSection(
                                     editOpayNum,
                                     editOpayName,
                                     editMonieNum,
-                                    editMonieName
+                                    editMonieName,
+                                    editIdentifierLabel,
+                                    editIdentifierIcon
                                 )
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -1126,7 +1498,7 @@ private fun AdminPartnerStagingBatchSection(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                "ODIYA Fee: ${sub.commissionPercent}% • Batch: ${sub.batchNumber}",
+                                "ODIYA Fee: ${sub.commissionPercent}% • Batch: ${sub.batchNumber} • ${sub.partnerIdentifierIcon.ifBlank { "🏷️" }} ${sub.partnerIdentifierLabel.ifBlank { sub.partnerName.take(10) }}",
                                 fontSize = 11.sp,
                                 color = CyberCyan,
                                 fontWeight = FontWeight.Bold
@@ -1328,7 +1700,26 @@ private fun AdminPartnerFolderListSection(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(folder.businessName, fontWeight = FontWeight.Black, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false))
+                        Text(
+                            text = "${folder.partnerIdentifierIcon.ifBlank { "🏷️" }} ${folder.businessName}",
+                            fontWeight = FontWeight.Black,
+                            fontSize = 15.sp,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (folder.partnerIdentifierLabel.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = AccentGold.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = folder.partnerIdentifierLabel,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = AccentGold,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         if (folder.status == PartnerAgreementStatus.TERMINATED) {
                             Text("TERMINATED", fontSize = 9.sp, fontWeight = FontWeight.Black, color = Color(0xFFEF4444))
                         } else if (folder.isCatalogLocked) {

@@ -89,6 +89,7 @@ private enum class AdminEscrowFilter(val label: String) {
 fun AdminEscrowLedgerSection(
     viewModel: MainViewModel,
     orders: List<Order>,
+    onRequestFullScreen: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -179,18 +180,20 @@ fun AdminEscrowLedgerSection(
         }
     }
 
-    Column(
+    LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp)
             .testTag("admin_escrow_ledger_section"),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        item(key = "escrow_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "ODIYA Escrow Ledger",
@@ -199,7 +202,7 @@ fun AdminEscrowLedgerSection(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Monitor held buyer funds, 24-hour (1-day) auto-release windows & wallet refunds",
+                    text = "Monitor held buyer funds, 24-hour prepaid & 1-hour POD home-inspection escrow windows, and wallet refunds",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -229,10 +232,12 @@ fun AdminEscrowLedgerSection(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Sync Escrow", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = CyberCyan)
             }
+            }
         }
 
         // Hero Financial Summary Card
-        Card(
+        item(key = "escrow_summary") {
+            Card(
             shape = RoundedCornerShape(18.dp),
             border = BorderStroke(1.2.dp, PaystackTeal.copy(alpha = 0.55f)),
             colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -321,64 +326,73 @@ fun AdminEscrowLedgerSection(
                 }
             }
         }
+        }
 
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            label = { Text("Search Order ID, Customer, Phone, Ref or Partner") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotBlank()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Default.Close, contentDescription = "Clear Search")
+        item(key = "escrow_search") {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                label = { Text("Search Order ID, Customer, Phone, Ref or Partner") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotBlank()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear Search")
+                        }
                     }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("admin_escrow_search_input")
-        )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_escrow_search_input")
+            )
+        }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AdminEscrowFilter.entries.forEach { filter ->
-                val count = when (filter) {
-                    AdminEscrowFilter.ALL -> combinedEntries.size
-                    AdminEscrowFilter.HELD -> heldEntries.size
-                    AdminEscrowFilter.RELEASED -> releasedEntries.size
-                    AdminEscrowFilter.REFUNDED -> refundedEntries.size
-                    AdminEscrowFilter.DISPUTED -> disputedEntries.size
+        item(key = "escrow_filters") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AdminEscrowFilter.entries.forEach { filter ->
+                    val count = when (filter) {
+                        AdminEscrowFilter.ALL -> combinedEntries.size
+                        AdminEscrowFilter.HELD -> heldEntries.size
+                        AdminEscrowFilter.RELEASED -> releasedEntries.size
+                        AdminEscrowFilter.REFUNDED -> refundedEntries.size
+                        AdminEscrowFilter.DISPUTED -> disputedEntries.size
+                    }
+                    val isSelected = selectedFilter == filter
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            selectedFilter = filter
+                            onRequestFullScreen()
+                        },
+                        label = {
+                            Text(
+                                text = "${filter.label} ($count)",
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.Black else FontWeight.Medium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = AccentGold.copy(alpha = 0.22f),
+                            selectedLabelColor = AccentGold
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_escrow_filter_${filter.name.lowercase()}")
+                    )
                 }
-                val isSelected = selectedFilter == filter
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { selectedFilter = filter },
-                    label = {
-                        Text(
-                            text = "${filter.label} ($count)",
-                            fontSize = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.Black else FontWeight.Medium
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = AccentGold.copy(alpha = 0.22f),
-                        selectedLabelColor = AccentGold
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 40.dp)
-                        .testTag("admin_escrow_filter_${filter.name.lowercase()}")
-                )
             }
         }
 
         if (filteredEntries.isEmpty()) {
-            Card(
+            item(key = "escrow_empty") {
+                Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
@@ -415,16 +429,9 @@ fun AdminEscrowLedgerSection(
                     )
                 }
             }
+            }
         } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .testTag("admin_escrow_ledger_list"),
-                contentPadding = PaddingValues(bottom = 84.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(filteredEntries, key = { it.orderId }) { entry ->
+            items(filteredEntries, key = { it.orderId }) { entry ->
                     val matchingOrder = ordersById[entry.orderId]
                     val statusColor = when (entry.status) {
                         EscrowStatus.HELD, EscrowStatus.DELIVERY_CONFIRMED -> AccentGold
@@ -626,7 +633,6 @@ fun AdminEscrowLedgerSection(
                 }
             }
         }
-    }
 
     releaseTarget?.let { target ->
         var noteInput by remember(target.orderId) {

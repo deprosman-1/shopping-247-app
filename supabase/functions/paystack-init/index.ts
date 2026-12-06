@@ -80,7 +80,11 @@ Deno.serve(async (req: Request) => {
       const expiresAtIso = String(
         body.account_expires_at ?? new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
       ).trim();
-      const batchOrderId = String(body.batch_order_id ?? orderId ?? reference).trim();
+      const rawBatchOrOrder = String(body.batch_order_id ?? orderId ?? reference).trim();
+      const rawParent = String(body.parent_order_id ?? orderId ?? rawBatchOrOrder).trim();
+      const parentOrderId = rawParent.replace(/-B\d+$/i, "") || rawParent;
+      const batchOrderId = rawBatchOrOrder;
+      const dvaPurpose = String(body.purpose ?? metadata.purpose ?? "PICKUP_STATION_ONE_TIME_ACCOUNT").trim().toUpperCase();
       const chargePayload: Record<string, unknown> = {
         email,
         amount: amountKobo,
@@ -91,11 +95,14 @@ Deno.serve(async (req: Request) => {
         },
         metadata: {
           ...metadata,
-          order_id: orderId,
+          order_id: parentOrderId || batchOrderId,
+          parent_order_id: parentOrderId,
           batch_order_id: batchOrderId,
-          purpose: "PICKUP_STATION_ONE_TIME_ACCOUNT",
+          purpose: dvaPurpose,
+          payment_mode: "BANK_TRANSFER_ONE_TIME",
           customer_name: String(metadata.customer_name ?? body.customer_name ?? ""),
           customer_phone: String(metadata.customer_phone ?? body.customer_phone ?? ""),
+          customer_email: email,
           store_brand: "Odiya",
         },
       };
@@ -112,31 +119,50 @@ Deno.serve(async (req: Request) => {
       const d = chargeJson?.data ?? {};
       const acctNum = String(d.account_number ?? d.bank_transfer?.account_number ?? "").trim();
       const bankName = String(d.bank?.name ?? d.bank_name ?? "Paystack Titan / Wema").trim();
-      const acctName = String(d.account_name ?? `ODIYA PICKUP (${batchOrderId})`).trim();
+      const acctName = String(d.account_name ?? `ODIYA (${batchOrderId || parentOrderId})`).trim();
       const returnedRef = String(d.reference ?? reference ?? "").trim();
       const returnedExpires = String(d.account_expires_at ?? expiresAtIso).trim();
+      const dvaReady = Boolean(chargeRes.ok && chargeJson?.status && acctNum);
 
       const supabaseUrl = Deno.env.get("SUPABASE_URL");
       const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-      if (chargeRes.ok && chargeJson?.status && returnedRef && supabaseUrl && serviceRoleKey) {
+      if (returnedRef && supabaseUrl && serviceRoleKey) {
         try {
           const supabase = createClient(supabaseUrl, serviceRoleKey);
-          await supabase.from("paystack_transactions").upsert(
+          const coreDvaRow = {
+            reference: returnedRef,
+            order_id: parentOrderId || batchOrderId || returnedRef,
+            customer_phone: String(metadata.customer_phone ?? body.customer_phone ?? ""),
+            customer_name: String(metadata.customer_name ?? body.customer_name ?? ""),
+            amount_kobo: amountKobo,
+            amount_naira: amountKobo / 100,
+            currency: "NGN",
+            channel: "bank_transfer",
+            status: dvaReady ? "pending_transfer" : "dva_error",
+            verified_by: dvaReady ? "paystack_charge_dva_edge" : "paystack_charge_dva_failed",
+          };
+          const { error: dvaUpsertErr } = await supabase.from("paystack_transactions").upsert(
             {
-              reference: returnedRef,
-              order_id: batchOrderId || orderId || returnedRef,
-              customer_phone: String(metadata.customer_phone ?? body.customer_phone ?? ""),
-              customer_name: String(metadata.customer_name ?? body.customer_name ?? ""),
-              amount_kobo: amountKobo,
-              amount_naira: amountKobo / 100,
-              currency: "NGN",
-              status: "pending_transfer",
-              payment_mode: "BANK_TRANSFER_ONE_TIME",
+              ...coreDvaRow,
               customer_email: email,
-              verified_by: "paystack_charge_dva_edge",
+              payment_mode: "BANK_TRANSFER_ONE_TIME",
+              partner_id: String(body.partner_id ?? metadata.partner_id ?? ""),
+              partner_name: String(body.partner_name ?? metadata.partner_name ?? ""),
             },
             { onConflict: "reference" },
           );
+          if (dvaUpsertErr) {
+            await supabase.from("paystack_transactions").upsert(coreDvaRow, { onConflict: "reference" });
+          }
+          if (dvaReady && parentOrderId) {
+            await supabase
+              .from("orders")
+              .update({
+                payment_reference: returnedRef,
+                payment_status: "pending_transfer",
+              })
+              .eq("order_id", parentOrderId);
+          }
         } catch (dbErr) {
           console.warn("Non-fatal one-time account log error:", dbErr);
         }

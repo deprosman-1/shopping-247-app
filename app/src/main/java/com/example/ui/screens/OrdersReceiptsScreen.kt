@@ -110,11 +110,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
+import com.example.data.model.Product
 import com.example.data.model.ReturnRefundRequest
 import com.example.data.model.ReturnRefundStatus
+import com.example.data.remote.PaystackOneTimeAccountResult
 import com.example.ui.components.CancelOrderConfirmDialog
 import com.example.ui.components.CustomerPreOrdersList
 import com.example.ui.components.DualAxisScrollContainer
+import com.example.ui.components.OrderOneHourActionWindowCard
+import com.example.ui.components.OrderPodPaystackAccountCard
 import com.example.ui.components.OrderProgressStepper
 import com.example.ui.components.PreOrderRequestCard
 import com.example.ui.components.PreOrderRequestDialog
@@ -134,6 +138,8 @@ fun OrdersReceiptsScreen(
     val storeProfile by viewModel.storeProfile.collectAsState()
     val returnRequests by viewModel.returnRequests.collectAsState()
     val isWideDualAxisMode by viewModel.isWideDualAxisMode.collectAsState()
+    val catalogProducts by viewModel.allProducts.collectAsState()
+    val podGeneratedAccounts by viewModel.podGeneratedAccounts.collectAsState()
     var showPreOrderDialog by remember { mutableStateOf(false) }
     var cancellingOrder by remember { mutableStateOf<Order?>(null) }
     var returningOrder by remember { mutableStateOf<Order?>(null) }
@@ -600,6 +606,32 @@ fun OrdersReceiptsScreen(
                                 viewModel.confirmOrderDeliveryAndReleaseEscrow(order.orderId) { _, msg ->
                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
+                            },
+                            catalogProducts = catalogProducts,
+                            podAccount = podGeneratedAccounts[order.orderId],
+                            onSubstituteOrder = { prod, note ->
+                                viewModel.substituteOrModifyOrderWithinOneHour(
+                                    orderId = order.orderId,
+                                    substituteProduct = prod,
+                                    note = note
+                                ) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                            },
+                            onEditOrderDetails = { addr, note ->
+                                viewModel.substituteOrModifyOrderWithinOneHour(
+                                    orderId = order.orderId,
+                                    deliveryAddressOverride = addr,
+                                    note = note
+                                ) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                            },
+                            onQuickCancelOrder = { reason ->
+                                viewModel.cancelCustomerOrder(order.orderId, reason) { _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            onGeneratePodAccount = {
+                                viewModel.generatePaystackOneTimeAccountForOrder(order.orderId) { _, msg, _ ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
                             }
                         )
                     }
@@ -655,7 +687,13 @@ private fun OrderReceiptCard(
     onCancelOrder: () -> Unit = {},
     onRequestReturn: () -> Unit = {},
     onRateOrder: () -> Unit = {},
-    onConfirmDeliveryEscrow: () -> Unit = {}
+    onConfirmDeliveryEscrow: () -> Unit = {},
+    catalogProducts: List<Product> = emptyList(),
+    podAccount: PaystackOneTimeAccountResult? = null,
+    onSubstituteOrder: (Product, String) -> Unit = { _, _ -> },
+    onEditOrderDetails: (String, String) -> Unit = { _, _ -> },
+    onQuickCancelOrder: (String) -> Unit = {},
+    onGeneratePodAccount: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val parsedSlip = remember(order.itemsSummary, order.deliveryAddress) {
@@ -886,6 +924,22 @@ private fun OrderReceiptCard(
             OrderProgressStepper(
                 status = order.status,
                 creditVerificationStatus = order.creditVerificationStatus
+            )
+            if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OrderPodPaystackAccountCard(
+                    order = order,
+                    generatedAccount = podAccount,
+                    onGenerateOneTimeAccount = onGeneratePodAccount
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OrderOneHourActionWindowCard(
+                order = order,
+                catalogProducts = catalogProducts,
+                onSubstituteOrder = onSubstituteOrder,
+                onEditOrderDetails = onEditOrderDetails,
+                onCancelOrder = onQuickCancelOrder
             )
             Spacer(modifier = Modifier.height(10.dp))
 

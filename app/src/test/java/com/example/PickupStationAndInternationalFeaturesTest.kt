@@ -9,6 +9,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.DeprosDatabase
@@ -18,7 +20,9 @@ import com.example.data.model.OrderPickupBatch
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PickupMilestoneStage
+import com.example.data.model.PickupStation
 import com.example.data.model.PickupStationPolicy
+import com.example.ui.components.ChangeDeliveryAndPickupStationDialog
 import com.example.ui.components.CustomerPreOrdersList
 import com.example.ui.components.PickupStationConditionsAndReturnPolicyCard
 import com.example.ui.screens.HomeScreen
@@ -374,5 +378,107 @@ class PickupStationAndInternationalFeaturesTest {
         composeRule.onNodeWithTag("customer_supabase_push_status_banner").assertIsDisplayed()
         composeRule.onNodeWithTag("customer_sync_supabase_push_button").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("Supabase", substring = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun signupPickupStationSelection_andRelocationUpdatesAddressZoneAndPersistsAcrossSignIn() {
+        val abujaStation = DeliveryZoneHelper.defaultPickupStations.first { it.id == "stn_abuja_wuse" }
+        val enuguStation = DeliveryZoneHelper.defaultPickupStations.first { it.id == "stn_enugu_ind" }
+        val lagosIkejaStation = DeliveryZoneHelper.defaultPickupStations.first { it.id == "stn_lagos_ikeja" }
+
+        var signedUp = false
+        var signUpErr = ""
+        viewModel.signUp(
+            name = "Amaka Okafor",
+            pass = "OdiyaPass123",
+            phone = "08031234567",
+            address = "24 Aminu Kano Crescent, Wuse II, Abuja",
+            preferredPickupStation = abujaStation,
+            onSuccess = { signedUp = true },
+            onError = { signUpErr = it }
+        )
+        pumpLooper()
+
+        assertTrue("Expected signup to succeed, got: $signUpErr", signedUp)
+        assertEquals("stn_abuja_wuse", viewModel.selectedPickupStation.value.id)
+        assertEquals("zone_abuja", viewModel.selectedDeliveryZone.value.id)
+        val initialDefaultAddr = viewModel.savedAddresses.value.firstOrNull { it.isDefault }
+        assertEquals("stn_abuja_wuse", initialDefaultAddr?.pickupStationId)
+        assertEquals("24 Aminu Kano Crescent, Wuse II, Abuja", initialDefaultAddr?.streetAddress)
+
+        // Relocate to Enugu and update delivery address + pickup station
+        var relocated = false
+        var relocateMsg = ""
+        viewModel.updateDeliveryAddressAndPickupStationForRelocation(
+            newDeliveryAddress = "10 Okpara Avenue, Independence Layout, Enugu",
+            newPickupStation = enuguStation
+        ) { ok, msg ->
+            relocated = ok
+            relocateMsg = msg
+        }
+        pumpLooper()
+
+        assertTrue("Relocation should succeed: $relocateMsg", relocated)
+        assertEquals("10 Okpara Avenue, Independence Layout, Enugu", viewModel.currentCustomer.value?.deliveryAddress)
+        assertEquals("10 Okpara Avenue, Independence Layout, Enugu", viewModel.savedDeliveryInfo.value.deliveryAddress)
+        assertEquals("stn_enugu_ind", viewModel.selectedPickupStation.value.id)
+        assertEquals("zone_south_east_south", viewModel.selectedDeliveryZone.value.id)
+        val relocatedDefaultAddr = viewModel.savedAddresses.value.firstOrNull { it.isDefault }
+        assertEquals("stn_enugu_ind", relocatedDefaultAddr?.pickupStationId)
+        assertEquals("Enugu", relocatedDefaultAddr?.pickupStationState)
+
+        // Sign out, switch active guest station, then sign back in and confirm relocated station restores
+        viewModel.signOut()
+        viewModel.selectPickupStation(lagosIkejaStation)
+        assertEquals("stn_lagos_ikeja", viewModel.selectedPickupStation.value.id)
+
+        var signedBackIn = false
+        viewModel.signIn(
+            phoneOrEmail = "08031234567",
+            pass = "OdiyaPass123",
+            onSuccess = { signedBackIn = true },
+            onError = {}
+        )
+        pumpLooper()
+
+        assertTrue("Expected customer signIn to succeed", signedBackIn)
+        assertEquals("stn_enugu_ind", viewModel.selectedPickupStation.value.id)
+    }
+
+    @Test
+    fun pickupStationDropdown_andChangeLocationDialog_allowSelectingStationAndSavingRelocation() {
+        val abujaStation = DeliveryZoneHelper.defaultPickupStations.first { it.id == "stn_abuja_wuse" }
+        var capturedAddress = ""
+        var capturedStation: PickupStation? = null
+
+        composeRule.setContent {
+            ChangeDeliveryAndPickupStationDialog(
+                initialFullName = "Amaka Okafor",
+                initialPhone = "08031234567",
+                initialAddress = "24 Wuse II, Abuja",
+                stations = DeliveryZoneHelper.defaultPickupStations,
+                initialStation = abujaStation,
+                onDismiss = {},
+                onConfirmRelocation = { _, _, newAddress, newStation ->
+                    capturedAddress = newAddress
+                    capturedStation = newStation
+                }
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("relocation_delivery_pickup_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("relocation_address_input").performTextReplacement("55 Okpara Avenue, Enugu")
+        composeRule.onNodeWithTag("relocation_pickup_station_dropdown").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("relocation_pickup_station_dropdown_item_stn_enugu_ind").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("confirm_relocation_save_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("55 Okpara Avenue, Enugu", capturedAddress)
+        assertEquals("stn_enugu_ind", capturedStation?.id)
     }
 }
