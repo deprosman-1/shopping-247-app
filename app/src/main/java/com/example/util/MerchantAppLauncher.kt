@@ -115,6 +115,31 @@ object MerchantAppLauncher {
         return null
     }
 
+    fun sanitizeAccountNumberForClipboard(rawAccountNumber: String): String {
+        val trimmed = rawAccountNumber.trim()
+        if (trimmed.isBlank()) return ""
+        val compact = trimmed.replace(Regex("""[\s\-]"""), "")
+        val standaloneTenDigit = Regex("""(?<!\d)(\d{10})(?!\d)""").find(compact)?.groupValues?.getOrNull(1)
+        val candidate = when {
+            standaloneTenDigit != null -> standaloneTenDigit
+            trimmed.all { it.isDigit() || it.isWhitespace() || it == '-' } -> {
+                val digitsOnly = trimmed.filter { it.isDigit() }
+                if (digitsOnly.length in 10..11) digitsOnly else ""
+            }
+            else -> ""
+        }
+        if (candidate.isBlank() || candidate.all { it == '0' }) return ""
+        return candidate
+    }
+
+    fun isValidTransferAccountNumber(rawAccountNumber: String): Boolean =
+        sanitizeAccountNumberForClipboard(rawAccountNumber).isNotBlank()
+
+    fun isSandboxPlaceholderAccount(rawAccountNumber: String): Boolean {
+        val digitsOnly = rawAccountNumber.filter { it.isDigit() }
+        return digitsOnly.length >= 10 && digitsOnly.all { it == '0' }
+    }
+
     fun copyAmountToClipboard(
         context: Context,
         plainAmount: String
@@ -134,7 +159,7 @@ object MerchantAppLauncher {
         accountNumber: String,
         plainAmount: String = ""
     ): Boolean {
-        val cleanAccount = accountNumber.replace(" ", "").trim()
+        val cleanAccount = sanitizeAccountNumberForClipboard(accountNumber)
         if (cleanAccount.isBlank()) return false
         return runCatching {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -142,7 +167,8 @@ object MerchantAppLauncher {
             // Issue two distinct setPrimaryClip calls so Android keyboard clipboard trays
             // (Gboard / Samsung / SwiftKey) record BOTH the payable amount in figures AND
             // the Shoppapp account number as separate pasteable clipboard tiles instead of
-            // dropping getItemAt(1).
+            // dropping getItemAt(1). Keeping cleanAccount last ensures standard Paste inserts
+            // ONLY pure digits into the recipient account field.
             if (plainAmount.isNotBlank()) {
                 cm.setPrimaryClip(ClipData.newPlainText("Shoppapp Payable Amount", plainAmount.trim()))
             }
@@ -250,18 +276,31 @@ object MerchantAppLauncher {
         storeName: String,
         payableAmount: Double
     ): MerchantLaunchResult {
+        val cleanAccount = sanitizeAccountNumberForClipboard(accountNumber)
+        val installedPkg = findInstalledMerchantPackage(context, method)
+        if (cleanAccount.isBlank()) {
+            return MerchantLaunchResult(
+                launchedInstalledApp = false,
+                installedPackageName = installedPkg,
+                playStoreUrl = getGooglePlayStoreUrl(method),
+                clipboardSet = false,
+                embeddedAccountNumber = "",
+                embeddedFormattedAmount = "",
+                embeddedPlainAmount = "",
+                pipEntered = false
+            )
+        }
         val naira = NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
             maximumFractionDigits = 2
         }
         val formattedAmt = naira.format(payableAmount)
         val plainAmt = String.format(Locale.US, "%.2f", payableAmount)
-        val clipboardOk = copyAccountToClipboard(context, accountNumber, plainAmt)
+        val clipboardOk = copyAccountToClipboard(context, cleanAccount, plainAmt)
 
-        val installedPkg = findInstalledMerchantPackage(context, method)
         val overlay = ActiveMerchantPaymentOverlay(
             merchantTitle = method.title,
             packageName = installedPkg,
-            accountNumber = accountNumber,
+            accountNumber = cleanAccount,
             accountName = accountName,
             storeName = storeName,
             payableAmount = payableAmount,
@@ -276,7 +315,7 @@ object MerchantAppLauncher {
         ShopNotificationHelper.notifyActiveMerchantPaymentDetails(
             context = context,
             merchantTitle = method.title,
-            accountNumber = accountNumber,
+            accountNumber = cleanAccount,
             accountName = accountName,
             formattedAmount = formattedAmt,
             plainAmount = plainAmt
@@ -287,22 +326,22 @@ object MerchantAppLauncher {
                 context.packageManager?.getLaunchIntentForPackage(installedPkg)
             }.getOrNull()?.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                putExtra("odiya_account_number", accountNumber)
+                putExtra("odiya_account_number", cleanAccount)
                 putExtra("odiya_account_name", accountName)
                 putExtra("odiya_store_name", storeName)
                 putExtra("odiya_payable_amount", plainAmt)
                 putExtra("odiya_formatted_amount", formattedAmt)
-                putExtra("account_number", accountNumber)
-                putExtra("accountNumber", accountNumber)
+                putExtra("account_number", cleanAccount)
+                putExtra("accountNumber", cleanAccount)
                 putExtra("account_name", accountName)
                 putExtra("amount", plainAmt)
                 putExtra("AMOUNT", plainAmt)
                 putExtra("formatted_amount", formattedAmt)
-                putExtra(Intent.EXTRA_TEXT, "$accountNumber | $formattedAmt | $accountName")
+                putExtra(Intent.EXTRA_TEXT, "$cleanAccount | $formattedAmt | $accountName")
             }
 
             // Activate floating PiP embedded payment card before bringing up the merchant app
-            // so ODIYA Account Number & Payable Amount remain visible right inside/over the opened app.
+            // so Shoppapp Account Number & Payable Amount remain visible right inside/over the opened app.
             val pipEntered = if (intent != null) tryEnterPaymentPipMode(context, overlay) else false
 
             val started = if (intent != null) {
@@ -318,7 +357,7 @@ object MerchantAppLauncher {
                 installedPackageName = installedPkg,
                 playStoreUrl = getGooglePlayStoreUrl(method),
                 clipboardSet = clipboardOk,
-                embeddedAccountNumber = accountNumber,
+                embeddedAccountNumber = cleanAccount,
                 embeddedFormattedAmount = formattedAmt,
                 embeddedPlainAmount = plainAmt,
                 pipEntered = pipEntered
@@ -331,7 +370,7 @@ object MerchantAppLauncher {
             installedPackageName = null,
             playStoreUrl = getGooglePlayStoreUrl(method),
             clipboardSet = clipboardOk,
-            embeddedAccountNumber = accountNumber,
+            embeddedAccountNumber = cleanAccount,
             embeddedFormattedAmount = formattedAmt,
             embeddedPlainAmount = plainAmt,
             pipEntered = false

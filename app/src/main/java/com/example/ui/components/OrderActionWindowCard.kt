@@ -582,9 +582,17 @@ fun OrderPodPaystackAccountCard(
                         }
                         IconButton(
                             onClick = {
-                                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cb.setPrimaryClip(ClipData.newPlainText("Paystack One-Time Account", resolvedAcctNum))
-                                Toast.makeText(context, "Copied Paystack One-Time Account: $resolvedAcctNum", Toast.LENGTH_SHORT).show()
+                                val cleanAcct = com.example.util.MerchantAppLauncher.sanitizeAccountNumberForClipboard(resolvedAcctNum)
+                                if (cleanAcct.isNotBlank()) {
+                                    com.example.util.MerchantAppLauncher.copyAccountToClipboard(
+                                        context = context,
+                                        accountNumber = cleanAcct,
+                                        plainAmount = String.format(Locale.US, "%.2f", order.totalAmount)
+                                    )
+                                    Toast.makeText(context, "Copied $cleanAcct ($resolvedBank — select 'To Bank' in OPay)", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "Tap Generate Paystack 1-Time Acct first for a valid 10-digit account.", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         ) {
                             Icon(Icons.Default.ContentCopy, contentDescription = "Copy Account Number", tint = PaystackTeal)

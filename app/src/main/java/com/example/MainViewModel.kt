@@ -230,8 +230,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isGeneratingCheckoutOneTimeAccount = MutableStateFlow(false)
     val isGeneratingCheckoutOneTimeAccount: StateFlow<Boolean> = _isGeneratingCheckoutOneTimeAccount.asStateFlow()
 
+    private val _checkoutOneTimeAccountError = MutableStateFlow<String?>(null)
+    val checkoutOneTimeAccountError: StateFlow<String?> = _checkoutOneTimeAccountError.asStateFlow()
+
     fun clearCheckoutOneTimeAccount() {
         _checkoutOneTimeAccount.value = null
+        _checkoutOneTimeAccountError.value = null
     }
 
     private val _checkoutSessionNonce = MutableStateFlow(0L)
@@ -3955,6 +3959,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState()
         }
         clearCheckoutSnapshot()
+        clearCheckoutOneTimeAccount()
         screenStack.removeAll { it == AppScreen.CHECKOUT }
         _checkoutSessionNonce.value = _checkoutSessionNonce.value + 1L
     }
@@ -4879,6 +4884,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val draftTag = "CHK-${System.currentTimeMillis().toString().takeLast(6)}"
 
         _isGeneratingCheckoutOneTimeAccount.value = true
+        _checkoutOneTimeAccountError.value = null
         viewModelScope.launch {
             val res = paystackGateway.generateOneTimePickupAccount(
                 supabaseUrl = sbCfg.url,
@@ -4893,17 +4899,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 purpose = "ORDER_ONE_TIME_ACCOUNT"
             )
             _isGeneratingCheckoutOneTimeAccount.value = false
-            if (res.success && res.accountNumber.isNotBlank()) {
-                _checkoutOneTimeAccount.value = res
+            val sanitizedAcct = com.example.util.MerchantAppLauncher.sanitizeAccountNumberForClipboard(res.accountNumber)
+            if (res.success && sanitizedAcct.isNotBlank()) {
+                val cleanRes = res.copy(accountNumber = sanitizedAcct)
+                _checkoutOneTimeAccount.value = cleanRes
+                _checkoutOneTimeAccountError.value = null
                 val plainAmt = String.format(Locale.US, "%.2f", payableNaira)
                 val nairaFormatted = "₦${String.format(Locale.US, "%,.0f", payableNaira)}"
-                com.example.util.MerchantAppLauncher.copyAccountToClipboard(context, res.accountNumber, plainAmt)
+                com.example.util.MerchantAppLauncher.copyAccountToClipboard(context, cleanRes.accountNumber, plainAmt)
                 com.example.util.MerchantPaymentOverlayManager.startOverlaySession(
                     overlay = com.example.util.ActiveMerchantPaymentOverlay(
-                        merchantTitle = "${paymentMethod.title} (Paystack 1-Time Acct)",
+                        merchantTitle = "${cleanRes.bankName} (via ${paymentMethod.title})",
                         packageName = com.example.util.MerchantAppLauncher.findInstalledMerchantPackage(context, paymentMethod),
-                        accountNumber = res.accountNumber,
-                        accountName = res.accountName,
+                        accountNumber = cleanRes.accountNumber,
+                        accountName = "${cleanRes.bankName} • ${cleanRes.accountName}",
                         storeName = profile.storeName,
                         payableAmount = payableNaira,
                         formattedAmount = nairaFormatted,
@@ -4913,12 +4922,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
                     isLoading = false,
-                    reference = res.reference,
-                    statusMessage = "Uniform Paystack One-Time Acct ready: ${res.accountNumber} (${res.bankName}) • Amount: $nairaFormatted auto-copied for instant paste."
+                    reference = cleanRes.reference,
+                    statusMessage = "Uniform Paystack One-Time Acct ready: ${cleanRes.accountNumber} (${cleanRes.bankName}) • Amount: $nairaFormatted auto-copied. In OPay use 'To Bank' -> ${cleanRes.bankName}."
                 )
-                onGenerated(res, payableNaira)
+                onGenerated(cleanRes, payableNaira)
             } else {
-                onFailure(res.message.ifBlank { "Unable to generate Paystack One-Time Account right now." })
+                val errMsg = res.message.ifBlank { "Unable to generate Paystack One-Time Account right now." }
+                _checkoutOneTimeAccountError.value = errMsg
+                onFailure(errMsg)
             }
         }
     }
@@ -5645,6 +5656,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissPaystackPendingState() {
         _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState()
+        _checkoutOneTimeAccountError.value = null
     }
 
     fun attachReceiptToPaystackOrder(

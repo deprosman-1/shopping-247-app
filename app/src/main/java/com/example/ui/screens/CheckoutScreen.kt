@@ -126,6 +126,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -300,6 +301,8 @@ fun CheckoutScreen(
     val pendingSharedReceipt by viewModel.pendingSharedReceipt.collectAsState()
     val topPaystackUiState by viewModel.paystackCheckoutState.collectAsState()
     val checkoutOneTimeAccount by viewModel.checkoutOneTimeAccount.collectAsState()
+    val isGeneratingCheckoutOneTime by viewModel.isGeneratingCheckoutOneTimeAccount.collectAsState()
+    val checkoutOneTimeError by viewModel.checkoutOneTimeAccountError.collectAsState()
     val checkoutSessionNonce by viewModel.checkoutSessionNonce.collectAsState()
     var lastConsumedCheckoutNonce by rememberSaveable { mutableStateOf(checkoutSessionNonce) }
     var lastAppliedSharedTimestamp by rememberSaveable { mutableStateOf(0L) }
@@ -921,41 +924,54 @@ fun CheckoutScreen(
                                 val walletAppliedAmt = if (useWalletBalance || portalMethod == PaymentMethod.WALLET) {
                                     minOf(userWallet.balanceNaira, payableBeforeWallet).coerceAtLeast(0.0)
                                 } else 0.0
-                                viewModel.initiateCheckoutPayNowWithOneTimeAccount(
-                                    context = context,
-                                    paymentMethod = portalMethod,
-                                    customerName = fullName,
-                                    customerPhone = phone,
-                                    deliveryFeeAmount = deliveryFee,
-                                    customBargainTotal = appliedCheckoutBargainPrice,
-                                    couponDiscountAmount = couponDiscountAmount,
-                                    loyaltyDiscountAmount = combinedLoyaltyDiscountAmount,
-                                    walletAppliedNaira = walletAppliedAmt,
-                                    onGenerated = { oneTimeAcct, payableNow ->
-                                        paymentReference = oneTimeAcct.reference
-                                        checkoutCoroutineScope.launch {
-                                            delay(180)
-                                            val launchResult = MerchantAppLauncher.launchInstalledMerchantApp(
-                                                context = context,
-                                                method = portalMethod,
-                                                accountNumber = oneTimeAcct.accountNumber,
-                                                accountName = "${oneTimeAcct.bankName} • ${oneTimeAcct.accountName}",
-                                                storeName = storeProfile.storeName,
-                                                payableAmount = payableNow
-                                            )
-                                            if (launchResult.launchedInstalledApp) {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Opening ${portalMethod.title} — Paystack 1-Time Acct (${oneTimeAcct.accountNumber}) & Amount (${nairaFormat.format(payableNow)}) pasted!",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
+                                val payableAfterWallet = (payableBeforeWallet - walletAppliedAmt).coerceAtLeast(100.0)
+                                val existingValidOneTime = checkoutOneTimeAccount?.takeIf {
+                                    MerchantAppLauncher.isValidTransferAccountNumber(it.accountNumber)
+                                }
+                                if (existingValidOneTime != null) {
+                                    paymentReference = existingValidOneTime.reference.ifBlank { paymentReference }
+                                    MerchantAppLauncher.copyAccountToClipboard(
+                                        context = context,
+                                        accountNumber = existingValidOneTime.accountNumber,
+                                        plainAmount = String.format(Locale.US, "%.2f", payableAfterWallet)
+                                    )
+                                } else if (!isGeneratingCheckoutOneTime) {
+                                    viewModel.initiateCheckoutPayNowWithOneTimeAccount(
+                                        context = context,
+                                        paymentMethod = portalMethod,
+                                        customerName = fullName,
+                                        customerPhone = phone,
+                                        deliveryFeeAmount = deliveryFee,
+                                        customBargainTotal = appliedCheckoutBargainPrice,
+                                        couponDiscountAmount = couponDiscountAmount,
+                                        loyaltyDiscountAmount = combinedLoyaltyDiscountAmount,
+                                        walletAppliedNaira = walletAppliedAmt,
+                                        onGenerated = { oneTimeAcct, payableNow ->
+                                            paymentReference = oneTimeAcct.reference
+                                            checkoutCoroutineScope.launch {
+                                                delay(180)
+                                                val launchResult = MerchantAppLauncher.launchInstalledMerchantApp(
+                                                    context = context,
+                                                    method = portalMethod,
+                                                    accountNumber = oneTimeAcct.accountNumber,
+                                                    accountName = "${oneTimeAcct.bankName} • ${oneTimeAcct.accountName}",
+                                                    storeName = storeProfile.storeName,
+                                                    payableAmount = payableNow
+                                                )
+                                                if (launchResult.launchedInstalledApp) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Copied 10-digit Acct ${oneTimeAcct.accountNumber}. In ${portalMethod.title} use 'To Bank' -> ${oneTimeAcct.bankName}!",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
                                             }
+                                        },
+                                        onFailure = { errMsg ->
+                                            Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
                                         }
-                                    },
-                                    onFailure = { errMsg ->
-                                        Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
-                                    }
-                                )
+                                    )
+                                }
                             },
                             selectedCurrency = selectedCurrency,
                             vatPercent = vatPercent,
@@ -1070,16 +1086,23 @@ fun CheckoutScreen(
 
     activeDirectPortalMethod?.let { portalMethod ->
         val payableNow = appliedCheckoutBargainPrice ?: (total - couponDiscountAmount - combinedLoyaltyDiscountAmount).coerceAtLeast(0.0)
-        val uniformOneTime = checkoutOneTimeAccount?.takeIf { it.accountNumber.isNotBlank() }
-        val portalAcctNum = uniformOneTime?.accountNumber
-            ?: activePartnerFolder?.opayAccountNumber?.takeIf { it.isNotBlank() }
-            ?: storeProfile.opayAccountNumber.ifBlank { "Paystack 1-Time Acct Generating..." }
-        val portalAcctName = uniformOneTime?.let { "${it.bankName} • ${it.accountName}" }
+        val uniformOneTime = checkoutOneTimeAccount?.takeIf {
+            MerchantAppLauncher.isValidTransferAccountNumber(it.accountNumber)
+        }
+        val fallbackConfiguredAcct = MerchantAppLauncher.sanitizeAccountNumberForClipboard(
+            activePartnerFolder?.opayAccountNumber?.takeIf { it.isNotBlank() }
+                ?: storeProfile.opayAccountNumber
+        )
+        val portalAcctNum = uniformOneTime?.accountNumber ?: fallbackConfiguredAcct
+        val portalBankName = uniformOneTime?.bankName?.takeIf { it.isNotBlank() }
+            ?: if (fallbackConfiguredAcct.isNotBlank()) "OPay Wallet (Paycom)" else "Paystack-Titan / Wema Bank"
+        val portalAcctName = uniformOneTime?.accountName?.takeIf { it.isNotBlank() }
             ?: activePartnerFolder?.opayAccountName?.takeIf { it.isNotBlank() }
             ?: storeProfile.opayAccountName.ifBlank { storeProfile.storeName }
         DirectPortalCheckoutDialog(
             paymentMethod = portalMethod,
             accountNumber = portalAcctNum,
+            bankName = portalBankName,
             accountName = portalAcctName,
             storeName = storeProfile.storeName,
             payableAmount = payableNow,
@@ -1088,6 +1111,63 @@ fun CheckoutScreen(
             customerPhone = phone,
             customerAddress = address,
             receiptImageUri = receiptImageUri,
+            isPaystackOneTimeAccount = uniformOneTime != null,
+            isGeneratingAccount = isGeneratingCheckoutOneTime,
+            accountGenerationError = checkoutOneTimeError,
+            onRetryGenerateAccount = {
+                val wAmt = if (useWalletBalance || portalMethod == PaymentMethod.WALLET) {
+                    minOf(userWallet.balanceNaira, payableNow).coerceAtLeast(0.0)
+                } else 0.0
+                viewModel.initiateCheckoutPayNowWithOneTimeAccount(
+                    context = context,
+                    paymentMethod = portalMethod,
+                    customerName = fullName,
+                    customerPhone = phone,
+                    deliveryFeeAmount = deliveryFee,
+                    customBargainTotal = appliedCheckoutBargainPrice,
+                    couponDiscountAmount = couponDiscountAmount,
+                    loyaltyDiscountAmount = combinedLoyaltyDiscountAmount,
+                    walletAppliedNaira = wAmt,
+                    onGenerated = { oneTimeAcct, amtNow ->
+                        paymentReference = oneTimeAcct.reference
+                        Toast.makeText(
+                            context,
+                            "Ready: ${oneTimeAcct.accountNumber} (${oneTimeAcct.bankName}) • ${nairaFormat.format(amtNow)}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    },
+                    onFailure = { errMsg ->
+                        Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
+                    }
+                )
+            },
+            onOpenPaystackWebPortal = {
+                val zoneDesc = "${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel}"
+                viewModel.initiatePaystackCheckout(
+                    customerName = fullName.ifBlank { "Customer" },
+                    customerPhone = phone,
+                    deliveryAddress = address.ifBlank { "Delivery Address" },
+                    senderName = senderName.ifBlank { fullName.ifBlank { "Customer" } },
+                    deliveryConditionTitle = "${selectedDeliveryOption?.title ?: "Standard Delivery"} ($zoneDesc)",
+                    deliveryFeeAmount = deliveryFee,
+                    customBargainTotal = appliedCheckoutBargainPrice,
+                    appliedCouponCode = appliedCouponCode,
+                    couponDiscountAmount = couponDiscountAmount,
+                    loyaltyPointsRedeemed = appliedLoyaltyPoints,
+                    loyaltyDiscountAmount = combinedLoyaltyDiscountAmount,
+                    specialLoyaltyOfferClaimed = effectiveSpecialLoyaltyClaimed,
+                    specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
+                    receiptImageUrl = receiptImageUri?.toString().orEmpty(),
+                    paymentChannelMode = selectedPaystackChannelMode,
+                    onReadyToOpenUrl = { authUrl, _, ref ->
+                        activeDirectPortalMethod = null
+                        activePaystackPortalSession = authUrl to ref
+                    },
+                    onFailure = { errMsg ->
+                        Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
+                    }
+                )
+            },
             onChooseReceipt = {
                 photoPickerLauncher.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -3141,6 +3221,9 @@ private fun BankTransferDetailsBox(
     val plainAmt = remember(payableAmount) {
         payableAmount?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()
     }
+    val copyableAccount = remember(accountNumber) {
+        MerchantAppLauncher.sanitizeAccountNumberForClipboard(accountNumber)
+    }
     var clipboardCopiedNotice by remember { mutableStateOf(false) }
 
     Surface(
@@ -3154,8 +3237,8 @@ private fun BankTransferDetailsBox(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("Bank Name", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Receiving Bank Name", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(bankName, fontWeight = FontWeight.Bold, color = brandColor)
                 }
                 Surface(
@@ -3166,22 +3249,40 @@ private fun BankTransferDetailsBox(
                 }
             }
 
+            if (copyableAccount.isNotBlank() && !bankName.contains("Paycom", ignoreCase = true)) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "In OPay: tap 'To Bank' → select '$bankName' → paste 10-digit account below (do NOT paste into 'To OPay Account').",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = brandColor
+                )
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
 
             // Single-click Account Number Box
             Surface(
                 onClick = {
-                    MerchantAppLauncher.copyAccountToClipboard(
-                        context = context,
-                        accountNumber = accountNumber,
-                        plainAmount = plainAmt
-                    )
-                    clipboardCopiedNotice = true
-                    Toast.makeText(
-                        context,
-                        if (plainAmt.isNotBlank()) "Copied Shoppapp Account ($accountNumber) & Total ($plainAmt)!" else "Copied Shoppapp Account: $accountNumber",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    if (copyableAccount.isBlank()) {
+                        Toast.makeText(
+                            context,
+                            "Tap 'Pay Now' below to generate a valid 10-digit Paystack One-Time Account first.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        MerchantAppLauncher.copyAccountToClipboard(
+                            context = context,
+                            accountNumber = copyableAccount,
+                            plainAmount = plainAmt
+                        )
+                        clipboardCopiedNotice = true
+                        Toast.makeText(
+                            context,
+                            if (plainAmt.isNotBlank()) "Copied 10-Digit Account ($copyableAccount) & Total ($plainAmt)!" else "Copied 10-Digit Account: $copyableAccount",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 },
                 shape = RoundedCornerShape(10.dp),
                 color = brandColor.copy(alpha = 0.06f),
@@ -3198,12 +3299,16 @@ private fun BankTransferDetailsBox(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Shoppapp Account Number (Tap to Copy)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            text = accountNumber,
+                            text = if (copyableAccount.isNotBlank()) "Shoppapp 10-Digit Account (Tap to Copy)" else "Shoppapp Paystack 1-Time Account",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = copyableAccount.ifBlank { "Tap 'Pay Now' below to generate 10-digit NUBAN" },
                             fontWeight = FontWeight.Black,
-                            fontSize = 18.sp,
-                            fontFamily = FontFamily.Monospace
+                            fontSize = if (copyableAccount.isNotBlank()) 18.sp else 12.5.sp,
+                            fontFamily = if (copyableAccount.isNotBlank()) FontFamily.Monospace else FontFamily.Default
                         )
                     }
                     Icon(
@@ -3220,14 +3325,19 @@ private fun BankTransferDetailsBox(
                 // Single-click Total Payable Amount Box
                 Surface(
                     onClick = {
-                        MerchantAppLauncher.copyAccountToClipboard(
-                            context = context,
-                            accountNumber = accountNumber,
-                            plainAmount = plainAmt
-                        )
-                        MerchantAppLauncher.copyAmountToClipboard(context, plainAmt)
-                        clipboardCopiedNotice = true
-                        Toast.makeText(context, "Copied Total Payable Amount ($plainAmt) & Account ($accountNumber)!", Toast.LENGTH_SHORT).show()
+                        if (copyableAccount.isNotBlank()) {
+                            MerchantAppLauncher.copyAccountToClipboard(
+                                context = context,
+                                accountNumber = copyableAccount,
+                                plainAmount = plainAmt
+                            )
+                            clipboardCopiedNotice = true
+                            Toast.makeText(context, "Copied Account ($copyableAccount) & Amount ($plainAmt)!", Toast.LENGTH_SHORT).show()
+                        } else {
+                            MerchantAppLauncher.copyAmountToClipboard(context, plainAmt)
+                            clipboardCopiedNotice = true
+                            Toast.makeText(context, "Copied Total Amount ($plainAmt). Tap Pay Now to generate 10-digit account!", Toast.LENGTH_SHORT).show()
+                        }
                     },
                     shape = RoundedCornerShape(10.dp),
                     color = brandColor.copy(alpha = 0.06f),
@@ -3266,17 +3376,25 @@ private fun BankTransferDetailsBox(
             // Single-Click Clipboard Icon with Clear Instruction Message
             Surface(
                 onClick = {
-                    MerchantAppLauncher.copyAccountToClipboard(
-                        context = context,
-                        accountNumber = accountNumber,
-                        plainAmount = plainAmt
-                    )
-                    clipboardCopiedNotice = true
-                    Toast.makeText(
-                        context,
-                        "Clipboard ready: Shoppapp Account ($accountNumber) & Total Amount ($plainAmt)!",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    if (copyableAccount.isBlank()) {
+                        Toast.makeText(
+                            context,
+                            "Tap 'Pay Now' below to generate a valid 10-digit Paystack One-Time Account first.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        MerchantAppLauncher.copyAccountToClipboard(
+                            context = context,
+                            accountNumber = copyableAccount,
+                            plainAmount = plainAmt
+                        )
+                        clipboardCopiedNotice = true
+                        Toast.makeText(
+                            context,
+                            "Clipboard ready: 10-Digit Account ($copyableAccount) & Amount ($plainAmt)!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 },
                 shape = RoundedCornerShape(10.dp),
                 color = if (clipboardCopiedNotice) SuccessGreen.copy(alpha = 0.14f) else brandColor.copy(alpha = 0.12f),
@@ -3434,8 +3552,9 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             onReceiptScrolledIntoView()
         }
     }
+    val currentOneTimeAcctForEffect by viewModel.checkoutOneTimeAccount.collectAsState()
     LaunchedEffect(stageAmountNow) {
-        if (stageAmountNow > 0.0 && receiptImageUri == null) {
+        if (stageAmountNow > 0.0 && receiptImageUri == null && currentOneTimeAcctForEffect == null) {
             MerchantAppLauncher.copyAmountToClipboard(
                 stageCtx,
                 String.format(Locale.US, "%.2f", stageAmountNow)
@@ -4219,8 +4338,10 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         }
         Spacer(modifier = Modifier.height(10.dp))
 
-        val effectiveOpayNum = partnerFolder?.opayAccountNumber?.takeIf { it.isNotBlank() }
-            ?: storeProfile.opayAccountNumber.ifBlank { "Generated via Paystack 1-Time Acct" }
+        val effectiveOpayNum = MerchantAppLauncher.sanitizeAccountNumberForClipboard(
+            partnerFolder?.opayAccountNumber?.takeIf { it.isNotBlank() }
+                ?: storeProfile.opayAccountNumber
+        )
         val effectiveOpayName = partnerFolder?.opayAccountName?.takeIf { it.isNotBlank() }
             ?: storeProfile.opayAccountName.ifBlank { storeProfile.storeName }
 
@@ -5052,10 +5173,14 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                 onOpenDirectPortal(PaymentMethod.OPAY)
             }
         ) {
+            val validOneTime = checkoutOneTimeAccount?.takeIf {
+                MerchantAppLauncher.isValidTransferAccountNumber(it.accountNumber)
+            }
             BankTransferDetailsBox(
-                bankName = checkoutOneTimeAccount?.bankName?.takeIf { it.isNotBlank() } ?: "Paystack 1-Time / OPay",
-                accountNumber = checkoutOneTimeAccount?.accountNumber?.takeIf { it.isNotBlank() } ?: effectiveOpayNum,
-                accountName = checkoutOneTimeAccount?.accountName?.takeIf { it.isNotBlank() } ?: effectiveOpayName,
+                bankName = validOneTime?.bankName?.takeIf { it.isNotBlank() }
+                    ?: if (effectiveOpayNum.isNotBlank()) "OPay Wallet (Paycom)" else "Paystack-Titan / Wema Bank",
+                accountNumber = validOneTime?.accountNumber ?: effectiveOpayNum,
+                accountName = validOneTime?.accountName?.takeIf { it.isNotBlank() } ?: effectiveOpayName,
                 brandColor = OPayGreen,
                 payableAmount = appliedBargainPrice ?: effectivePayableTotal
             )
@@ -5675,6 +5800,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
 private fun DirectPortalCheckoutDialog(
     paymentMethod: PaymentMethod,
     accountNumber: String,
+    bankName: String = "",
     accountName: String,
     storeName: String,
     payableAmount: Double,
@@ -5683,6 +5809,11 @@ private fun DirectPortalCheckoutDialog(
     customerPhone: String,
     customerAddress: String,
     receiptImageUri: Uri? = null,
+    isPaystackOneTimeAccount: Boolean = false,
+    isGeneratingAccount: Boolean = false,
+    accountGenerationError: String? = null,
+    onRetryGenerateAccount: () -> Unit = {},
+    onOpenPaystackWebPortal: () -> Unit = {},
     onChooseReceipt: () -> Unit = {},
     onChooseDocumentReceipt: () -> Unit = {},
     onSendReceiptAsPdf: () -> Unit = {},
@@ -5695,6 +5826,16 @@ private fun DirectPortalCheckoutDialog(
 ) {
     val context = LocalContext.current
     val portalCoroutineScope = rememberCoroutineScope()
+    val copyableAccount = remember(accountNumber) {
+        MerchantAppLauncher.sanitizeAccountNumberForClipboard(accountNumber)
+    }
+    val resolvedBankName = remember(bankName, isPaystackOneTimeAccount, paymentMethod) {
+        bankName.ifBlank {
+            if (isPaystackOneTimeAccount) "Paystack-Titan / Wema Bank" else paymentMethod.title
+        }
+    }
+    val requiresOtherBankRoutingInOpay = isPaystackOneTimeAccount ||
+        !resolvedBankName.contains("Paycom", ignoreCase = true)
     val portalColor = when (paymentMethod) {
         PaymentMethod.PAYSTACK -> PaystackTeal
         PaymentMethod.OPAY -> OPayGreen
@@ -5746,13 +5887,17 @@ private fun DirectPortalCheckoutDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${paymentMethod.title.uppercase()} MERCHANT CHECKOUT",
+                            text = if (isPaystackOneTimeAccount) "PAYSTACK 1-TIME TRANSFER PORTAL" else "${paymentMethod.title.uppercase()} MERCHANT CHECKOUT",
                             fontWeight = FontWeight.Black,
                             fontSize = 14.sp,
                             color = portalColor
                         )
                         Text(
-                            text = "Account & exact amount in figures copied for instant paste",
+                            text = if (copyableAccount.isNotBlank()) {
+                                "10-digit NUBAN ($copyableAccount) & exact amount copied for Bank Transfer"
+                            } else {
+                                "Generating verified 10-digit Paystack One-Time Account..."
+                            },
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -5765,6 +5910,66 @@ private fun DirectPortalCheckoutDialog(
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "Close Portal")
+                    }
+                }
+
+                // OPay -> Paystack Bank Transfer Routing Alert & Generation Status
+                if (isGeneratingAccount && copyableAccount.isBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = PaystackTeal.copy(alpha = 0.12f),
+                        border = BorderStroke(1.2.dp, PaystackTeal),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("direct_portal_generating_banner")
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LinearProgressIndicator(color = PaystackTeal, modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = "Generating 10-digit Paystack One-Time Account... Please wait before copying to OPay.",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PaystackTeal
+                            )
+                        }
+                    }
+                } else if (!accountGenerationError.isNullOrBlank() && copyableAccount.isBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFDC2626).copy(alpha = 0.10f),
+                        border = BorderStroke(1.2.dp, Color(0xFFDC2626).copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("direct_portal_error_banner")
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "10-Digit One-Time Account Unavailable",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFFDC2626)
+                            )
+                            Text(
+                                text = accountGenerationError,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = onRetryGenerateAccount,
+                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("direct_portal_retry_account_button")
+                                ) {
+                                    Text("Retry 1-Time Acct", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Button(
+                                    onClick = onOpenPaystackWebPortal,
+                                    colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("direct_portal_paystack_web_button")
+                                ) {
+                                    Text("Open Paystack Web", fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -5786,34 +5991,43 @@ private fun DirectPortalCheckoutDialog(
                                 color = SuccessGreen
                             )
                             Text(
-                                text = "Both Shoppapp Paystack 1-Time Account ($accountNumber) and Payable Amount (${nairaFormat.format(payableAmount)}) are auto-copied as separate clipboard tiles when ${paymentMethod.title} opens. After paying, tap Confirm & Attach Receipt below.",
+                                text = if (copyableAccount.isNotBlank()) {
+                                    if (requiresOtherBankRoutingInOpay) {
+                                        "10-Digit Acct ($copyableAccount) & Amount (${nairaFormat.format(payableAmount)}) are copied. IN ${paymentMethod.title.uppercase()}: tap 'To Bank' (Other Banks) -> select '$resolvedBankName' -> paste account. Do NOT paste into 'To OPay Account' (that box rejects non-OPay bank accounts)."
+                                    } else {
+                                        "Both Shoppapp Account ($copyableAccount) and Payable Amount (${nairaFormat.format(payableAmount)}) are auto-copied when ${paymentMethod.title} opens."
+                                    }
+                                } else {
+                                    "Wait for your 10-digit Paystack account to finish generating above, or open Paystack Web Portal to pay directly with ${paymentMethod.title} / Bank / Card."
+                                },
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Button(
+                                enabled = copyableAccount.isNotBlank() && !isGeneratingAccount,
                                 onClick = {
+                                    val res = MerchantAppLauncher.launchInstalledMerchantApp(
+                                        context = context,
+                                        method = paymentMethod,
+                                        accountNumber = copyableAccount,
+                                        accountName = "$resolvedBankName • $accountName",
+                                        storeName = storeName,
+                                        payableAmount = payableAmount
+                                    )
                                     val plainAmt = String.format(Locale.US, "%.2f", payableAmount)
-                                    MerchantAppLauncher.copyAmountToClipboard(context, plainAmt)
-                                    portalCoroutineScope.launch {
-                                        delay(180)
-                                        val res = MerchantAppLauncher.launchInstalledMerchantApp(
-                                            context = context,
-                                            method = paymentMethod,
-                                            accountNumber = accountNumber,
-                                            accountName = accountName,
-                                            storeName = storeName,
-                                            payableAmount = payableAmount
-                                        )
-                                        Toast.makeText(
-                                            context,
-                                            if (res.launchedInstalledApp) {
-                                                "Opening ${paymentMethod.title} with Account ($accountNumber) & Amount ($plainAmt) ready in clipboard!"
+                                    Toast.makeText(
+                                        context,
+                                        if (res.launchedInstalledApp) {
+                                            if (requiresOtherBankRoutingInOpay) {
+                                                "Copied $copyableAccount! In ${paymentMethod.title}, tap 'To Bank' -> '$resolvedBankName' (Amt: $plainAmt)"
                                             } else {
-                                                "Shoppapp account & amount copied! Open ${paymentMethod.title} or complete below."
-                                            },
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }
+                                                "Opening ${paymentMethod.title} with Account ($copyableAccount) & Amount ($plainAmt) copied!"
+                                            }
+                                        } else {
+                                            "Shoppapp account ($copyableAccount) & amount copied!"
+                                        },
+                                        Toast.LENGTH_LONG
+                                    ).show()
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = portalColor, contentColor = Color.White),
                                 shape = RoundedCornerShape(10.dp),
@@ -5824,7 +6038,11 @@ private fun DirectPortalCheckoutDialog(
                             ) {
                                 Icon(Icons.Default.PhoneAndroid, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Open Installed ${paymentMethod.title} App", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                                Text(
+                                    text = if (copyableAccount.isNotBlank()) "Open Installed ${paymentMethod.title} App" else "Awaiting 10-Digit Account...",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.sp
+                                )
                             }
                         } else {
                             Text(
@@ -5834,7 +6052,7 @@ private fun DirectPortalCheckoutDialog(
                                 color = AccentGold
                             )
                             Text(
-                                text = "Only download from Google Play if you do not already have a ${paymentMethod.title} account or app on your phone. You can also pay with another device using Shoppapp's Paystack details below.",
+                                text = "Transfer from any Nigerian bank/wallet app using the Receiving Bank ($resolvedBankName) and 10-digit Account below, or pay directly in Paystack Web Portal.",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -5870,13 +6088,63 @@ private fun DirectPortalCheckoutDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("PAYSTACK ONE-TIME ACCOUNT & AMOUNT BOXES", fontSize = 10.sp, fontWeight = FontWeight.Black, color = portalColor)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("PAYSTACK ONE-TIME BANK & ACCOUNT", fontSize = 10.sp, fontWeight = FontWeight.Black, color = portalColor)
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = portalColor.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = resolvedBankName.uppercase(),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = portalColor,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        if (requiresOtherBankRoutingInOpay) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = AccentGold.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("direct_portal_bank_routing_hint")
+                            ) {
+                                Text(
+                                    text = "OPAY TRANSFER STEP: Use 'To Bank' (Other Banks) and choose Bank '$resolvedBankName'. Do NOT paste into 'To OPay Account' box!",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFB45309),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
 
                         Surface(
                             onClick = {
-                                MerchantAppLauncher.copyAccountToClipboard(context, accountNumber, portalAmtPlain)
-                                portalCopiedBoth = true
-                                Toast.makeText(context, "Copied Shoppapp Account ($accountNumber) & Total Amount ($portalAmtPlain)!", Toast.LENGTH_SHORT).show()
+                                if (copyableAccount.isBlank()) {
+                                    Toast.makeText(
+                                        context,
+                                        "No valid 10-digit account ready yet — tap Retry or Open Paystack Web.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    MerchantAppLauncher.copyAccountToClipboard(context, copyableAccount, portalAmtPlain)
+                                    portalCopiedBoth = true
+                                    Toast.makeText(
+                                        context,
+                                        "Copied 10-Digit Acct ($copyableAccount) for $resolvedBankName & Amt ($portalAmtPlain)!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             },
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -5894,12 +6162,13 @@ private fun DirectPortalCheckoutDialog(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = accountNumber,
-                                        fontSize = 22.sp,
+                                        text = if (copyableAccount.isNotBlank()) copyableAccount else if (isGeneratingAccount) "Generating 10-digit account..." else "Account unavailable — tap Retry above",
+                                        fontSize = if (copyableAccount.isNotBlank()) 22.sp else 13.sp,
                                         fontWeight = FontWeight.Black,
-                                        fontFamily = FontFamily.Monospace
+                                        fontFamily = if (copyableAccount.isNotBlank()) FontFamily.Monospace else FontFamily.Default
                                     )
-                                    Text("Account Name: $accountName", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text("Bank: $resolvedBankName", fontSize = 11.5.sp, fontWeight = FontWeight.Black, color = portalColor)
+                                    Text("Account Name: $accountName", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                 }
                                 Icon(Icons.Default.ContentCopy, contentDescription = "Copy Account", tint = portalColor)
                             }
@@ -5908,10 +6177,15 @@ private fun DirectPortalCheckoutDialog(
                         Text("AMOUNT TO PAY (IN FIGURES)", fontSize = 10.sp, fontWeight = FontWeight.Black, color = portalColor)
                         Surface(
                             onClick = {
-                                MerchantAppLauncher.copyAccountToClipboard(context, accountNumber, portalAmtPlain)
-                                MerchantAppLauncher.copyAmountToClipboard(context, portalAmtPlain)
-                                portalCopiedBoth = true
-                                Toast.makeText(context, "Amount copied in figures ($portalAmtPlain) & Account ($accountNumber)!", Toast.LENGTH_SHORT).show()
+                                if (copyableAccount.isNotBlank()) {
+                                    MerchantAppLauncher.copyAccountToClipboard(context, copyableAccount, portalAmtPlain)
+                                    portalCopiedBoth = true
+                                    Toast.makeText(context, "Copied Account ($copyableAccount) & Amount ($portalAmtPlain)!", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    MerchantAppLauncher.copyAmountToClipboard(context, portalAmtPlain)
+                                    portalCopiedBoth = true
+                                    Toast.makeText(context, "Amount copied in figures: $portalAmtPlain", Toast.LENGTH_SHORT).show()
+                                }
                             },
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -5950,9 +6224,17 @@ private fun DirectPortalCheckoutDialog(
 
                         Surface(
                             onClick = {
-                                MerchantAppLauncher.copyAccountToClipboard(context, accountNumber, portalAmtPlain)
-                                portalCopiedBoth = true
-                                Toast.makeText(context, "Copied Amount ($portalAmtPlain) & Account ($accountNumber)!", Toast.LENGTH_SHORT).show()
+                                if (copyableAccount.isBlank()) {
+                                    Toast.makeText(
+                                        context,
+                                        "Wait for 10-digit account generation or tap Open Paystack Web.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    MerchantAppLauncher.copyAccountToClipboard(context, copyableAccount, portalAmtPlain)
+                                    portalCopiedBoth = true
+                                    Toast.makeText(context, "Copied 10-Digit Acct ($copyableAccount) & Amount ($portalAmtPlain)!", Toast.LENGTH_SHORT).show()
+                                }
                             },
                             shape = RoundedCornerShape(10.dp),
                             color = if (portalCopiedBoth) SuccessGreen.copy(alpha = 0.14f) else portalColor.copy(alpha = 0.12f),
@@ -5981,6 +6263,20 @@ private fun DirectPortalCheckoutDialog(
                                     color = if (portalCopiedBoth) SuccessGreen else portalColor
                                 )
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenPaystackWebPortal,
+                            border = BorderStroke(1.dp, PaystackTeal),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 42.dp)
+                                .testTag("direct_portal_switch_paystack_web_button")
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(15.dp), tint = PaystackTeal)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Or Pay Directly in Paystack Web Portal (OPay / Bank / Card)", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = PaystackTeal)
                         }
                     }
                 }

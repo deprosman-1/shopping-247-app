@@ -614,13 +614,34 @@ class PaystackGatewayService {
                 val raw = resp.body?.string().orEmpty()
                 val json = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
                 val dataObj = json.optJSONObject("data") ?: JSONObject()
-                val acctNum = dataObj.optString("account_number").trim()
-                val bankName = dataObj.optString("bank_name").ifBlank {
+                val rawAcctNum = dataObj.optString("account_number").ifBlank {
+                    dataObj.optJSONObject("bank_transfer")?.optString("account_number").orEmpty()
+                }.trim()
+                val rawBankName = dataObj.optString("bank_name").ifBlank {
                     dataObj.optJSONObject("bank")?.optString("name").orEmpty()
-                }.ifBlank { "Paystack Bank Transfer" }
+                }.trim()
+                val bankSlug = dataObj.optJSONObject("bank")?.optString("slug").orEmpty().lowercase()
+                val bankName = when {
+                    rawBankName.equals("titan-paystack", ignoreCase = true) || bankSlug == "titan-paystack" -> "Paystack-Titan"
+                    rawBankName.equals("wema-bank", ignoreCase = true) || bankSlug == "wema-bank" -> "Wema Bank"
+                    rawBankName.isNotBlank() -> rawBankName
+                    else -> "Paystack-Titan / Wema Bank"
+                }
                 val acctName = dataObj.optString("account_name").ifBlank { "Shoppapp (${batchOrderId.ifBlank { cleanParentId }})" }
                 val returnedRef = dataObj.optString("reference").ifBlank { ref }
                 val expiresAt = dataObj.optString("account_expires_at").trim()
+                val isTestPlaceholder = com.example.util.MerchantAppLauncher.isSandboxPlaceholderAccount(rawAcctNum) ||
+                    bankName.contains("test bank", ignoreCase = true) ||
+                    json.optBoolean("is_test_account", false)
+                val acctNum = com.example.util.MerchantAppLauncher.sanitizeAccountNumberForClipboard(rawAcctNum)
+
+                if (isTestPlaceholder) {
+                    return@withContext PaystackOneTimeAccountResult(
+                        success = false,
+                        reference = returnedRef,
+                        message = "Paystack Test Mode returned sandbox account ($rawAcctNum) — OPay & Nigerian banks reject test accounts. Switch PAYSTACK_SECRET_KEY in Supabase Secrets to sk_live_... or pay via Paystack Web Portal."
+                    )
+                }
                 if (!resp.isSuccessful || !json.optBoolean("status", false) || acctNum.isBlank()) {
                     val msg = json.optString("message").ifBlank {
                         "Paystack one-time transfer account unavailable right now (HTTP ${resp.code})."

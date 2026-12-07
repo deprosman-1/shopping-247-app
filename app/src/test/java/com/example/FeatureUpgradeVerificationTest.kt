@@ -1333,6 +1333,13 @@ class FeatureUpgradeVerificationTest {
     @Test
     fun checkout_clipboardCopiesAccountAndAmountWithInstruction_andPosAllowsOptionalReceiptSubmission() {
         runBlocking {
+            viewModel.updateStoreProfile(
+                viewModel.storeProfile.value.copy(
+                    opayAccountNumber = "9630123456",
+                    opayAccountName = "Shoppapp Enterprise"
+                ),
+                syncToCloud = false
+            )
             val sampleProduct = viewModel.allProducts.value.first()
             viewModel.addToCart(sampleProduct) { _, _ -> }
             viewModel.saveCustomerDeliveryInfo("Tunde Ade", "08011223344", "15 Lekki Phase 1, Lagos")
@@ -1369,6 +1376,7 @@ class FeatureUpgradeVerificationTest {
 
         assertTrue(recordedClips.size >= 2)
         assertTrue(recordedClips.any { it.contains(".") })
+        assertEquals("9630123456", cm.primaryClip?.getItemAt(0)?.text?.toString())
 
         // Select POS Terminal Transfer -> optional receipt badge displayed, gallery & inbox options available, submits without blocking dialog
         composeRule.onNodeWithText("POS Terminal Transfer", substring = true)

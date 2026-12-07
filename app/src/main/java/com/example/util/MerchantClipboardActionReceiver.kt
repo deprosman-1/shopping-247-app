@@ -14,7 +14,12 @@ class MerchantClipboardActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != ACTION_COPY_MERCHANT_DETAIL) return
         val label = intent.getStringExtra(EXTRA_COPY_LABEL).orEmpty().ifBlank { "Shoppapp Payment" }
-        val value = intent.getStringExtra(EXTRA_COPY_VALUE).orEmpty()
+        val rawValue = intent.getStringExtra(EXTRA_COPY_VALUE).orEmpty()
+        val value = if (label.contains("Account", ignoreCase = true)) {
+            MerchantAppLauncher.sanitizeAccountNumberForClipboard(rawValue)
+        } else {
+            rawValue.trim()
+        }
         val toastText = intent.getStringExtra(EXTRA_TOAST_MESSAGE).orEmpty()
             .ifBlank { "Copied $label: $value" }
 

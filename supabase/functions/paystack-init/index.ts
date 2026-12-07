@@ -107,7 +107,7 @@ Deno.serve(async (req: Request) => {
         },
       };
 
-      const chargeRes = await fetch("https://api.paystack.co/charge", {
+      let chargeRes = await fetch("https://api.paystack.co/charge", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${paystackSecret}`,
@@ -115,14 +115,49 @@ Deno.serve(async (req: Request) => {
         },
         body: JSON.stringify(chargePayload),
       });
-      const chargeJson = await chargeRes.json();
+      let chargeJson = await chargeRes.json();
+      if (!chargeRes.ok && expiresAtIso) {
+        const fallbackPayload = {
+          ...chargePayload,
+          bank_transfer: {},
+        };
+        const retryRes = await fetch("https://api.paystack.co/charge", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${paystackSecret}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(fallbackPayload),
+        });
+        const retryJson = await retryRes.json();
+        if (retryRes.ok || retryJson?.data?.account_number) {
+          chargeRes = retryRes;
+          chargeJson = retryJson;
+        }
+      }
       const d = chargeJson?.data ?? {};
-      const acctNum = String(d.account_number ?? d.bank_transfer?.account_number ?? "").trim();
-      const bankName = String(d.bank?.name ?? d.bank_name ?? "Paystack Titan / Wema").trim();
+      const rawAcctNum = String(
+        d.account_number ?? d.bank_transfer?.account_number ?? d.bank?.account_number ?? "",
+      ).trim();
+      const compactAcct = rawAcctNum.replace(/[\s-]/g, "");
+      const nubanMatch = compactAcct.match(/(?<!\d)(\d{10})(?!\d)/);
+      const acctNum = nubanMatch ? nubanMatch[1] : "";
+      const rawBankName = String(d.bank?.name ?? d.bank_name ?? "").trim();
+      const rawBankSlug = String(d.bank?.slug ?? "").trim().toLowerCase();
+      const bankName =
+        rawBankSlug === "titan-paystack" || rawBankName.toLowerCase() === "titan-paystack"
+          ? "Paystack-Titan"
+          : rawBankSlug === "wema-bank" || rawBankName.toLowerCase() === "wema-bank"
+            ? "Wema Bank"
+            : rawBankName || "Paystack-Titan / Wema Bank";
       const acctName = String(d.account_name ?? `Shoppapp (${batchOrderId || parentOrderId})`).trim();
       const returnedRef = String(d.reference ?? reference ?? "").trim();
       const returnedExpires = String(d.account_expires_at ?? expiresAtIso).trim();
-      const dvaReady = Boolean(chargeRes.ok && chargeJson?.status && acctNum);
+      const isTestAccount =
+        paystackSecret.startsWith("sk_test_") ||
+        acctNum === "0000000000" ||
+        bankName.toLowerCase().includes("test bank");
+      const dvaReady = Boolean(chargeRes.ok && chargeJson?.status && acctNum && !isTestAccount);
 
       const supabaseUrl = Deno.env.get("SUPABASE_URL");
       const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -171,6 +206,7 @@ Deno.serve(async (req: Request) => {
       return new Response(
         JSON.stringify({
           ...chargeJson,
+          is_test_account: isTestAccount,
           data: {
             ...d,
             account_number: acctNum,

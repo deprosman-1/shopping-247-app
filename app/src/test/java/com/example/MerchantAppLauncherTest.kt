@@ -295,4 +295,117 @@ class MerchantAppLauncherTest {
             .assertIsDisplayed()
             .assertTextContains("Submit Order and Payment Receipt", substring = true)
     }
+
+    @Test
+    fun sanitizeAccountNumberForClipboard_rejectsPlaceholdersAndSandboxZerosAndExtractsTenDigits() {
+        val invalidInputs = listOf(
+            "",
+            "Paystack 1-Time Acct Generating...",
+            "Generated via Paystack 1-Time Acct",
+            "Contact Store for Account",
+            "0000000000",
+            "Test Bank: 0000000000",
+            "N/A",
+            "12345"
+        )
+        invalidInputs.forEach { bad ->
+            assertEquals("Expected blank for '$bad'", "", MerchantAppLauncher.sanitizeAccountNumberForClipboard(bad))
+            assertFalse("Expected invalid transfer check for '$bad'", MerchantAppLauncher.isValidTransferAccountNumber(bad))
+        }
+
+        assertTrue(MerchantAppLauncher.isSandboxPlaceholderAccount("0000000000"))
+        assertEquals("9630123456", MerchantAppLauncher.sanitizeAccountNumberForClipboard("Paystack-Titan: 9630 123 456"))
+        assertEquals("9630123456", MerchantAppLauncher.sanitizeAccountNumberForClipboard("9630123456"))
+
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("seed", "clean_initial_clip"))
+
+        // Refusing invalid placeholder must leave clipboard untouched and return false
+        assertFalse(
+            MerchantAppLauncher.copyAccountToClipboard(
+                context = app,
+                accountNumber = "Paystack 1-Time Acct Generating...",
+                plainAmount = "15000.00"
+            )
+        )
+        assertEquals("clean_initial_clip", cm.primaryClip?.getItemAt(0)?.text?.toString())
+
+        val shadowPm = Shadows.shadowOf(app.packageManager)
+        installFakeMerchantApp(shadowPm, "team.opay.pay", "team.opay.pay.MainActivity")
+        val blockedLaunch = MerchantAppLauncher.launchInstalledMerchantApp(
+            context = app,
+            method = PaymentMethod.OPAY,
+            accountNumber = "Generated via Paystack 1-Time Acct",
+            accountName = "Shoppapp",
+            storeName = "Shoppapp",
+            payableAmount = 15000.0
+        )
+        assertFalse(blockedLaunch.clipboardSet)
+        assertFalse(blockedLaunch.launchedInstalledApp)
+
+        // Clipboard notification broadcast receiver also sanitizes Account Number clips
+        val receiver = MerchantClipboardActionReceiver()
+        receiver.onReceive(
+            app,
+            Intent(MerchantClipboardActionReceiver.ACTION_COPY_MERCHANT_DETAIL).apply {
+                putExtra(MerchantClipboardActionReceiver.EXTRA_COPY_LABEL, "Account Number")
+                putExtra(MerchantClipboardActionReceiver.EXTRA_COPY_VALUE, "Paystack 1-Time Acct Generating...")
+            }
+        )
+        assertEquals("clean_initial_clip", cm.primaryClip?.getItemAt(0)?.text?.toString())
+
+        receiver.onReceive(
+            app,
+            Intent(MerchantClipboardActionReceiver.ACTION_COPY_MERCHANT_DETAIL).apply {
+                putExtra(MerchantClipboardActionReceiver.EXTRA_COPY_LABEL, "Account Number")
+                putExtra(MerchantClipboardActionReceiver.EXTRA_COPY_VALUE, "Paystack-Titan: 9630 123 456")
+            }
+        )
+        assertEquals("9630123456", cm.primaryClip?.getItemAt(0)?.text?.toString())
+    }
+
+    @Test
+    fun directPortalCheckoutDialog_blocksPlaceholderCopyAndShowsToBankRoutingHint() {
+        runBlocking {
+            val sampleProduct = viewModel.allProducts.value.first()
+            viewModel.addToCart(sampleProduct) { _, _ -> }
+            viewModel.saveCustomerDeliveryInfo("Chidi Okafor", "08011223344", "22 Allen Avenue, Ikeja")
+            pumpLooper(5)
+        }
+
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("seed", "initial_seed"))
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                CheckoutScreen(viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Proceed with Delivery", substring = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("direct_portal_opay_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("direct_portal_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("direct_portal_bank_routing_hint")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("To Bank", substring = true)
+
+        // Tapping Copy Both before a 10-digit NUBAN is available must NOT write placeholder text to clipboard
+        composeRule.onNodeWithTag("direct_portal_copy_both_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        val currentClip = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+        assertFalse(currentClip.contains("Generating", ignoreCase = true))
+        assertFalse(currentClip.contains("Generated via", ignoreCase = true))
+    }
 }
