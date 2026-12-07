@@ -491,7 +491,7 @@ class PaystackGatewayService {
                 put("customer_name", AppDefenseManager.sanitizeTextInput(customerName, 80))
                 put("customer_phone", AppDefenseManager.sanitizeTextInput(customerPhone, 32))
                 put("customer_email", safeEmail)
-                put("store_brand", "Odiya")
+                put("store_brand", "Shoppapp")
             })
         }
 
@@ -598,7 +598,7 @@ class PaystackGatewayService {
                 put("purpose", purpose)
                 put("customer_name", AppDefenseManager.sanitizeTextInput(customerName, 80))
                 put("customer_phone", AppDefenseManager.sanitizeTextInput(customerPhone, 32))
-                put("store_brand", "Odiya")
+                put("store_brand", "Shoppapp")
             })
         }
 
@@ -618,7 +618,7 @@ class PaystackGatewayService {
                 val bankName = dataObj.optString("bank_name").ifBlank {
                     dataObj.optJSONObject("bank")?.optString("name").orEmpty()
                 }.ifBlank { "Paystack Bank Transfer" }
-                val acctName = dataObj.optString("account_name").ifBlank { "ODIYA (${batchOrderId.ifBlank { cleanParentId }})" }
+                val acctName = dataObj.optString("account_name").ifBlank { "Shoppapp (${batchOrderId.ifBlank { cleanParentId }})" }
                 val returnedRef = dataObj.optString("reference").ifBlank { ref }
                 val expiresAt = dataObj.optString("account_expires_at").trim()
                 if (!resp.isSuccessful || !json.optBoolean("status", false) || acctNum.isBlank()) {
@@ -947,7 +947,7 @@ class PaystackGatewayService {
                         amountNaira = amountNaira,
                         reference = retRef,
                         channel = "card",
-                        message = "1-Click Saved Card payment confirmed & locked in ODIYA Escrow!",
+                        message = "1-Click Saved Card payment confirmed & locked in Shoppapp Escrow!",
                         customerEmail = safeEmail
                     )
                 }
@@ -1027,7 +1027,7 @@ class PaystackGatewayService {
 
     fun buildEdgeFunctionSetupGuide(): String {
         return """
-            === ODIYA PAYSTACK CARD, SPLIT & SUBACCOUNT EDGE FUNCTIONS ===
+            === SHOPPAPP PAYSTACK CARD, SPLIT & SUBACCOUNT EDGE FUNCTIONS ===
             1. In Supabase Dashboard -> Edge Functions -> Secrets (or CLI):
                supabase secrets set PAYSTACK_SECRET_KEY=sk_live_xxxxxxxxx
                (NEVER put sk_live_... inside GitHub or Android source code!)
@@ -1043,7 +1043,7 @@ class PaystackGatewayService {
                Bank Transfer, USSD, QR, and Mobile Money automatically via Paystack Hosted Checkout.
                Set Webhook URL in Paystack Dashboard -> Settings -> API Keys & Webhooks:
                https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/paystack-webhook
-               ('paystack-init' routes ODIYA % commissions + due Hosting Fees to ODIYA's main account
+               ('paystack-init' routes Shoppapp % commissions + due Hosting Fees to Shoppapp's main account
                 and Partner's net share directly to Partner ACCT_... subaccounts automatically!)
         """.trimIndent()
     }

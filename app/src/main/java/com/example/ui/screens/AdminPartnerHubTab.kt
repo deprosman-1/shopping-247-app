@@ -860,7 +860,7 @@ private fun AdminPartnerAgreementsSection(
         var editMonieName by remember(partner.id, partner.moniepointAccountName) { mutableStateOf(partner.moniepointAccountName) }
         var editIdentifierLabel by remember(partner.id, partner.partnerIdentifierLabel) { mutableStateOf(partner.partnerIdentifierLabel) }
         var editIdentifierIcon by remember(partner.id, partner.partnerIdentifierIcon) { mutableStateOf(partner.partnerIdentifierIcon.ifBlank { "🏷️" }) }
-        var adminSignatoryName by remember(partner.id) { mutableStateOf(partner.adminCounterSignatureName.ifBlank { "ODIYA Management" }) }
+        var adminSignatoryName by remember(partner.id) { mutableStateOf(partner.adminCounterSignatureName.ifBlank { "Shoppapp Management" }) }
         var adminSigStrokes by remember(partner.id) { mutableStateOf(partner.adminCounterSignatureStrokes) }
 
         Card(
@@ -991,7 +991,7 @@ private fun AdminPartnerAgreementsSection(
                         OutlinedTextField(
                             value = editCommission,
                             onValueChange = { editCommission = it.filter { c -> c.isDigit() || c == '.' } },
-                            label = { Text("ODIYA % Per Product (Edit)") },
+                            label = { Text("Shoppapp % Per Product (Edit)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -1179,7 +1179,7 @@ private fun AdminPartnerAgreementsSection(
                                     color = AccentGold
                                 )
                                 Text(
-                                    text = "ODIYA Admin Counter-Signature Pad will activate automatically once the Partner signs and submits the MOU form.",
+                                    text = "Shoppapp Admin Counter-Signature Pad will activate automatically once the Partner signs and submits the MOU form.",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1203,20 +1203,20 @@ private fun AdminPartnerAgreementsSection(
                         OutlinedTextField(
                             value = adminSignatoryName,
                             onValueChange = { adminSignatoryName = it },
-                            label = { Text("ODIYA Admin Signatory Name") },
+                            label = { Text("Shoppapp Admin Signatory Name") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         SignaturePadBox(
                             strokesData = adminSigStrokes,
                             onStrokesChanged = { adminSigStrokes = it },
-                            title = "ODIYA Counter-Signature *",
+                            title = "Shoppapp Counter-Signature *",
                             testTagPrefix = "admin_mou_counter_sig_${partner.id}"
                         )
                         Button(
                             onClick = {
                                 if (adminSigStrokes.isBlank()) {
-                                    Toast.makeText(context, "Please draw ODIYA Admin counter-signature.", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Please draw Shoppapp Admin counter-signature.", Toast.LENGTH_SHORT).show()
                                     return@Button
                                 }
                                 onCounterSignAndFinalize(
@@ -1249,7 +1249,7 @@ private fun AdminPartnerAgreementsSection(
                         SignaturePreviewBox(
                             strokesData = partner.adminCounterSignatureStrokes,
                             signerName = partner.adminCounterSignatureName,
-                            roleLabel = if (isTerminated) "ODIYA ADMIN COUNTER-SIGNATURE (TERMINATED)" else "ODIYA ADMIN COUNTER-SIGNATURE (FINALIZED)"
+                            roleLabel = if (isTerminated) "SHOPPAPP ADMIN COUNTER-SIGNATURE (TERMINATED)" else "SHOPPAPP ADMIN COUNTER-SIGNATURE (FINALIZED)"
                         )
                         OutlinedButton(
                             onClick = { showCounterSignPad = !showCounterSignPad },
@@ -1270,20 +1270,20 @@ private fun AdminPartnerAgreementsSection(
                             OutlinedTextField(
                                 value = adminSignatoryName,
                                 onValueChange = { adminSignatoryName = it },
-                                label = { Text("ODIYA Admin Signatory Name") },
+                                label = { Text("Shoppapp Admin Signatory Name") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             SignaturePadBox(
                                 strokesData = adminSigStrokes,
                                 onStrokesChanged = { adminSigStrokes = it },
-                                title = "ODIYA Counter-Signature Pad *",
+                                title = "Shoppapp Counter-Signature Pad *",
                                 testTagPrefix = "admin_mou_counter_sig_${partner.id}"
                             )
                             Button(
                                 onClick = {
                                     if (adminSigStrokes.isBlank()) {
-                                        Toast.makeText(context, "Please draw ODIYA Admin counter-signature.", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Please draw Shoppapp Admin counter-signature.", Toast.LENGTH_SHORT).show()
                                         return@Button
                                     }
                                     onCounterSignAndFinalize(
@@ -1498,7 +1498,7 @@ private fun AdminPartnerStagingBatchSection(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                "ODIYA Fee: ${sub.commissionPercent}% • Batch: ${sub.batchNumber} • ${sub.partnerIdentifierIcon.ifBlank { "🏷️" }} ${sub.partnerIdentifierLabel.ifBlank { sub.partnerName.take(10) }}",
+                                "Shoppapp Fee: ${sub.commissionPercent}% • Batch: ${sub.batchNumber} • ${sub.partnerIdentifierIcon.ifBlank { "🏷️" }} ${sub.partnerIdentifierLabel.ifBlank { sub.partnerName.take(10) }}",
                                 fontSize = 11.sp,
                                 color = CyberCyan,
                                 fontWeight = FontWeight.Bold
@@ -1608,7 +1608,7 @@ private fun EditStagedProductDialog(
                     OutlinedTextField(value = price, onValueChange = { price = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Price ₦") }, modifier = Modifier.weight(1f), singleLine = true)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = comm, onValueChange = { comm = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("ODIYA % Fee") }, modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = comm, onValueChange = { comm = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Shoppapp % Fee") }, modifier = Modifier.weight(1f), singleLine = true)
                     OutlinedTextField(value = promo, onValueChange = { promo = it.filter { ch -> ch.isDigit() } }, label = { Text("Promo %") }, modifier = Modifier.weight(1f), singleLine = true)
                 }
                 OutlinedTextField(value = sizes, onValueChange = { sizes = it }, label = { Text("Sizes CSV") }, singleLine = true)
@@ -1734,7 +1734,7 @@ private fun AdminPartnerFolderListSection(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        "Gross: ${nairaFormat.format(gross)} • ODIYA Split: ${nairaFormat.format(profit)} • 30d Hosted: ${nairaFormat.format(folder.totalHostingFeesAutoDeducted)}",
+                        "Gross: ${nairaFormat.format(gross)} • Shoppapp Split: ${nairaFormat.format(profit)} • 30d Hosted: ${nairaFormat.format(folder.totalHostingFeesAutoDeducted)}",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = SuccessGreen
@@ -1862,7 +1862,7 @@ private fun AdminSinglePartnerFolderAnalytics(
                     Text(nairaFormat.format(grossSales), fontWeight = FontWeight.Black, color = Color.White, fontSize = 15.sp)
                 }
                 Column {
-                    Text("ODIYA Auto-Deduct %", fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.7f))
+                    Text("Shoppapp Auto-Deduct %", fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.7f))
                     Text(
                         nairaFormat.format(maxOf(profitEarned, folder.totalAutoDeducted247Share)),
                         fontWeight = FontWeight.Black,
@@ -2123,7 +2123,7 @@ private fun AdminSinglePartnerFolderAnalytics(
                 color = Color(0xFFEF4444)
             )
             Text(
-                text = "If a Partner fails to log into the app and Add-to-Cart an offline-sold product, ODIYA reserves the MOU right to collect the accrued hosting unit cost % from that product.",
+                text = "If a Partner fails to log into the app and Add-to-Cart an offline-sold product, Shoppapp reserves the MOU right to collect the accrued hosting unit cost % from that product.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -2224,7 +2224,7 @@ private fun AdminSinglePartnerFolderAnalytics(
                 Text("Folder Payment Accounts (OPay & Moniepoint)", fontWeight = FontWeight.Black, fontSize = 13.sp)
             }
             Text(
-                text = "Customer checkout for ${folder.businessName}'s items routes to these accounts & triggers automated payment alerts to both ODIYA and ${folder.businessName}.",
+                text = "Customer checkout for ${folder.businessName}'s items routes via Paystack One-Time Account / OPay & triggers automated payment alerts to both Shoppapp and ${folder.businessName}.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -2280,7 +2280,7 @@ private fun AdminSinglePartnerFolderAnalytics(
                 }
             }
             Text(
-                text = "Splits customer Paystack payments: ODIYA main account receives ${folder.stipulatedCommissionPercent}% commission + due Hosting Fee offset; Partner Subaccount (${psSubaccountCode.ifBlank { "unregistered" }}) receives Partner Net payout.",
+                text = "Splits customer Paystack payments: Shoppapp main account receives ${folder.stipulatedCommissionPercent}% commission + due Hosting Fee offset; Partner Subaccount (${psSubaccountCode.ifBlank { "unregistered" }}) receives Partner Net payout.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -2379,7 +2379,7 @@ private fun AdminSinglePartnerFolderAnalytics(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Auto-Deduct Due Hosting Fee in Paystack Split", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                    Text("Routes due hosting fee into ODIYA's share during product sales.", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Routes due hosting fee into Shoppapp's share during product sales.", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(
                     checked = psAutoDeductHosting,
@@ -2397,7 +2397,7 @@ private fun AdminSinglePartnerFolderAnalytics(
                     .testTag("admin_pay_hosting_paystack_button")
             ) {
                 Text(
-                    text = "Pay Monthly Hosting Fee via Paystack (100% ODIYA)",
+                    text = "Pay Monthly Hosting Fee via Paystack (100% Shoppapp)",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Black
                 )
@@ -2510,7 +2510,7 @@ private fun AdminSinglePartnerFolderAnalytics(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Amount: ${nairaFormat.format(txn.grossAmount)}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "ODIYA Profit (${txn.commissionPercent}%): ${nairaFormat.format(txn.commissionProfitAmount)}",
+                            "Shoppapp Profit (${txn.commissionPercent}%): ${nairaFormat.format(txn.commissionProfitAmount)}",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Black,
                             color = AccentGold

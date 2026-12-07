@@ -3,7 +3,7 @@ package com.example.data.model
 import java.util.UUID
 
 enum class PartnerAgreementStatus(val label: String) {
-    PENDING_FINALIZATION("Awaiting ODIYA Signature"),
+    PENDING_FINALIZATION("Awaiting Shoppapp Signature"),
     FINALIZED("Agreement Finalized & Active"),
     SUSPENDED("Paused / Expired"),
     TERMINATED("Contract Terminated • Products Deleted")

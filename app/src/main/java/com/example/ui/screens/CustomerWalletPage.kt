@@ -150,7 +150,7 @@ fun CustomerWalletPage(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.AccountBalanceWallet,
-                                    contentDescription = "ODIYA Wallet",
+                                    contentDescription = "Shoppapp Wallet",
                                     tint = CyberCyan,
                                     modifier = Modifier.size(22.dp)
                                 )
@@ -158,7 +158,7 @@ fun CustomerWalletPage(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "ODIYA BUYER WALLET & ESCROW",
+                                    text = "SHOPPAPP BUYER WALLET & ESCROW",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Black,
                                     color = CyberCyan,
@@ -293,7 +293,7 @@ fun CustomerWalletPage(
                     )
                 }
                 Text(
-                    text = "Prepaid payments stay held in ODIYA Escrow for 24 hours, and Payment on Delivery payments stay held for 1 hour so you can inspect & test at home before release.",
+                    text = "All confirmed payments (Online Prepaid, Home POD, and Pickup Station) stay held in Shoppapp Escrow for 24 hours before release to Shoppapp's main account.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

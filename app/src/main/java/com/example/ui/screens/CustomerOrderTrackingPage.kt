@@ -662,7 +662,7 @@ private fun TrackedOrderDetailCard(
                 StatusUpdate(
                     status = OrderStatus.PENDING_VERIFICATION,
                     timestamp = order.createdAt,
-                    note = "Order placed & submitted to ODIYA"
+                    note = "Order placed & submitted to Shoppapp"
                 )
             )
         }

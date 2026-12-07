@@ -1267,12 +1267,12 @@ class FeatureUpgradeVerificationTest {
         assertFalse(viewModel.currentCustomer.value?.isAdmin == true)
         assertFalse(viewModel.isAdminUnlocked.value)
 
-        // Admin sign-in via Sign In portal with admin identifier + admin password works cleanly
+        // Admin sign-in via Sign In portal with admin identifier (shoppapp-admin / legacy odiya-admin) works cleanly
         viewModel.signOut()
         pumpLooper(2)
         var adminSignInOk = false
         viewModel.signIn(
-            phoneOrEmail = "odiya-admin",
+            phoneOrEmail = "shoppapp-admin",
             pass = viewModel.adminPassword.value,
             onSuccess = { adminSignInOk = true },
             onError = {}
@@ -1355,7 +1355,7 @@ class FeatureUpgradeVerificationTest {
         composeRule.onNodeWithTag("bank_box_clipboard_paste_hint")
             .performScrollTo()
             .assertIsDisplayed()
-            .assertTextContains("Tap to paste odiya account number and total amount", substring = true)
+            .assertTextContains("Tap to paste shoppapp account number and total amount", substring = true)
 
         val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         val recordedClips = mutableListOf<String>()
@@ -1765,8 +1765,8 @@ class FeatureUpgradeVerificationTest {
         composeRule.onNodeWithText("Merchant Payment Receipt Automatically Pasted", substring = true)
             .assertIsDisplayed()
 
-        // Open Moniepoint Merchant Portal and click "Send Receipt as Word"
-        composeRule.onNodeWithText("Moniepoint MFB", substring = true)
+        // Re-open OPay Merchant Portal and click "Send Receipt as Word"
+        composeRule.onNodeWithTag("direct_portal_opay_button")
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
@@ -1778,7 +1778,7 @@ class FeatureUpgradeVerificationTest {
 
         runBlocking {
             repeat(25) {
-                if (viewModel.pendingSharedReceipt.value?.sourceAppLabel == "${PaymentMethod.MONIEPOINT.title} (WORD)") return@repeat
+                if (viewModel.pendingSharedReceipt.value?.sourceAppLabel == "${PaymentMethod.OPAY.title} (WORD)") return@repeat
                 pumpLooper(4)
             }
         }
@@ -1786,7 +1786,7 @@ class FeatureUpgradeVerificationTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(
-            "${PaymentMethod.MONIEPOINT.title} (WORD)",
+            "${PaymentMethod.OPAY.title} (WORD)",
             viewModel.pendingSharedReceipt.value?.sourceAppLabel
         )
         assertTrue(viewModel.pendingSharedReceipt.value?.receiptUri?.startsWith("file://") == true)
@@ -1957,7 +1957,7 @@ class FeatureUpgradeVerificationTest {
         composeRule.onNodeWithTag("checkout_merchant_instruction_card")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("PAYSTACK, OPAY, MONIEPOINT & PALMPAY", substring = true)
+        composeRule.onNodeWithText("PAYSTACK ONE-TIME ACCOUNT & COMPATIBLE CHANNELS", substring = true)
             .assertIsDisplayed()
         composeRule.onNodeWithTag("checkout_paystack_card")
             .performScrollTo()

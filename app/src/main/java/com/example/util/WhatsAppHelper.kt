@@ -100,7 +100,7 @@ object WhatsAppHelper {
             *Current Status:* ${order.status.label}
             *Amount:* ${naira.format(order.totalAmount)}
             ${if (order.verificationNote.isNotBlank()) "*Note:* ${order.verificationNote}\n" else ""}
-            Thank you for shopping with ODIYA!
+            Thank you for shopping with Shoppapp!
         """.trimIndent()
         openWhatsAppChat(context, order.customerPhone, msg)
     }
@@ -134,7 +134,7 @@ object WhatsAppHelper {
             *Customer:* $customerName ($customerPhone)
             *Items:* $productDetails
             *Gross Sale Amount:* ${naira.format(grossAmount)}
-            *ODIYA Commission (${String.format(Locale.US, "%.1f", commissionPercent)}%):* ${naira.format(commissionProfit)}
+            *Shoppapp Commission (${String.format(Locale.US, "%.1f", commissionPercent)}%):* ${naira.format(commissionProfit)}
             *Partner Net Payout:* ${naira.format(partnerNetPayout)}
             
             *Payment Channel:* $paymentMethodLabel

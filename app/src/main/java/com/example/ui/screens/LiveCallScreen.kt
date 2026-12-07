@@ -911,7 +911,7 @@ fun LiveCallScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = if (showAdminControl) "LIVE CHAT • CUSTOMER DESK" else "LIVE CHAT WITH ODIYA ADMIN",
+                                        text = if (showAdminControl) "LIVE CHAT • CUSTOMER DESK" else "LIVE CHAT WITH SHOPPAPP ADMIN",
                                         color = CyberCyan,
                                         fontWeight = FontWeight.Black,
                                         fontSize = 11.5.sp
@@ -998,7 +998,7 @@ fun LiveCallScreen(
                             if (callState.chatMessages.isEmpty()) {
                                 item {
                                     Text(
-                                        text = "Live Chat is open. Send a message below to talk directly with ${if (showAdminControl) "the customer" else "ODIYA Admin"} in real time, or tap a quick prompt above.",
+                                        text = "Live Chat is open. Send a message below to talk directly with ${if (showAdminControl) "the customer" else "Shoppapp Admin"} in real time, or tap a quick prompt above.",
                                         color = Color.White.copy(alpha = 0.72f),
                                         fontSize = 12.5.sp,
                                         lineHeight = 18.sp

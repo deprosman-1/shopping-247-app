@@ -29,7 +29,7 @@ sealed class ApkInstallLaunchResult {
 object ApkUpdateInstaller {
     private const val FILE_PROVIDER_AUTHORITY = "com.aistudio.deprosboutique.kqwmxp.fileprovider"
     private const val UPDATE_DIR = "apk_share"
-    private const val UPDATE_FILENAME = "odiya-update.apk"
+    private const val UPDATE_FILENAME = "shoppapp-update.apk"
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()

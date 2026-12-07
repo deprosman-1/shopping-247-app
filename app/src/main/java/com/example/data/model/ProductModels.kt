@@ -368,22 +368,28 @@ data class CartItem(
     val tenPercentOfProfit: Double get() = itemProfit * 0.10
 }
 
-enum class PaymentMethod(val title: String, val subtitle: String) {
-    PAYSTACK("Paystack Checkout", "Instant Card, Bank Transfer, USSD & OPay via Paystack"),
+enum class PaymentMethod(
+    val title: String,
+    val subtitle: String,
+    val isPaystackCompatibleOption: Boolean = true
+) {
+    PAYSTACK("Paystack Checkout", "Paystack One-Time Account, Card, Bank Transfer, USSD & OPay"),
     SAVED_CARD("Saved Card (1-Click)", "Paystack tokenized card checkout without re-entering card details"),
-    WALLET("ODIYA Wallet Balance", "Pay seamlessly using refunded / internal wallet credit"),
-    OPAY("OPay Transfer", "Direct transfer to official OPay Merchant Account"),
-    MONIEPOINT("Moniepoint MFB", "Fast transfer to Moniepoint Commercial Account"),
-    PALMPAY("PalmPay Wallet", "Direct instant transfer to official ODIYA PalmPay Account"),
+    WALLET("Shoppapp Wallet Balance", "Pay seamlessly using refunded / internal wallet credit"),
+    OPAY("OPay (via Paystack 1-Time Acct)", "Pay via OPay using Paystack one-time account & exact total auto-pasted"),
+    @Deprecated("Removed: Moniepoint is not connected natively to Paystack; retained only for historical order decoding")
+    MONIEPOINT("Moniepoint MFB (Legacy)", "Legacy offline record", isPaystackCompatibleOption = false),
+    @Deprecated("Removed: PalmPay is not connected natively to Paystack; retained only for historical order decoding")
+    PALMPAY("PalmPay Wallet (Legacy)", "Legacy offline record", isPaystackCompatibleOption = false),
     POS_TRANSFER("POS Terminal Transfer", "Offline POS card swipe or terminal slip transfer"),
-    CASH_ON_DELIVERY("Payment on Delivery", "Pay at doorstep via Paystack one-time generated account (Dispatch rider confirms payment)")
+    CASH_ON_DELIVERY("Payment on Delivery / Pickup", "Send order now & pay at delivery or Pickup Station via Paystack one-time account (24h Escrow)")
 }
 
 enum class CreditVerificationStatus(val label: String) {
-    PENDING_CREDIT("Awaiting ODIYA Account Credit Alert"),
-    PAYMENT_FAILED_UNCREDITED("ORDER & PAYMENT FAILED — Not Yet Credited"),
+    PENDING_CREDIT("Awaiting Shoppapp Account Credit Alert"),
+    PAYMENT_FAILED_UNCREDITED("ORDER & PAYMENT FAILED / DECLINED — Not Credited"),
     CONFIRMED_CREDITED("ORDER & PAYMENT CONFIRMED — Account Credited"),
-    NETWORK_DELAYED_PENDING("Network Delayed — Queued for Auto-Confirmation")
+    NETWORK_DELAYED_PENDING("Network Delayed — Eligible for 1-Hr Cure to Escrow")
 }
 
 enum class OrderStatus(val label: String) {
@@ -470,7 +476,7 @@ enum class PaystackPaymentChannelMode(
 }
 
 data class StoreProfileConfig(
-    val storeName: String = "ODIYA",
+    val storeName: String = "Shoppapp",
     val tagline: String = "Shopping with ease and comfort",
     val phoneNumber: String = "",
     val secondaryPhoneNumber: String = "",
@@ -478,11 +484,11 @@ data class StoreProfileConfig(
     val supportEmail: String = "",
     val storeAddress: String = "",
     val opayAccountNumber: String = "",
-    val opayAccountName: String = "ODIYA",
+    val opayAccountName: String = "Shoppapp",
     val moniepointAccountNumber: String = "",
-    val moniepointAccountName: String = "ODIYA",
+    val moniepointAccountName: String = "Shoppapp",
     val palmpayAccountNumber: String = "",
-    val palmpayAccountName: String = "ODIYA",
+    val palmpayAccountName: String = "Shoppapp",
     val posTerminalId: String = "",
     val posTerminalName: String = "",
     val extraBankName: String = "",
@@ -553,7 +559,7 @@ data class PreOrderRequest(
     val customerPhone: String,
     val productName: String,
     val brandName: String,
-    val category: String = "Odiya Item",
+    val category: String = "Shoppapp Item",
     val preferredSize: String = "Standard",
     val preferredColor: String = "Any",
     val targetBudget: Double = 0.0,

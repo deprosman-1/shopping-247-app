@@ -9,7 +9,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.DeprosDatabase
 import com.example.data.model.CartItem
+import com.example.data.model.CreditVerificationStatus
 import com.example.data.model.EscrowStatus
 import com.example.data.model.Order
 import com.example.data.model.OrderStatus
@@ -311,13 +313,13 @@ class OrderAndPartnerEnhancementsTest {
     }
 
     @Test
-    fun podOrder_appliesOneHourHomeInspectionEscrowOnConfirmation_andDisplaysTimer() = runBlocking {
+    fun podOrder_applies24HourEscrowOnConfirmation_andDisplaysTimer() = runBlocking {
         val podItem = Product(
             id = "prod-pod-escrow-1",
             title = "Smart Blender Pro",
             category = "Electronics",
-            brand = "ODIYA",
-            availableBrands = listOf("ODIYA"),
+            brand = "Shoppapp",
+            availableBrands = listOf("Shoppapp"),
             availableSizes = listOf("Standard"),
             availableColors = listOf(ProductColor("Silver", "#94A3B8")),
             basePrice = 45_000.0,
@@ -326,7 +328,7 @@ class OrderAndPartnerEnhancementsTest {
             description = "Tested appliance"
         )
         viewModel.repository.saveProduct(podItem)
-        viewModel.addToCart(podItem, "ODIYA", "Standard", ProductColor("Silver", "#94A3B8"))
+        viewModel.addToCart(podItem, "Shoppapp", "Standard", ProductColor("Silver", "#94A3B8"))
 
         var podOrderId = ""
         viewModel.placeOrder(
@@ -363,18 +365,21 @@ class OrderAndPartnerEnhancementsTest {
         }
         assertTrue(riderConfirmed)
 
-        val oneHourMs = 60L * 60L * 1000L
+        val twentyFourHoursMs = 24L * 60L * 60L * 1000L
         val afterConfirmOrder = viewModel.allOrders.value.first { it.orderId == podOrderId }
         val heldEntry = viewModel.escrowLedger.value.first { it.orderId == podOrderId }
         assertEquals(EscrowStatus.HELD, afterConfirmOrder.escrowStatus)
         assertEquals(EscrowStatus.HELD, heldEntry.status)
         assertTrue(
-            "POD Escrow hold must be ~1 hour (not 24 hours)",
-            heldEntry.releaseAfterAt in (confirmStartMs + oneHourMs - 10_000L)..(System.currentTimeMillis() + oneHourMs + 10_000L)
+            "POD Escrow hold must be 24 hours",
+            heldEntry.releaseAfterAt in (confirmStartMs + twentyFourHoursMs - 10_000L)..(System.currentTimeMillis() + twentyFourHoursMs + 10_000L)
         )
-        assertTrue(heldEntry.note.contains("1-hour", ignoreCase = true))
+        assertTrue(
+            heldEntry.note.contains("24 hours", ignoreCase = true) ||
+                heldEntry.note.contains("24-Hr", ignoreCase = true)
+        )
 
-        // At +59 minutes, Escrow must stay HELD so buyer can inspect/test at home
+        // At +23h59m, Escrow must stay HELD for the full 24-hour protection window
         viewModel.processExpiredEscrowReleasesLocalAndCloud(nowMillis = heldEntry.releaseAfterAt - 60_000L)
         repeat(8) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -382,7 +387,7 @@ class OrderAndPartnerEnhancementsTest {
         }
         assertEquals(EscrowStatus.HELD, viewModel.escrowLedger.value.first { it.orderId == podOrderId }.status)
 
-        // Verify live 1-Hour Home Inspection Escrow countdown renders on OrderPodPaystackAccountCard
+        // Verify live 24-Hr POD Escrow countdown renders on OrderPodPaystackAccountCard
         composeRule.setContent {
             MyApplicationTheme(darkTheme = false) {
                 OrderPodPaystackAccountCard(
@@ -395,7 +400,7 @@ class OrderAndPartnerEnhancementsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pod_inspection_escrow_timer_$podOrderId").assertExists()
 
-        // After 1 hour passes, POD Escrow auto-releases cleanly
+        // After 24 hours passes, POD Escrow auto-releases cleanly to Shoppapp main account
         viewModel.processExpiredEscrowReleasesLocalAndCloud(nowMillis = heldEntry.releaseAfterAt + 1_000L)
         repeat(10) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -403,6 +408,110 @@ class OrderAndPartnerEnhancementsTest {
         }
         val releasedEntry = viewModel.escrowLedger.value.first { it.orderId == podOrderId }
         assertEquals(EscrowStatus.RELEASED, releasedEntry.status)
-        assertTrue(releasedEntry.note.contains("1-hour POD", ignoreCase = true))
+    }
+
+    @Test
+    fun paystackCompatibleChannels_excludeMoniepointAndPalmpay_andVerifyCureWindow() = runBlocking {
+        // Moniepoint & PalmPay are excluded from Paystack-compatible checkout options
+        assertFalse(PaymentMethod.MONIEPOINT.isPaystackCompatibleOption)
+        assertFalse(PaymentMethod.PALMPAY.isPaystackCompatibleOption)
+        assertTrue(PaymentMethod.PAYSTACK.isPaystackCompatibleOption)
+        assertTrue(PaymentMethod.OPAY.isPaystackCompatibleOption)
+        assertTrue(PaymentMethod.SAVED_CARD.isPaystackCompatibleOption)
+        assertTrue(PaymentMethod.CASH_ON_DELIVERY.isPaystackCompatibleOption)
+
+        val item = Product(
+            id = "prod-cure-1",
+            title = "Shoppapp Signature Loafers",
+            category = "Shoes",
+            brand = "Shoppapp",
+            availableBrands = listOf("Shoppapp"),
+            availableSizes = listOf("42"),
+            availableColors = listOf(ProductColor("Black", "#111827")),
+            basePrice = 30_000.0,
+            stockQuantity = 10,
+            imageUrl = "",
+            description = "Leather loafers"
+        )
+        viewModel.repository.saveProduct(item)
+        val dao = DeprosDatabase.getDatabase(app).dao()
+
+        // 1. Failed/Declined payment within 1-hour cure window cures into 24h Escrow upon credit alert
+        viewModel.addToCart(item, "Shoppapp", "42", ProductColor("Black", "#111827"))
+        var withinCureId = ""
+        viewModel.placeOrder(
+            customerName = "Bisi Ade",
+            customerEmail = "bisi@shoppapp.store",
+            customerPhone = "08011112222",
+            deliveryAddress = "Ikeja, Lagos",
+            paymentMethod = PaymentMethod.PAYSTACK,
+            paymentAccountOrTerminal = "Paystack One-Time Acct",
+            paymentReference = "PSK-CURE-1",
+            senderName = "Bisi Ade",
+            deliveryConditionTitle = "Standard",
+            deliveryFeeAmount = 0.0,
+            isCreditAlertReceived = false,
+            creditVerificationStatus = CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED,
+            onSuccess = { withinCureId = it.orderId },
+            onFailure = {}
+        )
+        repeat(12) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(40)
+        }
+        assertTrue(withinCureId.isNotBlank())
+        assertFalse(viewModel.escrowLedger.value.any { it.orderId == withinCureId })
+
+        viewModel.recordOrderCreditAlertReceived(withinCureId, "Network Restored Credit", enforceFailedCureWindow = true)
+        repeat(14) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(40)
+        }
+        val curedOrder = viewModel.allOrders.value.first { it.orderId == withinCureId }
+        assertTrue(curedOrder.isCreditAlertConfirmed)
+        assertEquals(CreditVerificationStatus.CONFIRMED_CREDITED, curedOrder.creditVerificationStatus)
+        assertEquals(EscrowStatus.HELD, curedOrder.escrowStatus)
+
+        // 2. Failed/Declined payment PAST 1-hour cure window stays uncredited & excluded from Escrow
+        viewModel.addToCart(item, "Shoppapp", "42", ProductColor("Black", "#111827"))
+        var expiredCureId = ""
+        viewModel.placeOrder(
+            customerName = "Sadiq Musa",
+            customerEmail = "sadiq@shoppapp.store",
+            customerPhone = "08022223333",
+            deliveryAddress = "Abuja",
+            paymentMethod = PaymentMethod.OPAY,
+            paymentAccountOrTerminal = "Paystack One-Time Acct",
+            paymentReference = "PSK-CURE-2",
+            senderName = "Sadiq Musa",
+            deliveryConditionTitle = "Standard",
+            deliveryFeeAmount = 0.0,
+            isCreditAlertReceived = false,
+            creditVerificationStatus = CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED,
+            onSuccess = { expiredCureId = it.orderId },
+            onFailure = {}
+        )
+        repeat(12) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(40)
+        }
+        assertTrue(expiredCureId.isNotBlank())
+        val existingEntity = dao.getOrderById(expiredCureId)!!
+        dao.insertOrder(existingEntity.copy(createdAt = System.currentTimeMillis() - (75L * 60L * 1000L)))
+        repeat(10) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(40)
+        }
+
+        viewModel.recordOrderCreditAlertReceived(expiredCureId, "Late Credit", enforceFailedCureWindow = true)
+        repeat(14) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(40)
+        }
+        val expiredOrder = viewModel.allOrders.value.first { it.orderId == expiredCureId }
+        assertFalse(expiredOrder.isCreditAlertConfirmed)
+        assertEquals(CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED, expiredOrder.creditVerificationStatus)
+        assertEquals(EscrowStatus.NONE, expiredOrder.escrowStatus)
+        assertFalse(viewModel.escrowLedger.value.any { it.orderId == expiredCureId })
     }
 }

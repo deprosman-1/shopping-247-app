@@ -131,14 +131,47 @@ Deno.serve(async (req: Request) => {
       if (txStatus === "success" && orderId && purpose !== "PARTNER_HOSTING_FEE") {
         const nowMs = Date.now();
         const oneDayMs = 24 * 60 * 60 * 1000;
+        const oneHourMs = 60 * 60 * 1000;
         const releaseAt = nowMs + oneDayMs;
         const amountNaira = amountKobo / 100;
         const customerId = String(txData.metadata?.customer_id ?? "").trim();
         const customerPhone = String(txData.metadata?.customer_phone ?? txData.customer?.phone ?? "");
+
+        const { data: existingOrder } = await supabase
+          .from("orders")
+          .select("payment_status, created_at, verification_note")
+          .eq("order_id", orderId)
+          .maybeSingle();
+
+        const existingPayStatus = String(existingOrder?.payment_status ?? "").toLowerCase();
+        const createdAtMs = Number(existingOrder?.created_at ?? 0);
+        const cureExpired = existingPayStatus === "failed" && createdAtMs > 0 && (nowMs - createdAtMs) > oneHourMs;
+        if (cureExpired) {
+          const declinedNote = `PAYMENT DECLINED — 1-hour network cure window expired for Ref ${reference}. Excluded from Escrow.`;
+          await supabase
+            .from("orders")
+            .update({
+              payment_status: "failed",
+              escrow_status: "NONE",
+              verification_note: declinedNote,
+            })
+            .eq("order_id", orderId);
+
+          return new Response(
+            JSON.stringify({
+              status: false,
+              declined_expired: true,
+              message: declinedNote,
+              data: txData,
+            }),
+            { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+          );
+        }
+
         const splitTag = partnerNetKobo > 0
-          ? ` • Split: ODIYA ₦${Math.round(odiyaShareKobo / 100).toLocaleString("en-NG")} / Partner ₦${Math.round(partnerNetKobo / 100).toLocaleString("en-NG")}`
+          ? ` • Split: Shoppapp ₦${Math.round(odiyaShareKobo / 100).toLocaleString("en-NG")} / Partner ₦${Math.round(partnerNetKobo / 100).toLocaleString("en-NG")}`
           : "";
-        const verifyNote = `ORDER & PAYMENT CONFIRMED — Paystack verified (${channel}) • Ref ${reference}${splitTag} • Held in Escrow`;
+        const verifyNote = `ORDER & PAYMENT CONFIRMED — Paystack verified (${channel}) • Ref ${reference}${splitTag} • Held in 24h Escrow`;
         const { error: updateErr } = await supabase
           .from("orders")
           .update({
@@ -211,7 +244,7 @@ Deno.serve(async (req: Request) => {
               status: "HELD",
               held_at: nowMs,
               release_after_at: releaseAt,
-              note: "Locked in ODIYA Escrow upon Paystack verification until delivery confirmation",
+              note: "Locked in Shoppapp Escrow upon Paystack verification for 24h protection",
             },
             { onConflict: "order_id" },
           );
@@ -257,7 +290,7 @@ Deno.serve(async (req: Request) => {
               audience: "CUSTOMER",
               category: "PAYMENT",
               title: `ORDER & PAYMENT CONFIRMED (${orderId})`,
-              body: `ODIYA account credited ₦${Math.round(amountNaira).toLocaleString("en-NG")} via Paystack (${channel}). Funds protected in Escrow until delivery confirmation.`,
+              body: `Shoppapp account credited ₦${Math.round(amountNaira).toLocaleString("en-NG")} via Paystack (${channel}). Funds protected in 24h Escrow before release.`,
               reference_id: orderId,
               dedup_key: `pay_ok_${orderId}`,
               created_at: nowMs,

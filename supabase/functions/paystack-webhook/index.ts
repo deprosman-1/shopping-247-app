@@ -56,7 +56,7 @@ async function sendWhatsAppMessage(toPhone: string, message: string): Promise<bo
 
 async function sendTermiiSmsFallback(toPhone: string, message: string): Promise<boolean> {
   const apiKey = Deno.env.get("TERMII_API_KEY")?.trim();
-  const senderId = Deno.env.get("TERMII_SENDER_ID")?.trim() || "ODIYA";
+  const senderId = Deno.env.get("TERMII_SENDER_ID")?.trim() || "Shoppapp";
   const normalized = normalizeNgPhone(toPhone);
   if (!apiKey || !normalized) return false;
   try {
@@ -285,10 +285,11 @@ Deno.serve(async (req: Request) => {
     const nowMs = Date.now();
     if (eventName === "charge.success" && orderId && purpose !== "PARTNER_HOSTING_FEE") {
       const oneDayMs = 24 * 60 * 60 * 1000;
+      const oneHourMs = 60 * 60 * 1000;
       const releaseAt = nowMs + oneDayMs;
       const { data: existingOrder } = await supabase
         .from("orders")
-        .select("customer_id, status_updates_json, total_amount, payment_status, status, customer_name, customer_phone, stock_decremented")
+        .select("customer_id, status_updates_json, total_amount, payment_status, status, customer_name, customer_phone, stock_decremented, created_at")
         .eq("order_id", orderId)
         .maybeSingle();
 
@@ -306,14 +307,34 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      const createdAtMs = Number(existingOrder?.created_at ?? 0);
+      const isFailedCureExpired =
+        String(existingOrder?.payment_status ?? "").toLowerCase() === "failed" &&
+        createdAtMs > 0 &&
+        (nowMs - createdAtMs) > oneHourMs;
+      if (isFailedCureExpired) {
+        await supabase
+          .from("orders")
+          .update({
+            payment_status: "failed",
+            escrow_status: "NONE",
+            verification_note: `PAYMENT DECLINED — 1-hour network cure window expired for Ref ${reference}. Excluded from Escrow.`,
+          })
+          .eq("order_id", orderId);
+        return new Response(
+          JSON.stringify({ received: true, declined_expired: true, reference, order_id: orderId }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+
       const alreadyPaid = String(existingOrder?.payment_status ?? "").toLowerCase() === "paid" &&
         String(existingOrder?.status ?? "").toUpperCase() === "CONFIRMED";
 
       const existingUpdates = String(existingOrder?.status_updates_json ?? "").trim();
       const splitTag = partnerNetKobo > 0
-        ? ` • Split: ODIYA ₦${Math.round(odiyaShareKobo / 100).toLocaleString("en-NG")} / Partner ₦${Math.round(partnerNetKobo / 100).toLocaleString("en-NG")}`
+        ? ` • Split: Shoppapp ₦${Math.round(odiyaShareKobo / 100).toLocaleString("en-NG")} / Partner ₦${Math.round(partnerNetKobo / 100).toLocaleString("en-NG")}`
         : "";
-      const note = `ORDER & PAYMENT CONFIRMED — Paystack webhook (${channel}) • ₦${amountNaira.toLocaleString("en-NG")} • Ref ${reference}${splitTag} • Held in Escrow`;
+      const note = `ORDER & PAYMENT CONFIRMED — Paystack webhook (${channel}) • ₦${amountNaira.toLocaleString("en-NG")} • Ref ${reference}${splitTag} • Held in 24h Escrow`;
       const newEntry = `CONFIRMED|${nowMs}|${note}`;
       const nextUpdates = existingUpdates
         ? (existingUpdates.includes(reference) ? existingUpdates : `${existingUpdates};${newEntry}`)
@@ -398,7 +419,7 @@ Deno.serve(async (req: Request) => {
             status: "HELD",
             held_at: nowMs,
             release_after_at: releaseAt,
-            note: "Funds locked in ODIYA Escrow via webhook until delivery confirmation",
+            note: "Funds locked in Shoppapp Escrow via webhook for 24h protection",
           },
           { onConflict: "order_id" },
         );
@@ -429,18 +450,18 @@ Deno.serve(async (req: Request) => {
             audience: "CUSTOMER",
             category: "PAYMENT",
             title: `ORDER & PAYMENT CONFIRMED (${orderId})`,
-            body: `Hi ${custName}, ODIYA account credited ${formattedAmt} (${channel})! Funds held safely in Escrow until you confirm delivery. Ref: ${reference}.`,
+            body: `Hi ${custName}, Shoppapp account credited ${formattedAmt} (${channel})! Funds held safely in 24h Escrow before release. Ref: ${reference}.`,
             referenceId: orderId,
             dedupKey: `pay_ok_${orderId}`,
           }),
           notifyWithWhatsAppAndSmsFallback(
             custPhone,
-            `ODIYA: Hi ${custName}, your payment of ${formattedAmt} for Order ${orderId} (Ref: ${reference}) is confirmed and held in Escrow until delivery!`,
+            `Shoppapp: Hi ${custName}, your payment of ${formattedAmt} for Order ${orderId} (Ref: ${reference}) is confirmed and held in 24h Escrow!`,
           ),
           adminPhone
             ? notifyWithWhatsAppAndSmsFallback(
               adminPhone,
-              `ODIYA ADMIN ALERT: Order ${orderId} PAID ${formattedAmt} via Paystack (${channel}) by ${custName} (${custPhone}). Ref: ${reference}.`,
+              `SHOPPAPP ADMIN ALERT: Order ${orderId} PAID ${formattedAmt} via Paystack (${channel}) by ${custName} (${custPhone}). Ref: ${reference}.`,
             )
             : Promise.resolve(),
         ]);
@@ -451,7 +472,8 @@ Deno.serve(async (req: Request) => {
           .from("orders")
           .update({
             payment_status: "failed",
-            verification_note: `Paystack payment attempt failed (${channel}) • Ref ${reference}. Customer may retry or use OPay/Moniepoint Transfer.`,
+            escrow_status: "NONE",
+            verification_note: `Paystack payment attempt failed/declined (${channel}) • Ref ${reference}. Excluded from Escrow unless cured within 1 hour via Paystack One-Time Account or OPay.`,
           })
           .eq("order_id", orderId);
         await publishSupabaseInstantPush(supabase, supabaseUrl, serviceRoleKey, {
@@ -460,8 +482,8 @@ Deno.serve(async (req: Request) => {
           targetEmail: txCustomerEmail,
           audience: "CUSTOMER",
           category: "PAYMENT",
-          title: `Payment Attempt Failed / Pending (${orderId})`,
-          body: `ODIYA account not credited yet (${channel}). Tap to retry or use OPay/Moniepoint Transfer.`,
+          title: `Payment Attempt Failed / Declined (${orderId})`,
+          body: `Shoppapp account not credited yet (${channel}). Excluded from Escrow unless cured within 1 hour via Paystack One-Time Account or OPay.`,
           referenceId: orderId,
           dedupKey: `pay_fail_${orderId}_${reference}`,
         });

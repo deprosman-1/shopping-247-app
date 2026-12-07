@@ -68,7 +68,7 @@ class PlayLaunchAndDefenseTest {
     @Test
     fun appTitle_matchesPlayStoreCompliance_notAllCaps() {
         val label = app.getString(R.string.app_name)
-        assertEquals("Odiya", label)
+        assertEquals("Shoppapp", label)
         assertTrue(label.length <= 30)
         assertNotEquals(label, label.uppercase())
     }

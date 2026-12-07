@@ -810,12 +810,12 @@ class EcommerceRepository(
         val phoneKey = normalizePhoneKey(customerPhone)
         val cleanEmail = customerEmail.trim().lowercase()
         val hasCustomerIdentity = customerId.isNotBlank() || phoneKey.isNotBlank() ||
-            (cleanEmail.isNotBlank() && !cleanEmail.endsWith("@247shopping.local") && !cleanEmail.endsWith("@ozich.local") && !cleanEmail.endsWith("@odiya.local") && cleanEmail != "customer.guest@odiya.store")
+            (cleanEmail.isNotBlank() && !cleanEmail.endsWith("@247shopping.local") && !cleanEmail.endsWith("@ozich.local") && !cleanEmail.endsWith("@odiya.local") && !cleanEmail.endsWith("@shoppapp.local") && cleanEmail != "customer.guest@odiya.store" && cleanEmail != "customer.guest@shoppapp.store")
         if (!hasCustomerIdentity) return localOrders
         return localOrders.filter { ord ->
             (customerId.isNotBlank() && ord.customerId == customerId) ||
                 (phoneKey.isNotBlank() && normalizePhoneKey(ord.customerPhone) == phoneKey) ||
-                (cleanEmail.isNotBlank() && !cleanEmail.endsWith("@247shopping.local") && !cleanEmail.endsWith("@ozich.local") && !cleanEmail.endsWith("@odiya.local") && cleanEmail != "customer.guest@odiya.store" && ord.customerEmail.trim().lowercase() == cleanEmail)
+                (cleanEmail.isNotBlank() && !cleanEmail.endsWith("@247shopping.local") && !cleanEmail.endsWith("@ozich.local") && !cleanEmail.endsWith("@odiya.local") && !cleanEmail.endsWith("@shoppapp.local") && cleanEmail != "customer.guest@odiya.store" && cleanEmail != "customer.guest@shoppapp.store" && ord.customerEmail.trim().lowercase() == cleanEmail)
         }
     }
 

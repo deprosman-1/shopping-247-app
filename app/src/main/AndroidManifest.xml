@@ -186,58 +186,58 @@
                 <data android:scheme="deprosboutique" />
             </intent-filter>
 
-            <!-- Direct Receipt / Invoice Share from OPay, Moniepoint, PalmPay, Gallery or Banking Apps -->
-            <intent-filter android:label="ODIYA — Upload Payment Receipt">
+            <!-- Direct Receipt / Invoice Share from Paystack, OPay, Gallery or Banking Apps -->
+            <intent-filter android:label="Shoppapp — Upload Payment Receipt">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
-            <intent-filter android:label="ODIYA — Upload PDF Invoice Receipt">
+            <intent-filter android:label="Shoppapp — Upload PDF Invoice Receipt">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
-            <intent-filter android:label="ODIYA — Upload Word Receipt (.doc)">
+            <intent-filter android:label="Shoppapp — Upload Word Receipt (.doc)">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/msword" />
             </intent-filter>
-            <intent-filter android:label="ODIYA — Upload Word Receipt (.docx)">
+            <intent-filter android:label="Shoppapp — Upload Word Receipt (.docx)">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
             </intent-filter>
-            <intent-filter android:label="ODIYA — Upload HTML / Word Receipt">
+            <intent-filter android:label="Shoppapp — Upload HTML / Word Receipt">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/html" />
             </intent-filter>
-            <intent-filter android:label="ODIYA — Upload Receipt File">
+            <intent-filter android:label="Shoppapp — Upload Receipt File">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
-            <intent-filter android:label="ODIYA — Upload Receipt Summary">
+            <intent-filter android:label="Shoppapp — Upload Receipt Summary">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <intent-filter android:label="ODIYA — Upload Receipt">
+            <intent-filter android:label="Shoppapp — Upload Receipt">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
-            <intent-filter android:label="ODIYA — Upload Payment Receipt">
+            <intent-filter android:label="Shoppapp — Upload Payment Receipt">
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
-            <intent-filter android:label="ODIYA — Upload Receipt">
+            <intent-filter android:label="Shoppapp — Upload Receipt">
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
-            <intent-filter android:label="ODIYA — Open Invoice Receipt">
+            <intent-filter android:label="Shoppapp — Open Invoice Receipt">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" android:mimeType="application/pdf" />

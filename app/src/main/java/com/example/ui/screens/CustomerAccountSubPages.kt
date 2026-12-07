@@ -220,7 +220,7 @@ fun WelcomeCustomerOnlyPage(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Store,
-                        contentDescription = "Nearest ODIYA Pickup Station",
+                        contentDescription = "Nearest Shoppapp Pickup Station",
                         tint = AccentGold,
                         modifier = Modifier.size(16.dp)
                     )
@@ -624,7 +624,7 @@ fun CustomerInboxPage(viewModel: MainViewModel) {
                             color = AccentGold
                         )
                         Text(
-                            text = adminPromo.title.ifBlank { "Limited-time discount active on ODIYA." },
+                            text = adminPromo.title.ifBlank { "Limited-time discount active on Shoppapp." },
                             fontSize = 12.5.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -1135,7 +1135,7 @@ fun CustomerVouchersPage(viewModel: MainViewModel) {
                             onClick = {
                                 val share = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, "Shop on ODIYA with my referral code ${loyaltyAccount.referralCode} for +100 bonus Loyalty Points (₦5,000 Checkout Credit)!")
+                                    putExtra(Intent.EXTRA_TEXT, "Shop on Shoppapp with my referral code ${loyaltyAccount.referralCode} for +100 bonus Loyalty Points (₦5,000 Checkout Credit)!")
                                 }
                                 context.startActivity(Intent.createChooser(share, "Share Referral Code"))
                             }
@@ -1217,7 +1217,7 @@ fun FollowStorePage(
             ) {
                 Icon(
                     imageVector = if (isFollowing) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = "Follow ODIYA",
+                    contentDescription = "Follow Shoppapp",
                     tint = AccentGold,
                     modifier = Modifier.size(40.dp)
                 )
@@ -1229,9 +1229,9 @@ fun FollowStorePage(
                 )
                 Text(
                     text = if (isFollowing) {
-                        "You are now following ODIYA for new arrivals, flash promos, and restock alerts."
+                        "You are now following Shoppapp for new arrivals, flash promos, and restock alerts."
                     } else {
-                        "Follow ODIYA to receive fresh catalog drops, promo offers, and restock updates."
+                        "Follow Shoppapp to receive fresh catalog drops, promo offers, and restock updates."
                     },
                     fontSize = 12.sp,
                     color = Color.White.copy(alpha = 0.9f)
@@ -1241,7 +1241,7 @@ fun FollowStorePage(
                         val nowFollowing = viewModel.toggleFollowStore()
                         Toast.makeText(
                             context,
-                            if (nowFollowing) "✓ Following ODIYA!" else "Unfollowed ODIYA",
+                            if (nowFollowing) "✓ Following Shoppapp!" else "Unfollowed Shoppapp",
                             Toast.LENGTH_SHORT
                         ).show()
                     },
@@ -1256,7 +1256,7 @@ fun FollowStorePage(
                         .testTag("toggle_follow_store_button")
                 ) {
                     Text(
-                        text = if (isFollowing) "FOLLOWING ODIYA ✓" else "FOLLOW ODIYA",
+                        text = if (isFollowing) "FOLLOWING SHOPPAPP ✓" else "FOLLOW SHOPPAPP",
                         fontWeight = FontWeight.Black,
                         fontSize = 13.sp
                     )
@@ -1330,7 +1330,7 @@ fun FollowStorePage(
         ) {
             Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Share ODIYA QR & Invite", fontWeight = FontWeight.Bold)
+            Text("Share Shoppapp QR & Invite", fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -1424,7 +1424,7 @@ fun CustomerPartnershipPage(viewModel: MainViewModel) {
                     Icon(Icons.Default.Handshake, contentDescription = null, tint = AccentGold, modifier = Modifier.size(26.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "PARTNER WITH ODIYA",
+                        text = "PARTNER WITH SHOPPAPP",
                         color = AccentGold,
                         fontWeight = FontWeight.Black,
                         fontSize = 15.sp

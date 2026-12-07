@@ -341,7 +341,7 @@ object CatalogDataSeeder {
                 sizes = listOf("1kg Basket", "3kg Basket", "5kg Crate"),
                 baseStart = 4500,
                 items = listOf(
-                    Triple("Fresh Crisp Red & Green Organic Apples Basket", "Odiya Harvest", "android.resource://com.example/drawable/img_fruits_vegetables"),
+                    Triple("Fresh Crisp Red & Green Organic Apples Basket", "Shoppapp Harvest", "android.resource://com.example/drawable/img_fruits_vegetables"),
                     Triple("Farm-Fresh Sweet Bell Peppers & Plum Tomatoes Pack", "GreenValley Farms", "android.resource://com.example/drawable/img_fruits_vegetables"),
                     Triple("Ripe Sweet Golden Mangoes & Plantain Combo", "TropiFresh", "android.resource://com.example/drawable/img_fruits_vegetables")
                 )
@@ -485,7 +485,7 @@ object CatalogDataSeeder {
                 sizes = listOf("Box of 6", "Family Pack (12)", "Party Tray"),
                 baseStart = 5500,
                 items = listOf(
-                    Triple("Artisanal Flaky Butter Croissants & Brioche Box", "Odiya Bakehouse", "android.resource://com.example/drawable/img_processed_foods_pastries"),
+                    Triple("Artisanal Flaky Butter Croissants & Brioche Box", "Shoppapp Bakehouse", "android.resource://com.example/drawable/img_processed_foods_pastries"),
                     Triple("Classic Oven-Baked Meat Pie & Sausage Roll Combo", "Golden Crust", "android.resource://com.example/drawable/img_processed_foods_pastries"),
                     Triple("Glazed Cinnamon Rolls & Vanilla Bean Muffins Pack", "Royal Pastry", "android.resource://com.example/drawable/img_processed_foods_pastries")
                 )
@@ -497,7 +497,7 @@ object CatalogDataSeeder {
                 sizes = listOf("1kg Pack", "2.5kg Pack", "5kg Carton"),
                 baseStart = 9500,
                 items = listOf(
-                    Triple("Prime Grass-Fed Marbled Beef Cuts (Frozen Pack)", "Odiya ColdChain", "android.resource://com.example/drawable/img_frozen_foods_meat"),
+                    Triple("Prime Grass-Fed Marbled Beef Cuts (Frozen Pack)", "Shoppapp ColdChain", "android.resource://com.example/drawable/img_frozen_foods_meat"),
                     Triple("Whole Cleaned Atlantic Croaker Fish Fillet Pack", "Ocean Harvest", "android.resource://com.example/drawable/img_frozen_foods_meat"),
                     Triple("Tender Boneless Chicken Breast & Wings Family Pack", "Prime Poultry", "android.resource://com.example/drawable/img_frozen_foods_meat")
                 )
@@ -512,7 +512,7 @@ object CatalogDataSeeder {
                         title = name,
                         category = spec.category.displayName,
                         brand = brand,
-                        availableBrands = listOf(brand, "Odiya Select", "Premium OEM"),
+                        availableBrands = listOf(brand, "Shoppapp Select", "Premium OEM"),
                         availableSizes = spec.sizes,
                         availableColors = listOf(
                             ProductColor("Signature Finish", "#064E3B"),
@@ -523,7 +523,7 @@ object CatalogDataSeeder {
                         stockQuantity = 24 + idx * 8,
                         imageUrl = img,
                         model3dType = spec.model3d,
-                        description = "Verified quality $name under ${spec.category.displayName}. Ready for instant dispatch from ODIYA.",
+                        description = "Verified quality $name under ${spec.category.displayName}. Ready for instant dispatch from Shoppapp.",
                         expiryMonthsRemaining = 24,
                         rating = 4.7 + (idx % 3) * 0.1,
                         reviewCount = 38 + idx * 11

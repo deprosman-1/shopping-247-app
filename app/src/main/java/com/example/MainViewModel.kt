@@ -159,14 +159,14 @@ data class OrderTrackingUiState(
 data class AdminPromoConfig(
     val isActive: Boolean = false,
     val discountPercent: Int = 10,
-    val title: String = "ODIYA Special Promo",
+    val title: String = "Shoppapp Special Promo",
     val targetCategory: String? = null, // null indicates storewide across all categories
     val expiresAtMillis: Long = 0L
 )
 
 data class AdminLoyaltyOfferConfig(
     val isActive: Boolean = false,
-    val title: String = "ODIYA Regular Customer Loyalty Offer",
+    val title: String = "Shoppapp Regular Customer Loyalty Offer",
     val designatedCategory: String = "All", // "All" or ProductCategory.displayName
     val minPatronages: Int = 5,
     val windowDays: Int = 60,
@@ -223,6 +223,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val adminPrefs = getApplication<Application>().getSharedPreferences("depros_admin_settings", Context.MODE_PRIVATE)
     private val _paystackCheckoutState = MutableStateFlow(com.example.data.remote.PaystackCheckoutUiState())
     val paystackCheckoutState: StateFlow<com.example.data.remote.PaystackCheckoutUiState> = _paystackCheckoutState.asStateFlow()
+
+    private val _checkoutOneTimeAccount = MutableStateFlow<com.example.data.remote.PaystackOneTimeAccountResult?>(null)
+    val checkoutOneTimeAccount: StateFlow<com.example.data.remote.PaystackOneTimeAccountResult?> = _checkoutOneTimeAccount.asStateFlow()
+
+    private val _isGeneratingCheckoutOneTimeAccount = MutableStateFlow(false)
+    val isGeneratingCheckoutOneTimeAccount: StateFlow<Boolean> = _isGeneratingCheckoutOneTimeAccount.asStateFlow()
+
+    fun clearCheckoutOneTimeAccount() {
+        _checkoutOneTimeAccount.value = null
+    }
 
     private val _checkoutSessionNonce = MutableStateFlow(0L)
     val checkoutSessionNonce: StateFlow<Long> = _checkoutSessionNonce.asStateFlow()
@@ -554,9 +564,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val product = Product(
                     id = pObj.optString("id", ""),
-                    title = pObj.optString("title", "ODIYA Product"),
+                    title = pObj.optString("title", "Shoppapp Product"),
                     category = pObj.optString("category", "General"),
-                    brand = pObj.optString("brand", "ODIYA"),
+                    brand = pObj.optString("brand", "Shoppapp"),
                     availableBrands = pObj.optString("availableBrands", "").split(",").map { it.trim() }.filter { it.isNotBlank() },
                     availableSizes = pObj.optString("availableSizes", "Standard").split(",").map { it.trim() }.filter { it.isNotBlank() },
                     availableColors = colors,
@@ -1323,7 +1333,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val cleanCode = versionCode.coerceAtLeast(1)
             val cleanName = versionName.trim().ifBlank { "1.0" }
             val cleanNotes = releaseNotes.trim().ifBlank {
-                "New code & design updates for ODIYA."
+                "New code & design updates for Shoppapp."
             }
             val cleanUrl = apkDownloadUrl.trim().let {
                 if (it.isBlank()) "" else com.example.util.WebPortalExporter.normalizeApkOrPortalUrl(it)
@@ -1420,7 +1430,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch {
             val cleanMsg = message.trim().ifBlank {
-                "ODIYA scheduled system maintenance & upgrade in progress. Shopping and pending transfers will auto-sync cleanly."
+                "Shoppapp scheduled system maintenance & upgrade in progress. Shopping and pending transfers will auto-sync cleanly."
             }
             val nowMs = System.currentTimeMillis()
             val updatedProfile = _storeProfile.value.copy(
@@ -1432,8 +1442,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val title = when {
                 enabled && isUpgradeNotice -> "🔧 Scheduled Maintenance & App Upgrade"
-                enabled -> "🛠️ ODIYA App Maintenance Alert"
-                else -> "✅ ODIYA Maintenance Completed"
+                enabled -> "🛠️ Shoppapp App Maintenance Alert"
+                else -> "✅ Shoppapp Maintenance Completed"
             }
             val body = if (enabled) cleanMsg else "App upgrade & maintenance completed! Storefront and instant portals are 100% live."
             ShopNotificationHelper.notifyAppMaintenance(
@@ -1855,7 +1865,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun defaultDeliveryOptions(): List<DeliveryOption> = listOf(
         DeliveryOption("opt_a", "Free local pickup / Zone A Express Delivery", 0.0),
-        DeliveryOption("opt_b", "Standard ODIYA City Delivery", 1500.0),
+        DeliveryOption("opt_b", "Standard Shoppapp City Delivery", 1500.0),
         DeliveryOption("opt_c", "Inter-State Regional Delivery", 2500.0),
         DeliveryOption("opt_d", "Nationwide Express Doorstep Delivery", 5000.0),
         DeliveryOption("opt_e", "VIP Special Gift Package Local Delivery", 5000.0),
@@ -2175,7 +2185,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val matched = orders.filter { ord ->
                 (customer.id.isNotBlank() && ord.customerId == customer.id) ||
                     (custPhoneTail.length >= 7 && ord.customerPhone.filter { it.isDigit() }.takeLast(10) == custPhoneTail) ||
-                    (custEmail.isNotBlank() && !custEmail.endsWith("@247shopping.local") && !custEmail.endsWith("@ozich.local") && !custEmail.endsWith("@odiya.local") && custEmail != "customer.guest@odiya.store" && ord.customerEmail.trim().lowercase() == custEmail)
+                    (custEmail.isNotBlank() && !custEmail.endsWith("@247shopping.local") && !custEmail.endsWith("@ozich.local") && !custEmail.endsWith("@odiya.local") && !custEmail.endsWith("@shoppapp.local") && custEmail != "customer.guest@odiya.store" && custEmail != "customer.guest@shoppapp.store" && ord.customerEmail.trim().lowercase() == custEmail)
             }
             matched.ifEmpty { orders }
         }
@@ -2419,18 +2429,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun migrateLegacyStoreBrandPref(key: String): String {
-        val raw = adminPrefs.getString(key, "ODIYA")?.trim().orEmpty()
+        val raw = adminPrefs.getString(key, "Shoppapp")?.trim().orEmpty()
         val isLegacyBrand = raw.isBlank() ||
+            raw.equals("ODIYA", ignoreCase = true) ||
+            raw.equals("ODIYA MALL", ignoreCase = true) ||
             raw.equals("OZICH", ignoreCase = true) ||
             raw.equals("24/7 SHOPPING", ignoreCase = true) ||
             raw.equals("24/7 Smart Shop", ignoreCase = true) ||
             raw.equals("DEPROS 24/7 SMART SHOPPING MALL", ignoreCase = true) ||
             raw.equals("DEPROS BOUTIQUE", ignoreCase = true)
         return if (isLegacyBrand) {
-            if (raw.isNotBlank() && !raw.equals("ODIYA", ignoreCase = true)) {
-                adminPrefs.edit().putString(key, "ODIYA").apply()
+            if (raw.isNotBlank() && !raw.equals("Shoppapp", ignoreCase = true)) {
+                adminPrefs.edit().putString(key, "Shoppapp").apply()
             }
-            "ODIYA"
+            "Shoppapp"
         } else {
             raw
         }
@@ -2569,7 +2581,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             config.updatedAt.takeIf { it > 0L } ?: _storeProfile.value.updatedAt
         }
         val clean = config.copy(
-            storeName = config.storeName.trim().ifBlank { "ODIYA" },
+            storeName = config.storeName.trim().let { if (it.isBlank() || it.equals("ODIYA", ignoreCase = true)) "Shoppapp" else it },
             tagline = config.tagline.trim().ifBlank { "Shopping with ease and comfort" },
             phoneNumber = config.phoneNumber.trim(),
             secondaryPhoneNumber = config.secondaryPhoneNumber.trim(),
@@ -2577,11 +2589,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             supportEmail = config.supportEmail.trim(),
             storeAddress = config.storeAddress.trim(),
             opayAccountNumber = config.opayAccountNumber.trim(),
-            opayAccountName = config.opayAccountName.trim().ifBlank { "ODIYA" },
+            opayAccountName = config.opayAccountName.trim().let { if (it.isBlank() || it.equals("ODIYA", ignoreCase = true)) "Shoppapp" else it },
             moniepointAccountNumber = config.moniepointAccountNumber.trim(),
-            moniepointAccountName = config.moniepointAccountName.trim().ifBlank { "ODIYA" },
+            moniepointAccountName = config.moniepointAccountName.trim().ifBlank { "Shoppapp" },
             palmpayAccountNumber = config.palmpayAccountNumber.trim(),
-            palmpayAccountName = config.palmpayAccountName.trim().ifBlank { "ODIYA" },
+            palmpayAccountName = config.palmpayAccountName.trim().ifBlank { "Shoppapp" },
             posTerminalId = config.posTerminalId.trim(),
             posTerminalName = config.posTerminalName.trim(),
             extraBankName = config.extraBankName.trim(),
@@ -2620,11 +2632,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             res.onSuccess { synced ->
                 val clean = synced.copy(
-                    storeName = synced.storeName.trim().ifBlank { "ODIYA" },
+                    storeName = synced.storeName.trim().let { if (it.isBlank() || it.equals("ODIYA", ignoreCase = true)) "Shoppapp" else it },
                     tagline = synced.tagline.trim().ifBlank { "Shopping with ease and comfort" },
-                    opayAccountName = synced.opayAccountName.trim().ifBlank { "ODIYA" },
-                    moniepointAccountName = synced.moniepointAccountName.trim().ifBlank { "ODIYA" },
-                    palmpayAccountName = synced.palmpayAccountName.trim().ifBlank { "ODIYA" },
+                    opayAccountName = synced.opayAccountName.trim().let { if (it.isBlank() || it.equals("ODIYA", ignoreCase = true)) "Shoppapp" else it },
+                    moniepointAccountName = synced.moniepointAccountName.trim().ifBlank { "Shoppapp" },
+                    palmpayAccountName = synced.palmpayAccountName.trim().ifBlank { "Shoppapp" },
                     paystackCallbackUrl = com.example.data.remote.PaystackGatewayService.sanitizeAndroidCallbackUrl(
                         synced.paystackCallbackUrl
                     ),
@@ -2664,7 +2676,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     versionCode = updated.latestAppVersionCode.coerceAtLeast(1),
                     versionName = updated.latestAppVersionName.ifBlank { "1.0" },
                     releaseNotes = updated.updateReleaseNotes.ifBlank {
-                        "New code & design updates for ODIYA."
+                        "New code & design updates for Shoppapp."
                     },
                     downloadUrl = effectiveReturnUrl
                 )
@@ -2797,7 +2809,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val scopeLabel = targetCategory?.let { "on $it" } ?: "Storewide"
             dispatchSupabasePushNotification(
                 title = "Flash Promo Live: $cleanPercent% OFF $scopeLabel!",
-                body = title.ifBlank { "ODIYA Promo Discount is active now." },
+                body = title.ifBlank { "Shoppapp Promo Discount is active now." },
                 category = "PROMO",
                 referenceId = targetCategory.orEmpty(),
                 dedupKey = "promo_${cleanPercent}_${targetCategory.orEmpty()}_${expiryMs}",
@@ -2827,7 +2839,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val scopeLabel = updated.targetCategory?.let { "on $it" } ?: "Storewide"
             dispatchSupabasePushNotification(
                 title = "Flash Promo Live: ${updated.discountPercent}% OFF $scopeLabel!",
-                body = updated.title.ifBlank { "ODIYA Promo Discount is active now." },
+                body = updated.title.ifBlank { "Shoppapp Promo Discount is active now." },
                 category = "PROMO",
                 referenceId = updated.targetCategory.orEmpty(),
                 dedupKey = "promo_toggle_${updated.discountPercent}_${nextExpiry}",
@@ -3224,8 +3236,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val defaultTotal = perVisit * minVisits
         return AdminLoyaltyOfferConfig(
             isActive = adminPrefs.getBoolean("loyalty_offer_is_active", false),
-            title = adminPrefs.getString("loyalty_offer_title", "ODIYA Regular Customer Loyalty Offer")
-                ?: "ODIYA Regular Customer Loyalty Offer",
+            title = adminPrefs.getString("loyalty_offer_title", "Shoppapp Regular Customer Loyalty Offer")
+                ?: "Shoppapp Regular Customer Loyalty Offer",
             designatedCategory = adminPrefs.getString("loyalty_offer_category", "All") ?: "All",
             minPatronages = minVisits,
             windowDays = adminPrefs.getInt("loyalty_offer_window_days", 60).coerceAtLeast(1),
@@ -3268,7 +3280,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val safeMinCheckout = minRecurrentCheckoutAmount.coerceAtLeast(0.0)
         val safePerVisit = rewardPerPatronage.coerceAtLeast(0.0)
         val safeTotal = claimableTotalReward.coerceAtLeast(0.0)
-        val cleanTitle = title.trim().ifBlank { "ODIYA Regular Customer Loyalty Offer" }
+        val cleanTitle = title.trim().ifBlank { "Shoppapp Regular Customer Loyalty Offer" }
         val cleanCategory = designatedCategory.trim().ifBlank { "All" }
 
         adminPrefs.edit()
@@ -3751,7 +3763,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     _cloudStatusMessage.value = "✅ New Order ${newOrd.orderId} received from ${newOrd.customerName}!"
                                 } else if (summary.newRemoteCustomers > 0 && summary.latestNewCustomerCreatedAt >= recentCutoffMs) {
                                     val custName = summary.latestNewCustomerName ?: "New Customer"
-                                    voiceManager.speakText("New customer sign up received! $custName just joined ODIYA.")
+                                    voiceManager.speakText("New customer sign up received! $custName just joined Shoppapp.")
                                     _cloudStatusMessage.value = "✅ New customer registration synced: $custName"
                                 }
                             }
@@ -4407,7 +4419,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> ""
             }
             val walletNoteSuffix = if (safeWalletUsed > 0.0) {
-                " [ODIYA Wallet Applied: -₦${safeWalletUsed.toInt()}]"
+                " [Shoppapp Wallet Applied: -₦${safeWalletUsed.toInt()}]"
             } else ""
 
             val partnerItems = items.filter { it.product.partnerId.isNotBlank() }
@@ -4433,21 +4445,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val baseVerificationNote = when (creditVerificationStatus) {
                 CreditVerificationStatus.CONFIRMED_CREDITED ->
-                    "ORDER & PAYMENT CONFIRMED — ODIYA Credited via ${paymentMethod.title}$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
+                    "ORDER & PAYMENT CONFIRMED — Shoppapp Credited via ${paymentMethod.title}$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
                 CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED ->
-                    "ORDER & PAYMENT FAILED — ODIYA Account Not Yet Credited$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
+                    "ORDER & PAYMENT FAILED — Shoppapp Account Not Yet Credited$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
                 CreditVerificationStatus.NETWORK_DELAYED_PENDING ->
                     "ORDER & PAYMENT FAILED (Network Delay) — Transfer Queued, Auto-Confirming Upon Credit$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
                 CreditVerificationStatus.PENDING_CREDIT ->
-                    "Order & Payment Receipt Submitted — Awaiting ODIYA Account Credit Confirmation$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
+                    "Order & Payment Receipt Submitted — Awaiting Shoppapp Account Credit Confirmation$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
             }
 
-            val isEscrowEligible = isCreditAlertReceived &&
-                paymentMethod != PaymentMethod.CASH_ON_DELIVERY &&
-                paymentMethod != PaymentMethod.POS_TRANSFER
+            val isEscrowEligible = isCreditAlertReceived
             val initialEscrowStatus = if (isEscrowEligible) EscrowStatus.HELD else EscrowStatus.NONE
             val nowMs = System.currentTimeMillis()
-            val oneDayMs = 24L * 60L * 60L * 1000L
+            val oneDayMs = PREPAID_ESCROW_WINDOW_MS
 
             val newOrder = Order(
                 orderId = "ORD-${nowMs.toString().takeLast(7)}",
@@ -4711,15 +4721,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun recordOrderCreditAlertReceived(orderId: String, portalRef: String = "Instant Credit Alert") {
+    fun recordOrderCreditAlertReceived(
+        orderId: String,
+        portalRef: String = "Instant Credit Alert",
+        enforceFailedCureWindow: Boolean = false
+    ) {
         viewModelScope.launch {
             val ord = allOrders.value.find { it.orderId == orderId } ?: return@launch
+            val wasFailedOrDelayed = ord.creditVerificationStatus == CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED ||
+                ord.creditVerificationStatus == CreditVerificationStatus.NETWORK_DELAYED_PENDING
+            if (enforceFailedCureWindow && wasFailedOrDelayed && !isWithinFailedNetworkCureWindow(ord)) {
+                setOrderCreditState(
+                    orderId = orderId,
+                    confirmed = false,
+                    status = CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED
+                )
+                setOrderEscrowMeta(orderId, OrderEscrowMeta(escrowStatus = EscrowStatus.NONE))
+                val expiredNote = "PAYMENT DECLINED — 1-hour network cure window expired; excluded from Escrow."
+                repository.updateOrderStatus(orderId, ord.status, expiredNote)
+                ShopNotificationHelper.notifyPaymentFailedUncredited(
+                    context = getApplication(),
+                    orderId = orderId,
+                    portalTitle = ord.paymentMethod.title,
+                    amountText = "₦${String.format(java.util.Locale.US, "%,.0f", ord.totalAmount)}",
+                    isNetworkDelay = false
+                )
+                return@launch
+            }
             setOrderCreditState(
                 orderId = orderId,
                 confirmed = true,
                 status = CreditVerificationStatus.CONFIRMED_CREDITED
             )
-            val newNote = "ORDER & PAYMENT CONFIRMED — ODIYA Account Credited ($portalRef)"
+            val newNote = "ORDER & PAYMENT CONFIRMED — Shoppapp Account Credited ($portalRef) • Held in 24h Escrow"
             val promotedStatus = if (ord.status == OrderStatus.PENDING_VERIFICATION) {
                 OrderStatus.CONFIRMED
             } else {
@@ -4762,7 +4796,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 portalTitle = ord.paymentMethod.title,
                 amountText = "₦${String.format(java.util.Locale.US, "%,.0f", ord.totalAmount)}"
             )
-            voiceManager.speakText("Order and payment confirmed for $orderId. ODIYA account credited.")
+            voiceManager.speakText("Order and payment confirmed for $orderId. Shoppapp account credited and protected in 24-hour Escrow.")
             startLiveCallSignalingIfConfigured()
             liveCallClient.sendSignal(
                 "PAYMENT_CREDIT_ALERT",
@@ -4821,6 +4855,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val podGeneratedAccounts: StateFlow<Map<String, com.example.data.remote.PaystackOneTimeAccountResult>> =
         _podGeneratedAccounts.asStateFlow()
 
+    fun initiateCheckoutPayNowWithOneTimeAccount(
+        context: Context,
+        paymentMethod: PaymentMethod,
+        customerName: String,
+        customerPhone: String,
+        deliveryFeeAmount: Double,
+        customBargainTotal: Double? = null,
+        couponDiscountAmount: Double = 0.0,
+        loyaltyDiscountAmount: Double = 0.0,
+        walletAppliedNaira: Double = 0.0,
+        onGenerated: (com.example.data.remote.PaystackOneTimeAccountResult, Double) -> Unit = { _, _ -> },
+        onFailure: (String) -> Unit = {}
+    ) {
+        val items = _cartItems.value
+        val subtotal = items.sumOf { it.unitPrice * it.quantity }
+        val safeCoupon = couponDiscountAmount.coerceIn(0.0, subtotal)
+        val safeLoyalty = loyaltyDiscountAmount.coerceIn(0.0, (subtotal - safeCoupon).coerceAtLeast(0.0))
+        val grossTotal = customBargainTotal ?: ((subtotal - safeCoupon - safeLoyalty).coerceAtLeast(0.0) + deliveryFeeAmount)
+        val payableNaira = (grossTotal - walletAppliedNaira.coerceAtLeast(0.0)).coerceAtLeast(100.0)
+        val sbCfg = repository.supabaseSync.getConfig()
+        val profile = _storeProfile.value
+        val draftTag = "CHK-${System.currentTimeMillis().toString().takeLast(6)}"
+
+        _isGeneratingCheckoutOneTimeAccount.value = true
+        viewModelScope.launch {
+            val res = paystackGateway.generateOneTimePickupAccount(
+                supabaseUrl = sbCfg.url,
+                supabaseAnonKey = sbCfg.anonKey,
+                overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                parentOrderId = draftTag,
+                batchOrderId = draftTag,
+                amountNaira = payableNaira,
+                customerName = customerName.ifBlank { _currentCustomer.value?.fullName.orEmpty() },
+                customerPhone = customerPhone.ifBlank { _currentCustomer.value?.phoneNumber.orEmpty() },
+                supportEmail = profile.supportEmail,
+                purpose = "ORDER_ONE_TIME_ACCOUNT"
+            )
+            _isGeneratingCheckoutOneTimeAccount.value = false
+            if (res.success && res.accountNumber.isNotBlank()) {
+                _checkoutOneTimeAccount.value = res
+                val plainAmt = String.format(Locale.US, "%.2f", payableNaira)
+                val nairaFormatted = "₦${String.format(Locale.US, "%,.0f", payableNaira)}"
+                com.example.util.MerchantAppLauncher.copyAccountToClipboard(context, res.accountNumber, plainAmt)
+                com.example.util.MerchantPaymentOverlayManager.startOverlaySession(
+                    overlay = com.example.util.ActiveMerchantPaymentOverlay(
+                        merchantTitle = "${paymentMethod.title} (Paystack 1-Time Acct)",
+                        packageName = com.example.util.MerchantAppLauncher.findInstalledMerchantPackage(context, paymentMethod),
+                        accountNumber = res.accountNumber,
+                        accountName = res.accountName,
+                        storeName = profile.storeName,
+                        payableAmount = payableNaira,
+                        formattedAmount = nairaFormatted,
+                        plainAmount = plainAmt
+                    ),
+                    requestAutoPip = false
+                )
+                _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
+                    isLoading = false,
+                    reference = res.reference,
+                    statusMessage = "Uniform Paystack One-Time Acct ready: ${res.accountNumber} (${res.bankName}) • Amount: $nairaFormatted auto-copied for instant paste."
+                )
+                onGenerated(res, payableNaira)
+            } else {
+                onFailure(res.message.ifBlank { "Unable to generate Paystack One-Time Account right now." })
+            }
+        }
+    }
+
     fun generatePaystackOneTimeAccountForOrder(
         orderId: String,
         onResult: (Boolean, String, com.example.data.remote.PaystackOneTimeAccountResult?) -> Unit = { _, _, _ -> }
@@ -4859,7 +4961,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _podGeneratedAccounts.value = updatedMap
                 persistPodGeneratedAccounts(updatedMap)
-                val acctNote = "Paystack One-Time Account Assigned (${res.bankName}: ${res.accountNumber} • Ref ${res.reference}). Dispatch rider confirms payment on delivery."
+                val acctNote = "Paystack One-Time Account Assigned (${res.bankName}: ${res.accountNumber} • Ref ${res.reference}). Rider / station agent confirms payment on arrival (24h Escrow)."
                 val nextOrder = ord.copy(
                     paymentAccount = "${res.bankName}: ${res.accountNumber} (${res.accountName})",
                     paymentReference = res.reference,
@@ -4869,9 +4971,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (_activeReceipt.value?.orderId == ord.orderId) {
                     _activeReceipt.value = nextOrder
                 }
+                val isPickupOrd = ord.deliveryAddress.contains("Pickup Station", ignoreCase = true)
+                val fmtAmt = "₦${String.format(Locale.US, "%,.0f", ord.totalAmount)}"
+                ShopNotificationHelper.notifyPodOrderConfirmedInbox(
+                    context = getApplication(),
+                    orderId = ord.orderId,
+                    amountText = fmtAmt,
+                    isPickupStation = isPickupOrd,
+                    paystackOneTimeAccount = res.accountNumber,
+                    paystackBankName = res.bankName
+                )
                 dispatchSupabasePushNotification(
                     title = "Paystack One-Time Account Ready (${ord.orderId})",
-                    body = "Transfer ₦${ord.totalAmount.toInt()} to ${res.bankName} Acct ${res.accountNumber} (${res.accountName}). Dispatch rider confirms payment on arrival.",
+                    body = "Order ${ord.orderId} confirmed! Pay $fmtAmt to ${res.bankName} Acct ${res.accountNumber} (${res.accountName}) on delivery/pickup. Rider/agent confirms credit & locks 24h Escrow.",
                     category = "PAYMENT",
                     referenceId = ord.orderId,
                     dedupKey = "pod_dva_${ord.orderId}_${res.reference}",
@@ -4899,12 +5011,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             val nowMs = System.currentTimeMillis()
-            val podInspectionReleaseAt = nowMs + POD_INSPECTION_ESCROW_WINDOW_MS
+            val podEscrowReleaseAt = nowMs + PREPAID_ESCROW_WINDOW_MS
             val cleanRef = ord.paymentReference.ifBlank {
                 _podGeneratedAccounts.value[orderId]?.reference.orEmpty()
             }.ifBlank { "POD-PSK-${orderId.takeLast(6)}" }
             val extra = riderNote.trim().ifBlank { "Dispatch rider confirmed Paystack one-time transfer payment on delivery" }
-            val fullNote = "$extra • Ref $cleanRef • Funds Held in ODIYA Escrow (1-Hr Home Inspection Window)"
+            val fullNote = "$extra • Ref $cleanRef • Funds Held in 24-Hr Shoppapp Escrow"
             setOrderCreditState(orderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
             confirmedCreditNotifiedOrderIds.add(orderId)
             val updated = ord.copy(
@@ -4913,7 +5025,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 verificationNote = fullNote,
                 isCreditAlertConfirmed = true,
                 creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED,
-                escrowReleaseAt = podInspectionReleaseAt,
+                escrowReleaseAt = podEscrowReleaseAt,
                 statusUpdates = ord.statusUpdates + StatusUpdate(
                     status = OrderStatus.DELIVERED,
                     timestamp = nowMs,
@@ -4942,12 +5054,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ShopNotificationHelper.notifyPaymentConfirmedReceipt(
                 context = getApplication(),
                 orderId = orderId,
-                portalTitle = "Paystack One-Time POD (1-Hr Inspection Escrow)",
+                portalTitle = "Paystack One-Time POD (24-Hr Escrow)",
                 amountText = "₦${String.format(java.util.Locale.US, "%,.0f", ord.totalAmount)}"
             )
             dispatchSupabasePushNotification(
-                title = "POD Payment Confirmed • 1-Hr Escrow Active ($orderId)",
-                body = "Dispatch rider confirmed your Paystack one-time transfer ($cleanRef). Funds stay held in ODIYA Escrow for 1 hour while you inspect & test your item at home.",
+                title = "POD Payment Confirmed • 24-Hr Escrow Active ($orderId)",
+                body = "Dispatch rider confirmed your Paystack one-time transfer ($cleanRef). Funds stay held in Shoppapp Escrow for 24 hours before release to Shoppapp main account.",
                 category = "PAYMENT",
                 referenceId = orderId,
                 dedupKey = "pod_rider_paid_$orderId",
@@ -4956,7 +5068,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 targetEmail = ord.customerEmail,
                 audience = "CUSTOMER"
             )
-            onResult(true, "Dispatch rider confirmed Paystack payment for $orderId!")
+            onResult(true, "Dispatch rider confirmed Paystack payment for $orderId! Held in 24-hr Escrow.")
         }
     }
 
@@ -5122,7 +5234,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     if (initRes.success && initRes.authorizationUrl.isNotBlank()) {
                         val splitNote = if (splitPlan.hasActiveSubaccountSplit) {
-                            " | Split: ODIYA ₦${splitPlan.odiyaTotalShareNaira.toInt()} • Partner Net ₦${splitPlan.totalPartnerNetNaira.toInt()}"
+                            " | Split: Shoppapp ₦${splitPlan.odiyaTotalShareNaira.toInt()} • Partner Net ₦${splitPlan.totalPartnerNetNaira.toInt()}"
                         } else ""
                         _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState(
                             isLoading = false,
@@ -5203,7 +5315,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isLoading = true,
             orderId = hostOrderId,
             reference = ref,
-            statusMessage = "Initializing Paystack Monthly Hosting Payment (100% to ODIYA)...",
+            statusMessage = "Initializing Paystack Monthly Hosting Payment (100% to Shoppapp)...",
             purpose = "PARTNER_HOSTING_FEE",
             partnerId = partner.id,
             hostingOffsetAppliedNaira = payableNaira
@@ -5267,7 +5379,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val now = System.currentTimeMillis()
         val storeAcct = _storeProfile.value.opayAccountNumber
             .ifBlank { _storeProfile.value.moniepointAccountNumber }
-            .ifBlank { "ODIYA Main Paystack Account" }
+            .ifBlank { "Shoppapp Main Paystack Account" }
         val partnerAcct = partner.paystackSubaccountCode.ifBlank {
             partner.paystackAccountNumber.ifBlank { partner.opayAccountNumber.ifBlank { "Partner Account" } }
         }
@@ -5309,16 +5421,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 grossAmount = paidNaira,
                 commissionProfitAmount = paidNaira,
                 partnerNetAmount = 0.0,
-                paymentMethod = if (isSplitOffset) "Paystack Auto-Split Hosting Offset ($channel)" else "Paystack Hosting Fee ($channel • 100% ODIYA)",
+                paymentMethod = if (isSplitOffset) "Paystack Auto-Split Hosting Offset ($channel)" else "Paystack Hosting Fee ($channel • 100% Shoppapp)",
                 paymentAccount = "$partnerAcct → $storeAcct",
                 paymentReference = reference,
                 alertSentToAdmin = true,
                 alertSentToPartner = true,
                 timestamp = now,
                 note = if (isSplitOffset) {
-                    "Hosting fee offset (₦${paidNaira.toInt()}) routed to ODIYA Paystack main account via Split ref $reference"
+                    "Hosting fee offset (₦${paidNaira.toInt()}) routed to Shoppapp Paystack main account via Split ref $reference"
                 } else {
-                    "Monthly Hosting Fee (₦${paidNaira.toInt()}) paid 100% to ODIYA via Paystack ($reference) • Remaining due: ₦${newPending.toInt()}"
+                    "Monthly Hosting Fee (₦${paidNaira.toInt()}) paid 100% to Shoppapp via Paystack ($reference) • Remaining due: ₦${newPending.toInt()}"
                 }
             )
         )
@@ -5372,12 +5484,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
                         isLoading = false,
                         isVerifiedPaid = true,
-                        statusMessage = "✅ Hosting Fee Paid via Paystack (${verifyRes.channel}) • ₦${settledAmt.toInt()} credited 100% to ODIYA!"
+                        statusMessage = "✅ Hosting Fee Paid via Paystack (${verifyRes.channel}) • ₦${settledAmt.toInt()} credited 100% to Shoppapp!"
                     )
                     onResult(true, "✅ Monthly Hosting Fee verified via Paystack (${verifyRes.channel})! Catalog active.")
                 } else {
                     if (targetOrderId.isNotBlank()) {
-                        recordOrderCreditAlertReceived(targetOrderId, "Paystack Verified (${verifyRes.channel} • $cleanRef)")
+                        recordOrderCreditAlertReceived(
+                            orderId = targetOrderId,
+                            portalRef = "Paystack Verified (${verifyRes.channel} • $cleanRef)",
+                            enforceFailedCureWindow = true
+                        )
                     }
                     verifyRes.authorizationToken?.takeIf { _checkoutSnapshot.value.saveCardForFuture }?.let { token ->
                         saveTokenizedCardFromVerify(
@@ -5398,18 +5514,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             isSplitOffset = true
                         )
                     }
-                    _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
-                        isLoading = false,
-                        isVerifiedPaid = true,
-                        statusMessage = "✅ Paystack Verified (${verifyRes.channel}) • Order $targetOrderId Confirmed & Escrowed!"
-                    )
-                    onResult(true, "✅ Paystack payment confirmed for order $targetOrderId!")
+                    val updatedOrdAfterVerify = allOrders.value.find { it.orderId == targetOrderId }
+                    if (updatedOrdAfterVerify != null &&
+                        !updatedOrdAfterVerify.isCreditAlertConfirmed &&
+                        updatedOrdAfterVerify.creditVerificationStatus == CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED &&
+                        !isWithinFailedNetworkCureWindow(updatedOrdAfterVerify)
+                    ) {
+                        val expiredMsg = "Payment declined: 1-hour network cure window expired. Funds excluded from Escrow."
+                        _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
+                            isLoading = false,
+                            isVerifiedPaid = false,
+                            statusMessage = expiredMsg
+                        )
+                        onResult(false, expiredMsg)
+                    } else {
+                        _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
+                            isLoading = false,
+                            isVerifiedPaid = true,
+                            statusMessage = "✅ ORDER & PAYMENT CONFIRMED (${verifyRes.channel}) • Order $targetOrderId in 24h Escrow!"
+                        )
+                        onResult(true, "✅ ORDER & PAYMENT CONFIRMED for order $targetOrderId (24h Escrow active)!")
+                    }
                 }
             } else {
                 val normalizedGatewayStatus = verifyRes.status.lowercase(java.util.Locale.US)
                 val isHardFailure = normalizedGatewayStatus in setOf("failed", "abandoned", "reversed")
-                val adviceSuffix = " Please try again or use another payment gateway (Paystack, OPay, Moniepoint, or PalmPay)."
-                val updatedMsg = if (verifyRes.message.contains("another payment", ignoreCase = true)) {
+                val adviceSuffix = " Please try again via Paystack One-Time Account or OPay."
+                val updatedMsg = if (verifyRes.message.contains("Paystack One-Time Account", ignoreCase = true)) {
                     verifyRes.message
                 } else {
                     "${verifyRes.message}$adviceSuffix"
@@ -5461,6 +5592,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             .take(5)
         pendingPaystackOrders.forEach { ord ->
+            val wasFailedOrDelayed = ord.creditVerificationStatus == CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED ||
+                ord.creditVerificationStatus == CreditVerificationStatus.NETWORK_DELAYED_PENDING
+            if (wasFailedOrDelayed && !isWithinFailedNetworkCureWindow(ord)) {
+                setOrderCreditState(ord.orderId, false, CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED)
+                return@forEach
+            }
             val verifyRes = runCatching {
                 paystackGateway.verifyTransaction(
                     supabaseUrl = sbCfg.url,
@@ -5473,7 +5610,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (verifyRes.success) {
                 recordOrderCreditAlertReceived(
                     orderId = ord.orderId,
-                    portalRef = "Paystack Auto-Verified (${verifyRes.channel} • ${ord.paymentReference})"
+                    portalRef = "Paystack Auto-Verified (${verifyRes.channel} • ${ord.paymentReference})",
+                    enforceFailedCureWindow = true
                 )
             } else {
                 val st = verifyRes.status.lowercase(java.util.Locale.US)
@@ -5644,7 +5782,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signIn(phoneOrEmail: String, pass: String, onSuccess: () -> Unit, onError: (String) -> Unit) {
         val cleanIdentifier = phoneOrEmail.trim()
-        if ((cleanIdentifier.equals("odiya-admin", ignoreCase = true) || cleanIdentifier.equals("admin", ignoreCase = true)) &&
+        if ((cleanIdentifier.equals("shoppapp-admin", ignoreCase = true) || cleanIdentifier.equals("odiya-admin", ignoreCase = true) || cleanIdentifier.equals("admin", ignoreCase = true)) &&
             verifyAdminPassword(pass)
         ) {
             openAdminControlRoom(0)
@@ -5893,7 +6031,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         )
         dispatchSupabasePushNotification(
-            title = "New Arrival on ODIYA: ${product.title}",
+            title = "New Arrival on Shoppapp: ${product.title}",
             body = "Category: ${product.category} • Price: $priceFmt. Tap to view & shop now!",
             category = "NEW_PRODUCT",
             referenceId = product.id,
@@ -5995,8 +6133,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (status == OrderStatus.DELIVERED && matchingOrder != null && matchingOrder.escrowStatus == EscrowStatus.HELD) {
                 val nowDelivMs = System.currentTimeMillis()
-                val isPodOrder = isPaymentOnDeliveryOrder(matchingOrder.paymentMethod)
-                val windowCap = nowDelivMs + escrowHoldWindowMsFor(matchingOrder.paymentMethod)
+                val windowCap = nowDelivMs + PREPAID_ESCROW_WINDOW_MS
                 val existingEntry = _escrowLedger.value.find { it.orderId == orderId }
                 val existingDeadline = existingEntry?.releaseAfterAt?.takeIf { it > 0L } ?: matchingOrder.escrowReleaseAt
                 val cappedDeadline = if (existingDeadline > 0L) minOf(existingDeadline, windowCap) else windowCap
@@ -6012,11 +6149,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (existingEntry != null && existingEntry.status == EscrowStatus.HELD && existingEntry.releaseAfterAt != cappedDeadline) {
                     val updatedEntry = existingEntry.copy(
                         releaseAfterAt = cappedDeadline,
-                        note = if (isPodOrder) {
-                            "Delivered (POD) — buyer has 1 hour to inspect & test at home before Escrow auto-releases"
-                        } else {
-                            "Delivered — buyer has 24 hours to confirm or Escrow auto-releases"
-                        }
+                        note = "Delivered — held in Shoppapp 24-hour Escrow before release to Shoppapp main account"
                     )
                     val nextLedger = listOf(updatedEntry) + _escrowLedger.value.filterNot { it.orderId == orderId }
                     _escrowLedger.value = nextLedger
@@ -6038,7 +6171,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val pushBody = note.ifBlank {
                 when (status) {
                     OrderStatus.CONFIRMED, OrderStatus.VERIFIED -> "Your payment was confirmed and your order is now processing."
-                    OrderStatus.OUT_FOR_DELIVERY -> "Your ODIYA order has been dispatched and is on the way!"
+                    OrderStatus.OUT_FOR_DELIVERY -> "Your Shoppapp order has been dispatched and is on the way!"
                     OrderStatus.DELIVERED -> "Your order has arrived. Enjoy your items and leave a review!"
                     OrderStatus.CANCELLED -> "Your order status changed to Cancelled."
                     OrderStatus.PENDING_VERIFICATION -> "Payment receipt submitted and awaiting verification."
@@ -6428,7 +6561,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } else {
                 activePaystackOrder?.itemsSummary
-                    ?: "ODIYA Merchant Checkout Payment (${paymentMethod.title})"
+                    ?: "Shoppapp Merchant Checkout Payment (${paymentMethod.title})"
             }
 
             val draftOrder = activePaystackOrder?.copy(
@@ -7124,15 +7257,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val THIRTY_DAYS_MS: Long = 30L * 86_400_000L
         const val ORDER_MODIFICATION_WINDOW_MS: Long = 60L * 60L * 1000L
-        const val POD_INSPECTION_ESCROW_WINDOW_MS: Long = 60L * 60L * 1000L
+        const val FAILED_NETWORK_CURE_WINDOW_MS: Long = 60L * 60L * 1000L
+        const val POD_INSPECTION_ESCROW_WINDOW_MS: Long = 24L * 60L * 60L * 1000L
         const val PREPAID_ESCROW_WINDOW_MS: Long = 24L * 60L * 60L * 1000L
         const val MAX_CATALOG_CAPACITY: Int = 5_000
 
         fun isPaymentOnDeliveryOrder(paymentMethod: PaymentMethod): Boolean =
             paymentMethod == PaymentMethod.CASH_ON_DELIVERY || paymentMethod == PaymentMethod.POS_TRANSFER
 
-        fun escrowHoldWindowMsFor(paymentMethod: PaymentMethod): Long =
-            if (isPaymentOnDeliveryOrder(paymentMethod)) POD_INSPECTION_ESCROW_WINDOW_MS else PREPAID_ESCROW_WINDOW_MS
+        fun escrowHoldWindowMsFor(paymentMethod: PaymentMethod): Long = PREPAID_ESCROW_WINDOW_MS
+
+        fun isWithinFailedNetworkCureWindow(
+            order: Order,
+            nowMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (order.createdAt <= 0L) return true
+            val elapsed = (nowMs - order.createdAt).coerceAtLeast(0L)
+            return elapsed <= FAILED_NETWORK_CURE_WINDOW_MS
+        }
 
         fun remainingPodEscrowInspectionMs(
             order: Order,
@@ -7336,7 +7478,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             categories = req.productCategories
         )
         voiceManager.speakText("Partnership interest received from ${req.businessName}. Open Admin Partners tab to accept or decline.")
-        onComplete(true, "Partnership interest sent to ODIYA Admin (${req.id})! You will be notified once Admin responds.")
+        onComplete(true, "Partnership interest sent to Shoppapp Admin (${req.id})! You will be notified once Admin responds.")
     }
 
     fun replyPartnershipInterest(
@@ -7662,7 +7804,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val newTxns = mutableListOf<PartnerFolderTransaction>()
         val targetStoreAccount = _storeProfile.value.opayAccountNumber
             .ifBlank { _storeProfile.value.moniepointAccountNumber }
-            .ifBlank { "ODIYA Account" }
+            .ifBlank { "Shoppapp Account" }
 
         val updatedOrgs = orgs.map { p ->
             if (p.status != PartnerAgreementStatus.FINALIZED || p.monthlyHostingPayment <= 0.0) {
@@ -7704,7 +7846,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             alertSentToAdmin = true,
                             alertSentToPartner = true,
                             timestamp = lastBilled,
-                            note = "Auto 30-day hosting cycle #$cyclesBilled deducted from ${p.businessName} to ODIYA account"
+                            note = "Auto 30-day hosting cycle #$cyclesBilled deducted from ${p.businessName} to Shoppapp account"
                         )
                     )
                 }
@@ -7878,7 +8020,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val billInitialCycle = safeHostingFee > 0.0 && alreadyBilledCycles == 0
 
         val finalized = existing.copy(
-            adminCounterSignatureName = adminSignatoryName.trim().ifBlank { "ODIYA Management" },
+            adminCounterSignatureName = adminSignatoryName.trim().ifBlank { "Shoppapp Management" },
             adminCounterSignatureStrokes = adminStrokes,
             adminSignedAt = now,
             stipulatedCommissionPercent = commissionPercent.coerceIn(0.5, 90.0),
@@ -7916,7 +8058,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (billInitialCycle) {
             val targetStoreAccount = _storeProfile.value.opayAccountNumber
                 .ifBlank { _storeProfile.value.moniepointAccountNumber }
-                .ifBlank { "ODIYA Account" }
+                .ifBlank { "Shoppapp Account" }
             val partnerAcct = finalized.opayAccountNumber.ifBlank { finalized.moniepointAccountNumber }
                 .ifBlank { "Partner Folder Account" }
             appendPartnerTransaction(
@@ -8098,7 +8240,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (partner.status != PartnerAgreementStatus.FINALIZED) {
-            onComplete(false, "MOU must be finalized by ODIYA before uploading products.")
+            onComplete(false, "MOU must be finalized by Shoppapp before uploading products.")
             return
         }
         if (partner.isCatalogLocked) {
@@ -8180,7 +8322,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (partner.status != PartnerAgreementStatus.FINALIZED) {
-            onComplete(false, "MOU must be finalized by ODIYA before uploading batch products.")
+            onComplete(false, "MOU must be finalized by Shoppapp before uploading batch products.")
             return
         }
         if (partner.isCatalogLocked) {
@@ -8505,7 +8647,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val storeAcct = _storeProfile.value.opayAccountNumber
             .ifBlank { _storeProfile.value.moniepointAccountNumber }
-            .ifBlank { "ODIYA Account" }
+            .ifBlank { "Shoppapp Account" }
 
         groupedByPartner.forEach { (partnerId, pItems) ->
             val partnerOrg = _partnerOrganizations.value.find { it.id == partnerId }
@@ -8538,13 +8680,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 customerName = order.customerName,
                 customerPhone = order.customerPhone,
                 paymentMethod = order.paymentMethod.title,
-                paymentAccount = "ODIYA ($storeAcct): ${naira.format(commissionProfit)} | Partner ($partnerAcct): ${naira.format(partnerNet)}",
+                paymentAccount = "Shoppapp ($storeAcct): ${naira.format(commissionProfit)} | Partner ($partnerAcct): ${naira.format(partnerNet)}",
                 paymentReference = order.paymentReference,
                 receiptImageUrl = order.receiptImageUrl,
                 alertSentToAdmin = true,
                 alertSentToPartner = true,
                 timestamp = System.currentTimeMillis(),
-                note = "Auto-Split: ${String.format(java.util.Locale.US, "%.1f", avgPct)}% (${naira.format(commissionProfit)}) -> ODIYA | Balance (${naira.format(partnerNet)}) -> $partnerName"
+                note = "Auto-Split: ${String.format(java.util.Locale.US, "%.1f", avgPct)}% (${naira.format(commissionProfit)}) -> Shoppapp | Balance (${naira.format(partnerNet)}) -> $partnerName"
             )
             appendPartnerTransaction(txn)
             if (creditPartnerTotals && markPartnerOrderKeyCredited(order.orderId, partnerId)) {
@@ -8834,7 +8976,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val unlockedCount = unlockRes.getOrDefault(0)
             val targetStoreAccount = _storeProfile.value.opayAccountNumber
                 .ifBlank { _storeProfile.value.moniepointAccountNumber }
-                .ifBlank { "ODIYA Account" }
+                .ifBlank { "Shoppapp Account" }
             val partnerAcct = partner.opayAccountNumber.ifBlank { partner.moniepointAccountNumber }
                 .ifBlank { "Partner Folder Account" }
 
@@ -9062,7 +9204,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val storeAcct = _storeProfile.value.opayAccountNumber
                 .ifBlank { _storeProfile.value.moniepointAccountNumber }
-                .ifBlank { "ODIYA Account" }
+                .ifBlank { "Shoppapp Account" }
             val naira = java.text.NumberFormat.getCurrencyInstance(java.util.Locale("en", "NG")).apply {
                 maximumFractionDigits = 0
             }
@@ -9081,12 +9223,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     commissionProfitAmount = accruedHostingFee,
                     partnerNetAmount = 0.0,
                     paymentMethod = "Accrued Unit Hosting % Penalty Collection",
-                    paymentAccount = "Credited to ODIYA ($storeAcct)",
+                    paymentAccount = "Credited to Shoppapp ($storeAcct)",
                     alertSentToAdmin = true,
                     alertSentToPartner = true,
                     timestamp = now,
                     note = reason.trim().ifBlank {
-                        "Unreported offline sale of $safeQty x ${product.title}: ODIYA exercised MOU right to collect ${String.format(java.util.Locale.US, "%.1f", pct)}% unit cost (${naira.format(accruedHostingFee)})."
+                        "Unreported offline sale of $safeQty x ${product.title}: Shoppapp exercised MOU right to collect ${String.format(java.util.Locale.US, "%.1f", pct)}% unit cost (${naira.format(accruedHostingFee)})."
                     }
                 )
             )
@@ -9369,7 +9511,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             refundAmountNaira = refundAmt,
                             reason = "Order Cancelled ($orderId): $note"
                         )
-                        walletNote = " • ₦${refundAmt.toInt()} refunded to your ODIYA Wallet!"
+                        walletNote = " • ₦${refundAmt.toInt()} refunded to your Shoppapp Wallet!"
                     }
                 }
                 if (!isOnline.value) {
@@ -9531,7 +9673,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repository.updateOrderStatus(
                     target.orderId,
                     OrderStatus.CANCELLED,
-                    "Refunded to ODIYA Wallet (${target.id}): ${adminNote.ifBlank { target.reason }}"
+                    "Refunded to Shoppapp Wallet (${target.id}): ${adminNote.ifBlank { target.reason }}"
                 )
                 if (returnOrd != null && target.refundAmount > 0.0) {
                     creditInternalWalletRefund(
@@ -9743,43 +9885,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             Result.success(com.example.data.repository.CloudSyncSummary())
         }
-        // Push delayed payment transfers once network restores so ODIYA gets credited automatically
+        // Push delayed payment transfers once network restores ONLY if within 1-hour cure window
         val creditActions = queued.filter { it.type == OfflineActionType.PAYMENT_CREDIT_SYNC }
+        var curedCreditCount = 0
         creditActions.forEach { act ->
             val ord = allOrders.value.find { it.orderId == act.referenceId }
-            setOrderCreditState(
-                orderId = act.referenceId,
-                confirmed = true,
-                status = CreditVerificationStatus.CONFIRMED_CREDITED
-            )
-            val recoveryNote = "ORDER & PAYMENT CONFIRMED — Network Restored, Transfer Pushed & ODIYA Account Credited"
-            if (ord != null) {
-                val promotedStatus = if (ord.status == OrderStatus.PENDING_VERIFICATION) {
-                    OrderStatus.CONFIRMED
-                } else {
-                    ord.status
-                }
-                confirmedCreditNotifiedOrderIds.add(ord.orderId)
-                repository.updateOrderStatus(ord.orderId, promotedStatus, recoveryNote)
-                ShopNotificationHelper.notifyPaymentConfirmedReceipt(
+            val withinCureWindow = ord == null || isWithinFailedNetworkCureWindow(ord)
+            if (!withinCureWindow && ord != null) {
+                setOrderCreditState(
+                    orderId = ord.orderId,
+                    confirmed = false,
+                    status = CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED
+                )
+                setOrderEscrowMeta(ord.orderId, OrderEscrowMeta(escrowStatus = EscrowStatus.NONE))
+                repository.updateOrderStatus(
+                    ord.orderId,
+                    ord.status,
+                    "PAYMENT DECLINED — 1-hour network cure window expired; excluded from Escrow."
+                )
+                ShopNotificationHelper.notifyPaymentFailedUncredited(
                     context = getApplication(),
                     orderId = ord.orderId,
                     portalTitle = ord.paymentMethod.title,
-                    amountText = "₦${String.format(java.util.Locale.US, "%,.0f", ord.totalAmount)}"
+                    amountText = "₦${String.format(java.util.Locale.US, "%,.0f", ord.totalAmount)}",
+                    isNetworkDelay = false
+                )
+            } else {
+                curedCreditCount++
+                setOrderCreditState(
+                    orderId = act.referenceId,
+                    confirmed = true,
+                    status = CreditVerificationStatus.CONFIRMED_CREDITED
+                )
+                val recoveryNote = "ORDER & PAYMENT CONFIRMED — Network Restored Within 1h Cure Window & Shoppapp Credited (24h Escrow)"
+                if (ord != null) {
+                    val promotedStatus = if (ord.status == OrderStatus.PENDING_VERIFICATION) {
+                        OrderStatus.CONFIRMED
+                    } else {
+                        ord.status
+                    }
+                    confirmedCreditNotifiedOrderIds.add(ord.orderId)
+                    repository.updateOrderStatus(ord.orderId, promotedStatus, recoveryNote)
+                    if (ord.escrowStatus == EscrowStatus.NONE) {
+                        lockOrderFundsInEscrowInternal(
+                            ord.copy(
+                                status = promotedStatus,
+                                isCreditAlertConfirmed = true,
+                                creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED
+                            )
+                        )
+                    }
+                    creditPendingPartnerSharesForOrder(
+                        orderId = ord.orderId,
+                        portalRef = "Auto-Recovered After Network Delay",
+                        orderFallback = ord
+                    )
+                    ShopNotificationHelper.notifyPaymentConfirmedReceipt(
+                        context = getApplication(),
+                        orderId = ord.orderId,
+                        portalTitle = ord.paymentMethod.title,
+                        amountText = "₦${String.format(java.util.Locale.US, "%,.0f", ord.totalAmount)}"
+                    )
+                }
+                startLiveCallSignalingIfConfigured()
+                liveCallClient.sendSignal(
+                    "PAYMENT_CREDIT_ALERT",
+                    "global_orders",
+                    JSONObject().apply {
+                        put("orderId", act.referenceId)
+                        put("ref", "Auto-Recovered Within 1h Network Cure Window")
+                    }
                 )
             }
-            startLiveCallSignalingIfConfigured()
-            liveCallClient.sendSignal(
-                "PAYMENT_CREDIT_ALERT",
-                "global_orders",
-                JSONObject().apply {
-                    put("orderId", act.referenceId)
-                    put("ref", "Auto-Recovered After Network Delay")
-                }
-            )
         }
-        if (creditActions.isNotEmpty()) {
-            voiceManager.speakText("Network restored. ${creditActions.size} delayed payment transfer confirmed and credited to ODIYA.")
+        if (curedCreditCount > 0) {
+            voiceManager.speakText("Network restored. $curedCreditCount delayed payment transfer confirmed and held in 24-hour Shoppapp Escrow.")
         }
 
         // Dispatch queued new product alerts once online
@@ -10331,7 +10511,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ShopNotificationHelper.notifyAppMaintenance(
                     context = getApplication(),
                     title = title,
-                    message = msg.ifBlank { "ODIYA system maintenance notice." }
+                    message = msg.ifBlank { "Shoppapp system maintenance notice." }
                 )
             }
             "NEW_PRODUCT" -> {
@@ -10355,7 +10535,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             "PAYMENT_CREDIT_ALERT" -> {
                 val ordId = ev.payload.optString("orderId", "")
-                val ref = ev.payload.optString("ref", "ODIYA Credit Alert")
+                val ref = ev.payload.optString("ref", "Shoppapp Credit Alert")
                 if (ordId.isNotBlank()) {
                     recordOrderCreditAlertReceived(ordId, ref)
                 }
@@ -10499,7 +10679,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val customer = _currentCustomer.value
         val callerName = customer?.fullName?.takeIf { it.isNotBlank() }
             ?: _savedDeliveryInfo.value.fullName.takeIf { it.isNotBlank() }
-            ?: "Odiya Customer"
+            ?: "Shoppapp Customer"
         val callerEmail = customer?.email.orEmpty()
         val callerPhone = customer?.phoneNumber?.takeIf { it.isNotBlank() }
             ?: _savedDeliveryInfo.value.phoneNumber
@@ -10603,15 +10783,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (latestOrder != null) {
                     "Order ${latestOrder.orderId} is ${latestOrder.status.label}. Credit status: ${latestOrder.creditVerificationStatus.label}."
                 } else {
-                    "You have no recent orders yet. Use Paystack, OPay, Moniepoint, or PalmPay direct portal for instant ODIYA credit verification."
+                    "You have no recent orders yet. Use Paystack (Cards, Transfer, USSD, OPay, or One-Time Account) at Checkout for instant Shoppapp credit verification and 24-hour Escrow protection."
                 }
             }
             clean.contains("bank", ignoreCase = true) || clean.contains("account", ignoreCase = true) || clean.contains("pay", ignoreCase = true) -> {
                 buildString {
-                    append("${profile.storeName} official accounts: ")
-                    if (profile.opayAccountNumber.isNotBlank()) append("OPay ${profile.opayAccountNumber}. ")
-                    if (profile.moniepointAccountNumber.isNotBlank()) append("Moniepoint ${profile.moniepointAccountNumber}. ")
-                    if (profile.palmpayAccountNumber.isNotBlank()) append("PalmPay ${profile.palmpayAccountNumber}.")
+                    append("${profile.storeName} Paystack-compatible checkout generates a uniform Paystack One-Time Account on \"Pay Now\". ")
+                    if (profile.opayAccountNumber.isNotBlank()) append("Verified OPay backup: ${profile.opayAccountNumber}.")
                 }
             }
             clean.contains("pre-order", ignoreCase = true) || clean.contains("preorder", ignoreCase = true) -> {
@@ -10638,7 +10816,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun answerIncomingLiveCall(request: LiveCallRequest, answerMode: LiveCallMode = request.mode) {
         startLiveCallSignalingIfConfigured()
-        val adminName = _storeProfile.value.storeName.ifBlank { "ODIYA" } + " Admin"
+        val adminName = _storeProfile.value.storeName.ifBlank { "Shoppapp" } + " Admin"
         val remaining = _liveCallState.value.incomingRequests.filterNot { it.roomId == request.roomId }
         val isChatOnly = answerMode == LiveCallMode.CHAT
         val introMsgs = if (isChatOnly) {
@@ -10801,7 +10979,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openAdminLiveChatSession(customerName: String = "Customer", customerPhone: String = "") {
         startLiveCallSignalingIfConfigured()
         val roomId = "chat_" + UUID.randomUUID().toString().take(8)
-        val adminName = _storeProfile.value.storeName.ifBlank { "ODIYA" } + " Admin"
+        val adminName = _storeProfile.value.storeName.ifBlank { "Shoppapp" } + " Admin"
         _liveCallState.value = _liveCallState.value.copy(
             phase = LiveCallPhase.CONNECTED,
             mode = LiveCallMode.CHAT,
@@ -11111,7 +11289,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // =========================================================================
-    // ODIYA PICKUP STATIONS, MULTI-BATCH PAYSTACK ONE-TIME ACCOUNTS & VAT/FX
+    // SHOPPAPP PICKUP STATIONS, MULTI-BATCH PAYSTACK ONE-TIME ACCOUNTS & VAT/FX
     // =========================================================================
     private val _pickupStations = MutableStateFlow(DeliveryZoneHelper.loadPickupStations(application))
     val pickupStations: StateFlow<List<PickupStation>> = _pickupStations.asStateFlow()
@@ -11404,7 +11582,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "${newStage.customerNoticeTitle} • ${updatedBatch.batchOrderId}"
             }
             val pushPickupBody = if (newStage == PickupMilestoneStage.READY_FOR_PICKUP) {
-                "Your package ID ${updatedBatch.batchOrderId} is READY at ${updatedBatch.stationName} (${updatedBatch.stationState}). Pay $formattedAmt via Paystack One-Time Acct before inspection."
+                val acctSuffix = if (updatedBatch.paystackOneTimeAccountNumber.isNotBlank()) {
+                    " Paystack 1-Time Acct: ${updatedBatch.paystackOneTimeAccountNumber} (${updatedBatch.paystackOneTimeBankName})."
+                } else ""
+                "Your package ID ${updatedBatch.batchOrderId} is READY at ${updatedBatch.stationName} (${updatedBatch.stationState}). Pay $formattedAmt via Paystack One-Time Acct before pickup & inspection (24h Escrow).$acctSuffix"
             } else {
                 "Package ${updatedBatch.batchOrderId} status: ${newStage.customerNoticeTitle} (${updatedBatch.stationName})."
             }
@@ -11450,7 +11631,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 amountNaira = batch.totalDueWithLateFeeNaira,
                 customerName = parentOrder?.customerName ?: _currentCustomer.value?.fullName.orEmpty(),
                 customerPhone = parentOrder?.customerPhone ?: _currentCustomer.value?.phoneNumber.orEmpty(),
-                supportEmail = _storeProfile.value.supportEmail
+                supportEmail = _storeProfile.value.supportEmail,
+                purpose = "PICKUP_STATION_ONE_TIME_ACCOUNT"
             )
             if (res.success && res.accountNumber.isNotBlank()) {
                 val updated = batch.copy(
@@ -11478,6 +11660,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     amountText = formattedAmt,
                     isReadyForPickup = true
                 )
+                dispatchSupabasePushNotification(
+                    title = "Pickup Paystack 1-Time Acct Ready • ${updated.batchOrderId}",
+                    body = "Pay $formattedAmt to ${updated.paystackOneTimeBankName} Acct ${updated.paystackOneTimeAccountNumber} (${updated.paystackOneTimeAccountName}) for ${updated.stationName} pickup. Agent confirms payment & locks 24h Escrow.",
+                    category = "ORDER",
+                    referenceId = updated.batchOrderId,
+                    dedupKey = "pickup_dva_${updated.batchOrderId}_${updated.paystackOneTimeAccountNumber}",
+                    targetCustomerId = parentOrder?.customerId.orEmpty(),
+                    targetPhone = parentOrder?.customerPhone.orEmpty(),
+                    targetEmail = parentOrder?.customerEmail.orEmpty(),
+                    audience = "CUSTOMER"
+                )
                 onResult?.invoke(true, res.message)
             } else {
                 onResult?.invoke(false, res.message)
@@ -11503,6 +11696,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _orderPickupBatches.value = nextList
         DeliveryZoneHelper.saveOrderPickupBatches(getApplication(), nextList)
 
+        val formattedAmt = "₦${String.format(Locale.US, "%,.0f", updated.totalDueWithLateFeeNaira)}"
         ShopNotificationHelper.notifyPickupStationMilestone(
             context = getApplication(),
             batchOrderId = updated.batchOrderId,
@@ -11511,19 +11705,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             stationState = updated.stationState,
             paystackOneTimeAccount = updated.paystackOneTimeAccountNumber,
             paystackBankName = updated.paystackOneTimeBankName,
-            amountText = "₦${String.format(Locale.US, "%,.0f", updated.totalDueWithLateFeeNaira)}",
+            amountText = formattedAmt,
             isReadyForPickup = false
         )
 
         val siblingBatches = nextList.filter { it.parentOrderId == updated.parentOrderId }
-        if (siblingBatches.isNotEmpty() && siblingBatches.all { it.isPaystackConfirmedByAgent }) {
-            updateOrderStatus(
-                updated.parentOrderId,
-                OrderStatus.DELIVERED,
-                "All pickup batch(es) paid via Paystack one-time account & inspected at ${updated.stationName}"
-            )
+        val allBatchesPaid = siblingBatches.isNotEmpty() && siblingBatches.all { it.isPaystackConfirmedByAgent }
+        viewModelScope.launch {
+            val parentOrder = allOrders.value.find { it.orderId == updated.parentOrderId }
+            val cleanRef = updated.paystackOneTimeReference.ifBlank { "PICKUP-PSK-${updated.batchOrderId.takeLast(6)}" }
+            if (parentOrder != null && allBatchesPaid) {
+                val nowMs = System.currentTimeMillis()
+                val releaseAt = nowMs + PREPAID_ESCROW_WINDOW_MS
+                val note = "All pickup batch(es) paid via Paystack one-time account & handed over by Shoppapp agent at ${updated.stationName} • Held in 24-Hr Escrow"
+                setOrderCreditState(updated.parentOrderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
+                confirmedCreditNotifiedOrderIds.add(updated.parentOrderId)
+                val updatedOrder = parentOrder.copy(
+                    status = OrderStatus.DELIVERED,
+                    paymentReference = cleanRef,
+                    verificationNote = note,
+                    isCreditAlertConfirmed = true,
+                    creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED,
+                    escrowReleaseAt = releaseAt,
+                    statusUpdates = parentOrder.statusUpdates + StatusUpdate(
+                        status = OrderStatus.DELIVERED,
+                        timestamp = nowMs,
+                        note = note
+                    )
+                )
+                repository.updateOrderDetailsInDbAndCloud(updatedOrder)
+                if (updatedOrder.escrowStatus == EscrowStatus.NONE) {
+                    lockOrderFundsInEscrowInternal(updatedOrder)
+                }
+                creditPendingPartnerSharesForOrder(
+                    orderId = updated.parentOrderId,
+                    portalRef = cleanRef,
+                    orderFallback = updatedOrder
+                )
+                if (_activeReceipt.value?.orderId == updated.parentOrderId) {
+                    _activeReceipt.value = updatedOrder
+                }
+                ShopNotificationHelper.notifyPaymentConfirmedReceipt(
+                    context = getApplication(),
+                    orderId = updated.parentOrderId,
+                    portalTitle = "Paystack 1-Time Pickup Station (24-Hr Escrow)",
+                    amountText = "₦${String.format(Locale.US, "%,.0f", parentOrder.totalAmount)}"
+                )
+                dispatchSupabasePushNotification(
+                    title = "Pickup Payment Confirmed • 24-Hr Escrow Active (${updated.parentOrderId})",
+                    body = "Shoppapp station agent confirmed your Paystack one-time transfer ($cleanRef) at ${updated.stationName}. Funds stay in 24h Escrow before release to Shoppapp main account.",
+                    category = "PAYMENT",
+                    referenceId = updated.parentOrderId,
+                    dedupKey = "pickup_agent_paid_${updated.parentOrderId}_$cleanRef",
+                    targetCustomerId = parentOrder.customerId,
+                    targetPhone = parentOrder.customerPhone,
+                    targetEmail = parentOrder.customerEmail,
+                    audience = "CUSTOMER"
+                )
+            }
+            onResult?.invoke(true, "Paystack payment confirmed by Shoppapp agent! Parcel $batchOrderId handed over & held in 24-hour Escrow.")
         }
-        onResult?.invoke(true, "Paystack payment confirmed by agent! Parcel $batchOrderId released for inspection & testing.")
     }
 
     fun evaluatePickupStationCountdownsNow(nowMillis: Long = System.currentTimeMillis()) {
@@ -11562,7 +11803,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (!isOnline.value) {
             setOrderCreditState(orderId, false, CreditVerificationStatus.NETWORK_DELAYED_PENDING)
-            onResult?.invoke(false, "Network offline — awaiting connection to confirm ODIYA credit.")
+            onResult?.invoke(false, "Network offline — awaiting connection to confirm Shoppapp credit (1-hour cure window active).")
             return
         }
 
@@ -11571,7 +11812,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val formattedAmt = "₦${String.format(Locale.US, "%,.0f", ord.totalAmount)}"
         val isPaystackOrder = ord.paymentMethod == PaymentMethod.PAYSTACK ||
             ord.paymentMethod == PaymentMethod.SAVED_CARD ||
+            ord.paymentMethod == PaymentMethod.OPAY ||
             ord.paymentReference.startsWith("PSK", ignoreCase = true)
+        val wasFailedOrDelayed = ord.creditVerificationStatus == CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED ||
+            ord.creditVerificationStatus == CreditVerificationStatus.NETWORK_DELAYED_PENDING
 
         if (isPaystackOrder && ord.paymentReference.isNotBlank() && !repository.supabaseSync.isPlaceholderConfig()) {
             val psRes = paystackGateway.verifyTransaction(
@@ -11581,6 +11825,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 reference = ord.paymentReference
             )
             if (psRes.success) {
+                if (wasFailedOrDelayed && !isWithinFailedNetworkCureWindow(ord)) {
+                    setOrderCreditState(orderId, false, CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED)
+                    setOrderEscrowMeta(orderId, OrderEscrowMeta(escrowStatus = EscrowStatus.NONE))
+                    repository.updateOrderStatus(orderId, ord.status, "PAYMENT DECLINED — 1-hour network cure window expired; excluded from Escrow.")
+                    onResult?.invoke(false, "Payment remains DECLINED — 1-hour network cure window expired; not held in Escrow.")
+                    return
+                }
                 psRes.authorizationToken?.takeIf { _checkoutSnapshot.value.saveCardForFuture }?.let { token ->
                     saveTokenizedCardFromVerify(
                         token = token,
@@ -11589,11 +11840,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         customerEmail = ord.customerEmail
                     )
                 }
-                recordOrderCreditAlertReceived(orderId, "Paystack Verified (${psRes.channel} • ${psRes.reference})")
-                onResult?.invoke(true, "✅ Paystack confirmed ODIYA account credited for $orderId!")
+                recordOrderCreditAlertReceived(orderId, "Paystack Verified (${psRes.channel} • ${psRes.reference})", enforceFailedCureWindow = true)
+                onResult?.invoke(true, "✅ Paystack confirmed Shoppapp account credited for $orderId (Held in 24h Escrow)!")
                 return
             } else if (psRes.status.lowercase(Locale.US) in setOf("failed", "abandoned", "reversed")) {
                 setOrderCreditState(orderId, false, CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED)
+                setOrderEscrowMeta(orderId, OrderEscrowMeta(escrowStatus = EscrowStatus.NONE))
                 ShopNotificationHelper.notifyPaymentFailedUncredited(
                     context = getApplication(),
                     orderId = orderId,
@@ -11601,7 +11853,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     amountText = formattedAmt,
                     isNetworkDelay = false
                 )
-                onResult?.invoke(false, psRes.message.ifBlank { "Payment failed (${psRes.status}). ODIYA account not credited." })
+                onResult?.invoke(false, psRes.message.ifBlank { "Payment Failed or Declined (${psRes.status}). Not held in Escrow unless cured within 1 hour." })
                 return
             }
         }
@@ -11614,11 +11866,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (cloudCheck.isSuccess) {
                 val (isPaid, cloudStatus, resolvedRef) = cloudCheck.getOrThrow()
                 if (isPaid) {
-                    recordOrderCreditAlertReceived(orderId, "Supabase Verified ($resolvedRef)")
-                    onResult?.invoke(true, "✅ Supabase & Paystack confirmed ODIYA account credited for $orderId!")
+                    if (wasFailedOrDelayed && !isWithinFailedNetworkCureWindow(ord)) {
+                        setOrderCreditState(orderId, false, CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED)
+                        setOrderEscrowMeta(orderId, OrderEscrowMeta(escrowStatus = EscrowStatus.NONE))
+                        onResult?.invoke(false, "Payment remains DECLINED — 1-hour network cure window expired; excluded from Escrow.")
+                        return
+                    }
+                    recordOrderCreditAlertReceived(orderId, "Supabase Verified ($resolvedRef)", enforceFailedCureWindow = true)
+                    onResult?.invoke(true, "✅ Supabase & Paystack confirmed Shoppapp account credited for $orderId (Held in 24h Escrow)!")
                     return
                 } else if (cloudStatus in setOf("failed", "abandoned", "reversed")) {
                     setOrderCreditState(orderId, false, CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED)
+                    setOrderEscrowMeta(orderId, OrderEscrowMeta(escrowStatus = EscrowStatus.NONE))
                     ShopNotificationHelper.notifyPaymentFailedUncredited(
                         context = getApplication(),
                         orderId = orderId,
@@ -11626,7 +11885,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         amountText = formattedAmt,
                         isNetworkDelay = false
                     )
-                    onResult?.invoke(false, "Payment remains UNCREDITED ($cloudStatus). ODIYA account has not received funds yet.")
+                    onResult?.invoke(false, "Payment remains Failed or Declined ($cloudStatus). Excluded from Escrow unless cured within 1 hour.")
                     return
                 }
             }
@@ -11636,7 +11895,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         setOrderCreditState(orderId, false, CreditVerificationStatus.PENDING_CREDIT)
         onResult?.invoke(
             false,
-            "Order & receipt saved ($orderId). Waiting for Paystack / Supabase to confirm ODIYA account credit before issuing ORDER & PAYMENT CONFIRMED."
+            "Order & receipt saved ($orderId). Waiting for Paystack / Supabase to confirm Shoppapp account credit before issuing ORDER & PAYMENT CONFIRMED."
         )
     }
 
@@ -11673,7 +11932,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // Case 1: Cart was already cleared when pending Paystack/Portal order was created,
-            // and customer returned via Share Receipt -> ODIYA. Attach receipt + verify credit atomically.
+            // and customer returned with auto-attached receipt. Attach receipt + verify credit atomically.
             if (restoredCart.isEmpty() && existingPending != null) {
                 val effectiveSender = senderName.trim().ifBlank { existingPending.senderName.ifBlank { customerName } }
                 val effectiveRef = paymentReference.trim().ifBlank { existingPending.paymentReference }
@@ -11681,7 +11940,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val noteText = if (existingPending.isCreditAlertConfirmed) {
                     existingPending.verificationNote
                 } else {
-                    "Order & Payment Receipt Submitted via ${paymentMethod.title} — Awaiting ODIYA Account Credit Confirmation"
+                    "Order & Payment Receipt Submitted via ${paymentMethod.title} — Awaiting Paystack/Supabase Credit Confirmation"
                 }
                 if (receiptImageUrl.isNotBlank() || effectiveRef != existingPending.paymentReference) {
                     repository.updateOrderReceiptDetails(
@@ -11718,6 +11977,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     } else {
                         clearCheckoutSnapshot()
+                        clearCheckoutOneTimeAccount()
                     }
                     onResult(confirmed, latestOrder, verifyMsg)
                 }
@@ -11740,9 +12000,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 minOf(_userWallet.value.balanceNaira, expectedTotal)
             } else 0.0
             val walletCoversAll = (effectiveWalletAmt >= expectedTotal - 0.5) && expectedTotal > 0.0
+            val isPodOrderOnly = paymentMethod == PaymentMethod.CASH_ON_DELIVERY && !walletCoversAll
 
             val resolvedRef = paymentReference.trim().ifBlank {
-                "${paymentMethod.name.take(4)}-ODY-${UUID.randomUUID().toString().take(8).uppercase()}"
+                _checkoutOneTimeAccount.value?.reference?.takeIf { it.isNotBlank() && !isPodOrderOnly }
+                    ?: "${paymentMethod.name.take(4)}-SHP-${UUID.randomUUID().toString().take(8).uppercase()}"
             }
 
             placeOrder(
@@ -11751,12 +12013,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 customerPhone = customerPhone,
                 deliveryAddress = deliveryAddress,
                 paymentMethod = if (walletCoversAll) PaymentMethod.WALLET else paymentMethod,
-                paymentAccountOrTerminal = if (walletCoversAll) "ODIYA In-App Wallet" else paymentAccountOrTerminal,
+                paymentAccountOrTerminal = if (walletCoversAll) "Shoppapp In-App Wallet" else paymentAccountOrTerminal,
                 paymentReference = resolvedRef,
                 senderName = senderName.ifBlank { customerName },
                 deliveryConditionTitle = deliveryConditionTitle,
                 deliveryFeeAmount = deliveryFeeAmount,
-                receiptImageUrl = receiptImageUrl,
+                receiptImageUrl = if (isPodOrderOnly) "" else receiptImageUrl,
                 customBargainTotal = customBargainTotal,
                 appliedCouponCode = appliedCouponCode,
                 couponDiscountAmount = couponDiscountAmount,
@@ -11771,12 +12033,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { createdOrder ->
                     if (walletCoversAll) {
                         clearCheckoutSnapshot()
-                        onResult(true, createdOrder, "✅ ORDER & PAYMENT CONFIRMED using ODIYA Wallet (${createdOrder.orderId})! Funds protected in Escrow.")
+                        clearCheckoutOneTimeAccount()
+                        onResult(true, createdOrder, "✅ ORDER & PAYMENT CONFIRMED using Shoppapp Wallet (${createdOrder.orderId})! Funds protected in 24h Escrow.")
+                    } else if (isPodOrderOnly) {
+                        val fmtAmt = "₦${String.format(Locale.US, "%,.0f", createdOrder.totalAmount)}"
+                        val isPickupOrd = deliveryAddress.contains("Pickup Station", ignoreCase = true)
+                        ShopNotificationHelper.notifyPodOrderConfirmedInbox(
+                            context = getApplication(),
+                            orderId = createdOrder.orderId,
+                            amountText = fmtAmt,
+                            isPickupStation = isPickupOrd
+                        )
+                        dispatchSupabasePushNotification(
+                            title = "Order Confirmed — ${createdOrder.orderId}",
+                            body = if (isPickupOrd) {
+                                "Order ${createdOrder.orderId} ($fmtAmt) confirmed! Your Paystack One-Time Account will arrive in your App Inbox alongside the Pickup Station arrival notice."
+                            } else {
+                                "Order ${createdOrder.orderId} ($fmtAmt) confirmed! Generating your Paystack One-Time Account for home delivery payment (24h Escrow)."
+                            },
+                            category = "ORDER",
+                            referenceId = createdOrder.orderId,
+                            dedupKey = "pod_order_confirmed_${createdOrder.orderId}",
+                            targetCustomerId = createdOrder.customerId,
+                            targetPhone = createdOrder.customerPhone,
+                            targetEmail = createdOrder.customerEmail,
+                            audience = "CUSTOMER"
+                        )
+                        val matchingBatches = _orderPickupBatches.value.filter { it.parentOrderId == createdOrder.orderId }
+                        if (matchingBatches.isNotEmpty()) {
+                            matchingBatches.forEach { generatePaystackOneTimeAccountForBatch(it.batchOrderId) }
+                        } else {
+                            generatePaystackOneTimeAccountForOrder(createdOrder.orderId)
+                        }
+                        clearCheckoutSnapshot()
+                        clearCheckoutOneTimeAccount()
+                        onResult(
+                            true,
+                            createdOrder,
+                            "✅ ORDER CONFIRMED (${createdOrder.orderId})! Check your App Inbox for your Paystack One-Time Account to pay on arrival (24h Escrow)."
+                        )
                     } else {
                         viewModelScope.launch {
                             verifyOrderCreditStatusLiveInternal(createdOrder.orderId) { confirmed, msg ->
                                 val refreshed = allOrders.value.find { it.orderId == createdOrder.orderId } ?: createdOrder
-                                if (confirmed) clearCheckoutSnapshot()
+                                if (confirmed) {
+                                    clearCheckoutSnapshot()
+                                    clearCheckoutOneTimeAccount()
+                                }
                                 onResult(confirmed, refreshed, msg)
                             }
                         }
@@ -11854,7 +12157,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { createdOrder ->
                     if (remainderToCharge <= 0.5) {
                         clearCheckoutSnapshot()
-                        onResult(true, createdOrder, "✅ ORDER & PAYMENT CONFIRMED via ODIYA Wallet!")
+                        onResult(true, createdOrder, "✅ ORDER & PAYMENT CONFIRMED via Shoppapp Wallet!")
                         return@placeOrder
                     }
                     viewModelScope.launch {
@@ -11989,9 +12292,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             heldAt = now,
             releaseAfterAt = releaseAt,
             note = if (isPodOrder) {
-                "Held in ODIYA Buyer-Protection Escrow for 1-hour home inspection & testing after delivery payment"
+                "Held in Shoppapp Buyer-Protection Escrow for 24 hours (POD inspection & testing after rider/agent payment confirmation)"
             } else {
-                "Held in ODIYA Buyer-Protection Escrow until buyer confirms delivery or 24-hour (1-day) window expires"
+                "Held in Shoppapp Buyer-Protection Escrow until buyer confirms delivery or 24-hour (1-day) window expires"
             }
         )
         val nextLedger = listOf(entry) + _escrowLedger.value.filterNot { it.orderId == order.orderId }
@@ -12094,13 +12397,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
                     action = "confirm_delivery_release",
                     orderId = orderId,
-                    reason = "Buyer confirmed delivery in ODIYA Android app"
+                    reason = "Buyer confirmed delivery in Shoppapp Android app"
                 )
                 repository.supabaseSync.callSupabaseRpc(
                     "release_escrow_for_order",
                     JSONObject().apply {
                         put("p_order_id", orderId)
-                        put("p_reason", "Buyer confirmed delivery in ODIYA app")
+                        put("p_reason", "Buyer confirmed delivery in Shoppapp")
                     }
                 )
             }
@@ -12109,7 +12412,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 context = getApplication(),
                 dedupKey = "escrow_rel_$orderId",
                 title = "Delivery Confirmed & Escrow Released ($orderId)",
-                body = "Thank you for confirming delivery! Funds for $orderId have been released from ODIYA Buyer-Protection Escrow.",
+                body = "Thank you for confirming delivery! Funds for $orderId have been released from Shoppapp Buyer-Protection Escrow to Shoppapp main account.",
                 referenceId = orderId
             )
             onResult(true, "✅ Delivery confirmed & escrow released for $orderId!")
@@ -12190,8 +12493,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ShopNotificationHelper.notifyEscrowAndWalletEvent(
             context = getApplication(),
             dedupKey = "wallet_refund_${order.orderId}",
-            title = "ODIYA Wallet Credited ($fmtAmt)",
-            body = "Refund of $fmtAmt for Order ${order.orderId} credited to your ODIYA Wallet. Reuse at checkout or withdraw to bank.",
+            title = "Shoppapp Wallet Credited ($fmtAmt)",
+            body = "Refund of $fmtAmt for Order ${order.orderId} credited to your Shoppapp Wallet. Reuse at checkout or withdraw to bank.",
             referenceId = order.orderId
         )
     }
@@ -12227,7 +12530,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             amountNaira = actualDebit,
             reference = orderId,
             status = "COMPLETED",
-            note = "Applied ODIYA Wallet balance to Order $orderId",
+            note = "Applied Shoppapp Wallet balance to Order $orderId",
             createdAt = now
         )
         val nextTxs = listOf(tx) + _walletTransactions.value
@@ -12488,7 +12791,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             dispatchSupabasePushNotification(
                 title = "Escrow Released ($orderId)",
-                body = "ODIYA Admin confirmed delivery and released funds for Order $orderId.",
+                body = "Shoppapp Admin confirmed delivery and released funds for Order $orderId.",
                 category = "PAYMENT",
                 referenceId = orderId,
                 dedupKey = "admin_escrow_rel_$orderId",
@@ -12503,7 +12806,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun adminRefundEscrowToWallet(
         orderId: String,
-        reason: String = "Admin refunded Escrow to Customer ODIYA Wallet",
+        reason: String = "Admin refunded Escrow to Customer Shoppapp Wallet",
         onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
@@ -12521,7 +12824,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onResult(false, "Cannot refund: Escrow for $orderId has already been released.")
                 return@launch
             }
-            val cleanReason = reason.trim().ifBlank { "Admin refunded Escrow to Customer ODIYA Wallet" }
+            val cleanReason = reason.trim().ifBlank { "Admin refunded Escrow to Customer Shoppapp Wallet" }
             val refundAmount = (entry?.grossAmount?.takeIf { it > 0.0 }) ?: existingOrder?.totalAmount ?: 0.0
             if (refundAmount <= 0.0) {
                 onResult(false, "Refund amount must be greater than ₦0.")
@@ -12560,7 +12863,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             dispatchSupabasePushNotification(
                 title = "Escrow Refunded to Wallet ($orderId)",
-                body = "₦${String.format(Locale.US, "%,.0f", refundAmount)} from Order $orderId was credited to your ODIYA Wallet.",
+                body = "₦${String.format(Locale.US, "%,.0f", refundAmount)} from Order $orderId was credited to your Shoppapp Wallet.",
                 category = "WALLET",
                 referenceId = orderId,
                 dedupKey = "admin_escrow_ref_$orderId",
@@ -12569,7 +12872,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 targetEmail = targetOrder.customerEmail,
                 audience = "CUSTOMER"
             )
-            onResult(true, "Refunded ₦${String.format(Locale.US, "%,.0f", refundAmount)} to customer's ODIYA Wallet.")
+            onResult(true, "Refunded ₦${String.format(Locale.US, "%,.0f", refundAmount)} to customer's Shoppapp Wallet.")
         }
     }
 
@@ -12584,15 +12887,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val prevMeta = _orderEscrowMetaMap.value[entry.orderId] ?: OrderEscrowMeta()
                     setOrderEscrowMeta(entry.orderId, prevMeta.copy(escrowStatus = EscrowStatus.RELEASED))
                     val ord = ordersById[entry.orderId]
-                    val isPodEntry = (ord != null && isPaymentOnDeliveryOrder(ord.paymentMethod)) ||
-                        entry.note.contains("1-hour", ignoreCase = true)
+                    val isPodEntry = ord != null && isPaymentOnDeliveryOrder(ord.paymentMethod)
                     entry.copy(
                         status = EscrowStatus.RELEASED,
                         releasedAt = nowMillis,
                         note = if (isPodEntry) {
-                            "Auto-released after 1-hour POD home inspection window expired"
+                            "Auto-released to Shoppapp main account after 24-hour POD inspection Escrow window expired"
                         } else {
-                            "Auto-released after 24-hour (1-day) buyer confirmation window expired"
+                            "Auto-released to Shoppapp main account after 24-hour (1-day) Escrow window expired"
                         }
                     )
                 } else entry

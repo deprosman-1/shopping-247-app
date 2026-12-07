@@ -72,7 +72,7 @@ class WebPortalExporterTest {
         org.junit.Assert.assertTrue(html.contains("if (navigator.clipboard && navigator.clipboard.writeText) {"))
         org.junit.Assert.assertTrue(html.contains("mirrorPreOrderToStorage"))
         org.junit.Assert.assertTrue(html.contains("androidIntentLink"))
-        org.junit.Assert.assertTrue(html.contains("Odiya_Official.apk"))
+        org.junit.Assert.assertTrue(html.contains("Shoppapp_Official.apk"))
         org.junit.Assert.assertTrue(html.replace("\\/", "/").contains(WebPortalExporter.DEFAULT_GITHUB_APK_RELEASE_URL))
         org.junit.Assert.assertFalse(html.contains("sk_live_"))
         org.junit.Assert.assertFalse(html.contains("PAYSTACK_SECRET_KEY"))

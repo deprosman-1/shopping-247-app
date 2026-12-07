@@ -1,6 +1,6 @@
 {
-  "name": "Odiya",
-  "description": "Odiya - shopping with ease and comfort. Quality products, Paystack checkout, bargaining box, 3D catalog, offline cache, and Supabase cloud sync.",
+  "name": "Shoppapp",
+  "description": "Shoppapp - shopping with ease and comfort. Quality products, Paystack checkout, bargaining box, 3D catalog, offline cache, and Supabase cloud sync.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -359,16 +359,16 @@ class MainActivity : ComponentActivity() {
                 pendingCloudCredentials.value = sbUrl to sbKey
                 android.widget.Toast.makeText(
                     this,
-                    "🔗 Linking Odiya to Store Live Cloud...",
+                    "🔗 Linking Shoppapp to Store Live Cloud...",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
             } else {
                 android.widget.Toast.makeText(
                     this,
                     if (linkedCategory != null || linkedSearch != null) {
-                        "Welcome to Odiya! Opening catalog..."
+                        "Welcome to Shoppapp! Opening catalog..."
                     } else {
-                        "Welcome to Odiya! App Opened via direct link"
+                        "Welcome to Shoppapp! App Opened via direct link"
                     },
                     android.widget.Toast.LENGTH_LONG
                 ).show()
@@ -1037,7 +1037,7 @@ fun DeprosApp(
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                                 Image(
                                     painter = painterResource(id = R.drawable.shopping_logo_icon_1794752250458),
-                                    contentDescription = "ODIYA Official Brand Crest",
+                                    contentDescription = "Shoppapp Official Brand Crest",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -1048,7 +1048,7 @@ fun DeprosApp(
                         }
 
                         Text(
-                            text = "ODIYA",
+                            text = "SHOPPAPP",
                             fontSize = 36.sp,
                             lineHeight = 40.sp,
                             fontWeight = FontWeight.Black,

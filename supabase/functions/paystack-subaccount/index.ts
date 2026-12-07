@@ -86,7 +86,7 @@ Deno.serve(async (req: Request) => {
         settlement_bank: bankCode,
         account_number: accountNumber,
         percentage_charge: percentageCharge,
-        description: `Odiya Partner Subaccount${partnerId ? ` (${partnerId})` : ""}`,
+        description: `Shoppapp Partner Subaccount${partnerId ? ` (${partnerId})` : ""}`,
         ...(primaryEmail && primaryEmail.includes("@") ? { primary_contact_email: primaryEmail } : {}),
         ...(primaryPhone ? { primary_contact_phone: primaryPhone } : {}),
       }),

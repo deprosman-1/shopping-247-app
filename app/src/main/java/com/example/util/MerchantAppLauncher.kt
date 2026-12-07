@@ -124,7 +124,7 @@ object MerchantAppLauncher {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 ?: return false
             val cleanAmt = plainAmount.trim()
-            cm.setPrimaryClip(ClipData.newPlainText("ODIYA Payable Amount", cleanAmt))
+            cm.setPrimaryClip(ClipData.newPlainText("Shoppapp Payable Amount", cleanAmt))
             true
         }.getOrDefault(false)
     }
@@ -141,12 +141,12 @@ object MerchantAppLauncher {
                 ?: return false
             // Issue two distinct setPrimaryClip calls so Android keyboard clipboard trays
             // (Gboard / Samsung / SwiftKey) record BOTH the payable amount in figures AND
-            // the ODIYA account number as separate pasteable clipboard tiles instead of
+            // the Shoppapp account number as separate pasteable clipboard tiles instead of
             // dropping getItemAt(1).
             if (plainAmount.isNotBlank()) {
-                cm.setPrimaryClip(ClipData.newPlainText("ODIYA Payable Amount", plainAmount.trim()))
+                cm.setPrimaryClip(ClipData.newPlainText("Shoppapp Payable Amount", plainAmount.trim()))
             }
-            cm.setPrimaryClip(ClipData.newPlainText("ODIYA Account Number", cleanAccount))
+            cm.setPrimaryClip(ClipData.newPlainText("Shoppapp Account Number", cleanAccount))
             true
         }.getOrDefault(false)
     }
@@ -172,11 +172,11 @@ object MerchantAppLauncher {
             24911,
             Intent(context, MerchantClipboardActionReceiver::class.java).apply {
                 action = MerchantClipboardActionReceiver.ACTION_COPY_MERCHANT_DETAIL
-                putExtra(MerchantClipboardActionReceiver.EXTRA_COPY_LABEL, "ODIYA Account")
+                putExtra(MerchantClipboardActionReceiver.EXTRA_COPY_LABEL, "Shoppapp Account")
                 putExtra(MerchantClipboardActionReceiver.EXTRA_COPY_VALUE, overlay.accountNumber)
                 putExtra(
                     MerchantClipboardActionReceiver.EXTRA_TOAST_MESSAGE,
-                    "Copied ODIYA Account: ${overlay.accountNumber}"
+                    "Copied Shoppapp Account: ${overlay.accountNumber}"
                 )
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -201,7 +201,7 @@ object MerchantAppLauncher {
             RemoteAction(
                 icon,
                 "Copy Acct",
-                "Copy ODIYA Account ${overlay.accountNumber}",
+                "Copy Shoppapp Account ${overlay.accountNumber}",
                 copyAcctPi
             ),
             RemoteAction(

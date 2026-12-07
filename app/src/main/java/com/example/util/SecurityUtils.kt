@@ -204,7 +204,7 @@ object BiometricLockHelper {
 
     fun authenticateAdmin(
         context: Context,
-        title: String = "Unlock Odiya Control Room",
+        title: String = "Unlock Shoppapp Control Room",
         subtitle: String = "Verify identity with Fingerprint, Face, or Device PIN",
         onSuccess: () -> Unit,
         onError: (String) -> Unit

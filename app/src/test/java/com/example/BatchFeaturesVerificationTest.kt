@@ -177,7 +177,7 @@ class BatchFeaturesVerificationTest {
         val wordOk = WordInvoiceExporter.writeToUri(app, Uri.fromFile(wordFile), order, viewModel.storeProfile.value)
         assertTrue(wordOk)
         val wordHtml = wordFile.readText()
-        assertTrue(wordHtml.contains("ODIYA OFFICIAL RECIPIENT"))
+        assertTrue(wordHtml.contains("SHOPPAPP OFFICIAL RECIPIENT"))
         assertTrue(wordHtml.contains("ORD-ODY-PALM"))
 
         val pdfFile = File(app.cacheDir, "test_receipt.pdf")
@@ -361,7 +361,7 @@ class BatchFeaturesVerificationTest {
         viewModel.sendInteractiveAudioVisualPrompt("Store Bank Accounts")
         pumpLooper()
         assertTrue(viewModel.liveCallState.value.chatMessages.any { it.text.contains("Store Bank Accounts") })
-        assertTrue(viewModel.liveCallState.value.chatMessages.any { it.isFromAdmin && it.text.contains("official accounts") })
+        assertTrue(viewModel.liveCallState.value.chatMessages.any { it.isFromAdmin && it.text.contains("Paystack One-Time Account") })
         viewModel.endLiveCall()
         pumpLooper()
     }

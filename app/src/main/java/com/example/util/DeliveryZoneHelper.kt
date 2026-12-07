@@ -15,7 +15,7 @@ object DeliveryZoneHelper {
     val zones: List<DeliveryZoneOption> = listOf(
         DeliveryZoneOption(
             id = "zone_pickup",
-            zoneName = "Odiya Pickup Station Delivery",
+            zoneName = "Shoppapp Pickup Station Delivery",
             statesSummary = "All Nigerian States & FCT Hubs (5 Working Days Hold + Paystack One-Time Acct)",
             fee = 0.0,
             etaLabel = "Pickup Station Notification"
@@ -96,7 +96,7 @@ object DeliveryZoneHelper {
             id = "stn_lagos_ikeja",
             regionName = "Lagos Mainland",
             state = "Lagos",
-            stationName = "ODIYA Ikeja Hub Station",
+            stationName = "Shoppapp Ikeja Hub Station",
             address = "18 Allen Avenue, Ikeja, Lagos",
             contactPhone = "+2348000000101"
         ),
@@ -104,7 +104,7 @@ object DeliveryZoneHelper {
             id = "stn_lagos_yaba",
             regionName = "Lagos Mainland",
             state = "Lagos",
-            stationName = "ODIYA Yaba / Surulere Hub",
+            stationName = "Shoppapp Yaba / Surulere Hub",
             address = "42 Commercial Avenue, Sabo, Yaba, Lagos",
             contactPhone = "+2348000000102"
         ),
@@ -112,7 +112,7 @@ object DeliveryZoneHelper {
             id = "stn_lagos_lekki",
             regionName = "Lagos Island & Lekki",
             state = "Lagos",
-            stationName = "ODIYA Lekki Phase 1 Station",
+            stationName = "Shoppapp Lekki Phase 1 Station",
             address = "Plot 12 Admiralty Way, Lekki Phase 1, Lagos",
             contactPhone = "+2348000000103"
         ),
@@ -120,7 +120,7 @@ object DeliveryZoneHelper {
             id = "stn_abuja_wuse",
             regionName = "Abuja FCT",
             state = "FCT Abuja",
-            stationName = "ODIYA Wuse II Central Station",
+            stationName = "Shoppapp Wuse II Central Station",
             address = "88 Aminu Kano Crescent, Wuse II, Abuja",
             contactPhone = "+2348000000104"
         ),
@@ -128,7 +128,7 @@ object DeliveryZoneHelper {
             id = "stn_oyo_ibadan",
             regionName = "South-West",
             state = "Oyo",
-            stationName = "ODIYA Ibadan Ring Road Station",
+            stationName = "Shoppapp Ibadan Ring Road Station",
             address = "24 MKO Abiola Way (Ring Road), Ibadan, Oyo",
             contactPhone = "+2348000000105"
         ),
@@ -136,7 +136,7 @@ object DeliveryZoneHelper {
             id = "stn_ogun_abeokuta",
             regionName = "South-West",
             state = "Ogun",
-            stationName = "ODIYA Abeokuta Oke-Ilewo Hub",
+            stationName = "Shoppapp Abeokuta Oke-Ilewo Hub",
             address = "15 Lalubu Street, Oke-Ilewo, Abeokuta, Ogun",
             contactPhone = "+2348000000106"
         ),
@@ -144,7 +144,7 @@ object DeliveryZoneHelper {
             id = "stn_rivers_ph",
             regionName = "South-South",
             state = "Rivers",
-            stationName = "ODIYA Port Harcourt GRA Station",
+            stationName = "Shoppapp Port Harcourt GRA Station",
             address = "11 Aba Road, New GRA, Port Harcourt, Rivers",
             contactPhone = "+2348000000107"
         ),
@@ -152,7 +152,7 @@ object DeliveryZoneHelper {
             id = "stn_edo_benin",
             regionName = "South-South",
             state = "Edo",
-            stationName = "ODIYA Benin City Airport Road Hub",
+            stationName = "Shoppapp Benin City Airport Road Hub",
             address = "30 Airport Road, Oredo, Benin City, Edo",
             contactPhone = "+2348000000108"
         ),
@@ -160,7 +160,7 @@ object DeliveryZoneHelper {
             id = "stn_enugu_ind",
             regionName = "South-East",
             state = "Enugu",
-            stationName = "ODIYA Enugu Independence Layout Station",
+            stationName = "Shoppapp Enugu Independence Layout Station",
             address = "19 Okpara Avenue, Independence Layout, Enugu",
             contactPhone = "+2348000000109"
         ),
@@ -168,7 +168,7 @@ object DeliveryZoneHelper {
             id = "stn_anambra_awka",
             regionName = "South-East",
             state = "Anambra",
-            stationName = "ODIYA Awka & Onitsha Pickup Hub",
+            stationName = "Shoppapp Awka & Onitsha Pickup Hub",
             address = "44 Zik Avenue, Awka, Anambra",
             contactPhone = "+2348000000110"
         ),
@@ -176,7 +176,7 @@ object DeliveryZoneHelper {
             id = "stn_kano_nassarawa",
             regionName = "North-West",
             state = "Kano",
-            stationName = "ODIYA Kano Nassarawa GRA Station",
+            stationName = "Shoppapp Kano Nassarawa GRA Station",
             address = "14 Lamido Crescent, Nassarawa GRA, Kano",
             contactPhone = "+2348000000111"
         ),
@@ -184,7 +184,7 @@ object DeliveryZoneHelper {
             id = "stn_kaduna_barnawa",
             regionName = "North-West",
             state = "Kaduna",
-            stationName = "ODIYA Kaduna Central Pickup Station",
+            stationName = "Shoppapp Kaduna Central Pickup Station",
             address = "22 Ahmadu Bello Way, Kaduna",
             contactPhone = "+2348000000112"
         ),
@@ -192,7 +192,7 @@ object DeliveryZoneHelper {
             id = "stn_plateau_jos",
             regionName = "North-Central",
             state = "Plateau",
-            stationName = "ODIYA Jos Ahmadu Bello Station",
+            stationName = "Shoppapp Jos Ahmadu Bello Station",
             address = "9 Ahmadu Bello Way, Jos, Plateau",
             contactPhone = "+2348000000113"
         ),
@@ -200,7 +200,7 @@ object DeliveryZoneHelper {
             id = "stn_bauchi_central",
             regionName = "North-East",
             state = "Bauchi",
-            stationName = "ODIYA Bauchi Central Pickup Hub",
+            stationName = "Shoppapp Bauchi Central Pickup Hub",
             address = "7 Maiduguri Road, GRA, Bauchi",
             contactPhone = "+2348000000114"
         )

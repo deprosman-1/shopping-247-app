@@ -108,7 +108,7 @@ fun ReceiptViewDialog(
 ) {
     val context = LocalContext.current
     var showZoomedReceipt by remember { mutableStateOf(false) }
-    val storeTitle = storeProfile.storeName.ifBlank { "ODIYA" }.uppercase()
+    val storeTitle = storeProfile.storeName.ifBlank { "Shoppapp" }.uppercase()
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
             maximumFractionDigits = 0
@@ -232,7 +232,7 @@ fun ReceiptViewDialog(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Clickable ODIYA Official Target Recipient Logo Card
+                // Clickable Shoppapp Official Target Recipient Logo Card
                 Surface(
                     onClick = {
                         isTargetRecipientSelected = true
@@ -251,7 +251,7 @@ fun ReceiptViewDialog(
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.shopping_logo_icon_1794752250458),
-                            contentDescription = "ODIYA Target Recipient Logo",
+                            contentDescription = "Shoppapp Target Recipient Logo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(44.dp)
@@ -559,7 +559,7 @@ fun ReceiptViewDialog(
                     Button(
                         onClick = {
                             isTargetRecipientSelected = true
-                            saveWordLauncher.launch("${order.orderId}_ODIYA.doc")
+                            saveWordLauncher.launch("${order.orderId}_Shoppapp.doc")
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = MoniepointBlue, contentColor = Color.White),
                         modifier = Modifier
@@ -599,7 +599,7 @@ fun ReceiptViewDialog(
                     Button(
                         onClick = {
                             isTargetRecipientSelected = true
-                            savePdfLauncher.launch("${order.orderId}_ODIYA.pdf")
+                            savePdfLauncher.launch("${order.orderId}_Shoppapp.pdf")
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = paymentColor),
                         modifier = Modifier

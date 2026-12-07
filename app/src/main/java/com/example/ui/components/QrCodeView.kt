@@ -116,7 +116,7 @@ fun generateQrBitmap(content: String, size: Int = 720): Bitmap? {
  */
 fun generateShareableQrPosterBitmap(
     content: String,
-    title: String = "ODIYA",
+    title: String = "Shoppapp",
     subtitle: String = "Scan with Phone Camera or QR Scanner",
     versionLabel: String = "v${com.example.BuildConfig.VERSION_NAME} • Build ${com.example.BuildConfig.VERSION_CODE}"
 ): Bitmap? {

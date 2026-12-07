@@ -417,7 +417,7 @@ object WebPortalExporter {
     fun buildStorePortalHtml(
         sbUrl: String,
         sbKey: String,
-        storeName: String = "ODIYA",
+        storeName: String = "Shoppapp",
         storePhone: String = "",
         storeAddress: String = "",
         storeEmail: String = "",
@@ -438,7 +438,7 @@ object WebPortalExporter {
             DEFAULT_GITHUB_APK_RELEASE_URL
         }
         val escapedApkUrl = JSONObject.quote(cleanApkUrl)
-        val cleanStoreName = storeName.trim().ifBlank { "ODIYA" }
+        val cleanStoreName = storeName.trim().ifBlank { "Shoppapp" }
         val safeHtmlName = cleanStoreName
             .replace("&", "&amp;")
             .replace("<", "&lt;")
@@ -983,7 +983,7 @@ object WebPortalExporter {
           </div>
 
           <div class="status-note" id="officialPaymentAccountsNote" style="margin-bottom:12px;">
-            <strong>Official Payment Accounts:</strong> Pay directly via <strong>Paystack Gateway</strong> (Debit/Credit Cards: Mastercard, Verve, Visa; Bank Transfer; USSD; OPay) or transfer using <strong>OPay</strong>, <strong>Moniepoint</strong>, or <strong>PalmPay</strong>. All Paystack card details are encrypted via Paystack PCI-DSS Level 1 HTTPS/TLS and are never stored on this storefront.
+            <strong>Official Paystack Payment Channels:</strong> Pay via <strong>Paystack One-Time Account</strong>, <strong>Paystack Gateway</strong> (Debit/Credit Cards: Mastercard, Verve, Visa; Bank Transfer; USSD; OPay), or <strong>OPay (via Paystack 1-Time Account)</strong>. All confirmed payments are protected in 24-hour Escrow and card details are encrypted via Paystack PCI-DSS Level 1 HTTPS/TLS.
           </div>
 
           <div class="field-grid">
@@ -998,9 +998,8 @@ object WebPortalExporter {
             <div>
               <label class="label" for="coPayment">Payment Method *</label>
               <select class="select" id="coPayment" onchange="toggleTransferHint()">
-                <option value="PAYSTACK">Paystack (Cards: Mastercard / Verve / Visa • Transfer • USSD)</option>
-                <option value="OPAY">OPay Wallet Transfer</option>
-                <option value="MONIEPOINT">Moniepoint Bank Transfer</option>
+                <option value="PAYSTACK">Paystack One-Time Account &amp; Gateway (Card • Transfer • USSD • OPay)</option>
+                <option value="OPAY">OPay (via Paystack One-Time Account)</option>
               </select>
             </div>
             <div id="paystackModeRow">
@@ -1197,7 +1196,7 @@ object WebPortalExporter {
     const urlCatParam = (params.get("cat") || params.get("category") || "").trim();
     const urlSearchParam = (params.get("q") || params.get("search") || "").trim();
     const urlProductParam = (params.get("product") || params.get("pid") || params.get("product_id") || "").trim();
-    const DEFAULT_APK_FILENAME = "Odiya_Official.apk";
+    const DEFAULT_APK_FILENAME = "Shoppapp_Official.apk";
     const oneTapStrip = document.getElementById("oneTapOpenStrip");
     const oneTapBannerLink = document.getElementById("oneTapOpenBannerLink");
 
@@ -1369,8 +1368,8 @@ object WebPortalExporter {
     }
 
     const manifestObj = {
-      name: "ODIYA",
-      short_name: "Odiya",
+      name: "Shoppapp",
+      short_name: "Shoppapp",
       start_url: window.location.href.split("?")[0],
       display: "standalone",
       background_color: "#052E16",
@@ -1390,9 +1389,9 @@ object WebPortalExporter {
         deferredPrompt.prompt();
         deferredPrompt.userChoice.then(function() { deferredPrompt = null; });
       } else if (isIOS) {
-        showGlobalAlert("On iPhone Safari: tap the Share button (⬆️ at the bottom) and choose 'Add to Home Screen' to save ODIYA like a native app!", true);
+        showGlobalAlert("On iPhone Safari: tap the Share button (⬆️ at the bottom) and choose 'Add to Home Screen' to save Shoppapp like a native app!", true);
       } else {
-        showGlobalAlert("Open your browser menu (⋮) and tap 'Add to Home screen' or 'Install App' to save ODIYA.", true);
+        showGlobalAlert("Open your browser menu (⋮) and tap 'Add to Home screen' or 'Install App' to save Shoppapp.", true);
       }
     }
 
@@ -1501,8 +1500,8 @@ object WebPortalExporter {
       wishlist.unshift({
         id: p.id,
         title: p.title || "Item",
-        category: p.category || "ODIYA",
-        brand: p.brand || "ODIYA",
+        category: p.category || "Shoppapp",
+        brand: p.brand || "Shoppapp",
         available_brands: p.available_brands || "",
         available_sizes: p.available_sizes || "",
         available_colors: p.available_colors || "",
@@ -1561,7 +1560,7 @@ object WebPortalExporter {
         const safeId = escapeHtml(p.id).replace(/'/g, "\\'");
         const mediaHtml = hasHttpImg
           ? '<img src="' + escapeHtml(rawUrl) + '" alt="' + escapeHtml(p.title) + '" loading="lazy" onclick="openProductModal(\'' + safeId + '\')" onerror="this.onerror=null;this.style.visibility=\'hidden\';" />'
-          : '<div onclick="openProductModal(\'' + safeId + '\')" style="width:100%;height:140px;background:#052E16;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.65);font-size:13px;font-weight:700;cursor:pointer;">ODIYA Item</div>';
+          : '<div onclick="openProductModal(\'' + safeId + '\')" style="width:100%;height:140px;background:#052E16;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.65);font-size:13px;font-weight:700;cursor:pointer;">Shoppapp Item</div>';
         const priceHtml = '₦' + finalPrice.toLocaleString("en-NG") + (disc > 0 ? '<span class="prod-old">₦' + base.toLocaleString("en-NG") + '</span>' : '');
         const cartBtnHtml = locked
           ? '<button class="btn btn-dark btn-sm" disabled>Unavailable</button>'
@@ -1570,7 +1569,7 @@ object WebPortalExporter {
           mediaHtml +
           '<div class="prod-body">' +
             '<div>' +
-              '<div class="prod-cat">' + escapeHtml(p.category || "Odiya") + (disc > 0 ? ' • -' + disc + '%' : '') + '</div>' +
+              '<div class="prod-cat">' + escapeHtml(p.category || "Shoppapp") + (disc > 0 ? ' • -' + disc + '%' : '') + '</div>' +
               '<div class="prod-title" onclick="openProductModal(\'' + safeId + '\')">' + escapeHtml(p.title || "Item") + '</div>' +
               '<div class="prod-price">' + priceHtml + '</div>' +
             '</div>' +
@@ -1734,7 +1733,7 @@ object WebPortalExporter {
         const inWish = isInWishlist(p.id);
         const mediaHtml = hasHttpImg
           ? '<img src="' + escapeHtml(rawUrl) + '" alt="' + escapeHtml(p.title) + '" loading="lazy" onclick="openProductModal(\'' + safeId + '\')" onerror="this.onerror=null;this.style.visibility=\'hidden\';" />'
-          : '<div onclick="openProductModal(\'' + safeId + '\')" style="width:100%;height:140px;background:#052E16;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.65);font-size:13px;font-weight:700;cursor:pointer;">ODIYA Item</div>';
+          : '<div onclick="openProductModal(\'' + safeId + '\')" style="width:100%;height:140px;background:#052E16;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.65);font-size:13px;font-weight:700;cursor:pointer;">Shoppapp Item</div>';
         const priceHtml = '₦' + finalPrice.toLocaleString("en-NG") + (disc > 0 ? '<span class="prod-old">₦' + base.toLocaleString("en-NG") + '</span>' : '');
         const btnHtml = locked
           ? '<button class="btn btn-dark btn-sm" disabled>Unavailable</button>'
@@ -1745,7 +1744,7 @@ object WebPortalExporter {
           mediaHtml +
           '<div class="prod-body">' +
             '<div>' +
-              '<div class="prod-cat">' + escapeHtml(p.category || "Odiya") + (disc > 0 ? ' • -' + disc + '%' : '') + '</div>' +
+              '<div class="prod-cat">' + escapeHtml(p.category || "Shoppapp") + (disc > 0 ? ' • -' + disc + '%' : '') + '</div>' +
               '<div class="prod-title" onclick="openProductModal(\'' + safeId + '\')">' + escapeHtml(p.title || "Item") + '</div>' +
               '<div class="prod-price">' + priceHtml + '</div>' +
             '</div>' +
@@ -1761,7 +1760,7 @@ object WebPortalExporter {
     function quickAddProduct(productId) {
       const p = findKnownProduct(productId);
       if (!p) return;
-      const brand = parseList(p.available_brands, [p.brand || "ODIYA"])[0];
+      const brand = parseList(p.available_brands, [p.brand || "Shoppapp"])[0];
       const size = parseList(p.available_sizes, ["Standard"])[0];
       const color = parseColors(p.available_colors)[0];
       addItemToCart(p, brand, size, color, 1);
@@ -1786,7 +1785,7 @@ object WebPortalExporter {
       const locked = p.is_catalog_locked === true || stock <= 0;
       document.getElementById("pmStock").innerText = locked ? "Currently out of stock / catalog locked" : ("In Stock: " + stock + " unit(s)");
       document.getElementById("pmDesc").innerText = p.description || "Verified quality item.";
-      document.getElementById("pmBrand").innerHTML = parseList(p.available_brands, [p.brand || "ODIYA"]).map(function(v) { return '<option>' + escapeHtml(v) + '</option>'; }).join("");
+      document.getElementById("pmBrand").innerHTML = parseList(p.available_brands, [p.brand || "Shoppapp"]).map(function(v) { return '<option>' + escapeHtml(v) + '</option>'; }).join("");
       document.getElementById("pmSize").innerHTML = parseList(p.available_sizes, ["Standard"]).map(function(v) { return '<option>' + escapeHtml(v) + '</option>'; }).join("");
       document.getElementById("pmColor").innerHTML = parseColors(p.available_colors).map(function(v) { return '<option>' + escapeHtml(v) + '</option>'; }).join("");
       document.getElementById("pmQty").value = "1";
@@ -1962,7 +1961,7 @@ object WebPortalExporter {
         if (sp.allocations.length > 0) {
           splitBanner.style.display = "block";
           splitBanner.innerText = (sp.activeAllocations.length > 0 ? "⚡ Paystack Auto-Split: " : "Partner Split Summary: ") +
-            "ODIYA ₦" + Math.round(sp.odiyaShareNaira).toLocaleString("en-NG") +
+            "Shoppapp ₦" + Math.round(sp.odiyaShareNaira).toLocaleString("en-NG") +
             " • Partner Net ₦" + Math.round(sp.totalPartnerNetNaira).toLocaleString("en-NG");
         } else {
           splitBanner.style.display = "none";
@@ -2104,7 +2103,7 @@ object WebPortalExporter {
         ? ("0" + rawPhoneDigits.slice(3))
         : (rawPhoneDigits.slice(-11) || orderId.slice(-10).toLowerCase());
       const custId = "web-" + phoneDigits.slice(-10);
-      const paystackReceiptEmail = "customer." + phoneDigits + "@odiya.store";
+      const paystackReceiptEmail = "customer." + phoneDigits + "@shoppapp.store";
       const ref = method === "PAYSTACK"
         ? ("PSKODY-" + orderId.slice(-7) + "-" + Math.random().toString(36).slice(2, 8).toUpperCase())
         : (sender || ("TRF-" + orderId.slice(-6)));
@@ -2276,7 +2275,7 @@ object WebPortalExporter {
         if (status === "success") {
           showGlobalAlert("✅ Paystack payment verified (Ref: " + ref + ")! Payment & Order CONFIRMED.", true);
         } else {
-          showGlobalAlert("⏳ Payment " + (status === "failed" || status === "abandoned" ? "failed or incomplete" : "is still pending") + " (Ref: " + ref + "). Confirmation happens automatically once ODIYA is credited — or try again / use another payment gateway.", false);
+          showGlobalAlert("⏳ Payment " + (status === "failed" || status === "abandoned" ? "failed or incomplete" : "is still pending") + " (Ref: " + ref + "). Confirmation happens automatically once Shoppapp is credited (24h Escrow protection) — or try again / use another Paystack gateway.", false);
         }
       } catch (err) {
         showGlobalAlert("Could not auto-verify Paystack reference " + ref + ": " + err.message, false);
@@ -2994,7 +2993,7 @@ object WebPortalExporter {
       pctx.fillText(url.length > 68 ? (url.slice(0, 65) + "...") : url, poster.width / 2, 875);
 
       const link = document.createElement("a");
-      link.download = "Odiya_Catalog_QR_Poster.png";
+      link.download = "Shoppapp_Catalog_QR_Poster.png";
       link.href = poster.toDataURL("image/png");
       document.body.appendChild(link);
       link.click();
@@ -3020,7 +3019,7 @@ object WebPortalExporter {
         targetUri: Uri,
         sbUrl: String,
         sbKey: String,
-        storeName: String = "ODIYA",
+        storeName: String = "Shoppapp",
         storePhone: String = "",
         storeAddress: String = "",
         storeEmail: String = "",
@@ -3051,14 +3050,14 @@ object WebPortalExporter {
     }
 
     /**
-     * Saves index.html directly to the phone's public Downloads/odiya_portal/ folder on Android 10+
+     * Saves index.html directly to the phone's public Downloads/shoppapp_portal/ folder on Android 10+
      * with zero storage permissions so the user can find it immediately in the Files app -> Downloads.
      */
     fun savePortalToDownloads(
         context: Context,
         sbUrl: String,
         sbKey: String,
-        storeName: String = "ODIYA",
+        storeName: String = "Shoppapp",
         storePhone: String = "",
         storeAddress: String = "",
         storeEmail: String = "",
@@ -3080,7 +3079,7 @@ object WebPortalExporter {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
                 val resolver = context.contentResolver
-                val relPath = "${Environment.DIRECTORY_DOWNLOADS}/odiya_portal"
+                val relPath = "${Environment.DIRECTORY_DOWNLOADS}/shoppapp_portal"
                 val existingUri = resolver.query(
                     MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     arrayOf(MediaStore.Downloads._ID),
@@ -3108,7 +3107,7 @@ object WebPortalExporter {
                         out.write(html.toByteArray(Charsets.UTF_8))
                         out.flush()
                     }
-                    return "Downloads/odiya_portal/index.html"
+                    return "Downloads/shoppapp_portal/index.html"
                 }
             } catch (_: Exception) {
                 // Fall back to app-scoped filesDir share
@@ -3121,7 +3120,7 @@ object WebPortalExporter {
         context: Context,
         sbUrl: String,
         sbKey: String,
-        storeName: String = "ODIYA",
+        storeName: String = "Shoppapp",
         storePhone: String = "",
         storeAddress: String = "",
         storeEmail: String = "",
@@ -3173,7 +3172,7 @@ object WebPortalExporter {
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/html"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "ODIYA Live Web Portal (index.html)")
+                putExtra(Intent.EXTRA_SUBJECT, "Shoppapp Live Web Portal (index.html)")
                 putExtra(
                     Intent.EXTRA_TEXT,
                     "Upload this index.html file to your GitHub repository and enable GitHub Pages (Settings -> Pages) to get your instant free https://username.github.io/ store web address!"

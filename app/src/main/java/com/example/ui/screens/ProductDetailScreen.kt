@@ -297,7 +297,7 @@ fun ProductDetailScreen(
 
                     IconButton(
                         onClick = {
-                            val storeTitle = storeProfile.storeName.ifBlank { "ODIYA" }
+                            val storeTitle = storeProfile.storeName.ifBlank { "Shoppapp" }
                             val portalBase = com.example.util.WebPortalExporter.getSavedCustomPortalUrl(context)
                                 .ifBlank {
                                     com.example.util.WebPortalExporter.normalizePortalUrl(storeProfile.apkDownloadUrl)
@@ -621,7 +621,7 @@ fun ProductDetailScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "ODIYA",
+                                        text = "SHOPPAPP",
                                         color = Color.White,
                                         fontWeight = FontWeight.Black,
                                         fontSize = 12.sp,
@@ -933,7 +933,7 @@ fun ProductDetailScreen(
                                                 )
                                                 Spacer(modifier = Modifier.width(2.dp))
                                                 Text(
-                                                    text = "ODIYA",
+                                                    text = "SHOPPAPP",
                                                     color = Color.White,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Black
@@ -1741,7 +1741,7 @@ fun ProductDetailScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Security, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Official Verified Settlement: OPay, Moniepoint & POS", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            Text("Official Verified Settlement: Paystack 1-Time Acct, OPay & POS", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

@@ -18,7 +18,7 @@ import java.util.Locale
 
 /**
  * Generates an official Microsoft Word (.doc) invoice & payment receipt embedded
- * with the clickable ODIYA official recipient badge & verification stamp.
+ * with the clickable Shoppapp official recipient badge & verification stamp.
  */
 object WordInvoiceExporter {
 
@@ -56,14 +56,14 @@ object WordInvoiceExporter {
         } else ""
         val verificationLabel = when {
             order.isCreditAlertConfirmed || order.creditVerificationStatus == CreditVerificationStatus.CONFIRMED_CREDITED ->
-                "ORDER &amp; PAYMENT CONFIRMED (ODIYA ACCOUNT CREDITED)"
+                "ORDER &amp; PAYMENT CONFIRMED (SHOPPAPP ACCOUNT CREDITED)"
             order.creditVerificationStatus == CreditVerificationStatus.NETWORK_DELAYED_PENDING ->
                 "ORDER &amp; PAYMENT PENDING NETWORK RESTORE"
             order.creditVerificationStatus == CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED ->
                 "ORDER &amp; PAYMENT FAILED — AWAITING CREDIT ALERT"
             else -> escapeHtml(order.status.label)
         }
-        val storeTitle = escapeHtml(storeProfile.storeName.ifBlank { "ODIYA" }.uppercase())
+        val storeTitle = escapeHtml(storeProfile.storeName.ifBlank { "Shoppapp" }.uppercase())
 
         return """
             <html xmlns:o="urn:schemas-microsoft-com:office:office"
@@ -205,13 +205,13 @@ object WordInvoiceExporter {
     ): Boolean {
         val docUri = generateAndGetUri(context, order, storeProfile) ?: return false
         val naira = NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
-        val storeTitle = storeProfile.storeName.ifBlank { "ODIYA" }
+        val storeTitle = storeProfile.storeName.ifBlank { "Shoppapp" }
         val targetWa = storeProfile.whatsappNumber.ifBlank { storeProfile.phoneNumber }
         val body = """
             $storeTitle PAYMENT RECEIPT (WORD FORMAT)
             Order ID: ${order.orderId}
             Portal: ${order.paymentMethod.title}
-            ODIYA Account: ${order.paymentAccount}
+            Shoppapp Account: ${order.paymentAccount}
             Amount Paid: ${naira.format(order.totalAmount)}
             Customer: ${order.customerName} (${order.customerPhone})
             Ref: ${order.paymentReference}

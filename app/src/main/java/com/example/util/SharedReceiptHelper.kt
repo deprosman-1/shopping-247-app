@@ -91,7 +91,7 @@ object SharedReceiptHelper {
         val refPatterns = listOf(
             Regex("""(?:session\s*id|transaction\s*(?:ref(?:erence)?|id|no|number)|trans\.?\s*id|reference\s*(?:id|no|number)?|payment\s*ref(?:erence)?|trxref|stan|rrn|trx\s*id)\s*[:#\-]?\s*([A-Za-z0-9\-_]{5,48})""", RegexOption.IGNORE_CASE),
             Regex("""\bref\s*[:#\-]\s*([A-Za-z0-9\-_]{5,48})""", RegexOption.IGNORE_CASE),
-            Regex("""\b((?:PSK|ODIYA)[_-][A-Za-z0-9\-_]{4,40})\b""", RegexOption.IGNORE_CASE)
+            Regex("""\b((?:PSK|ODIYA|SHOPPAPP)[_-][A-Za-z0-9\-_]{4,40})\b""", RegexOption.IGNORE_CASE)
         )
         val extractedRef = refPatterns
             .asSequence()
@@ -152,7 +152,7 @@ object SharedReceiptHelper {
         val receiptSignals = listOf(
             "receipt", "transaction", "session id", "transfer", "successful", "success",
             "beneficiary", "sender", "payer", "amount", "ngn", "₦", "credited", "debited",
-            "reference", "stan", "rrn", "opay", "moniepoint", "palmpay", "paystack", "odiya"
+            "reference", "stan", "rrn", "opay", "paystack", "shoppapp", "odiya"
         ).count { lower.contains(it) }
 
         if (receiptSignals >= 2) return true
@@ -185,7 +185,7 @@ object SharedReceiptHelper {
                 textSize = 46f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
-            canvas.drawText("ODIYA VERIFIED PAYMENT RECEIPT", 64f, 102f, titlePaint)
+            canvas.drawText("SHOPPAPP VERIFIED PAYMENT RECEIPT", 64f, 102f, titlePaint)
 
             val methodName = parsed.detectedPaymentMethod?.title
                 ?: parsed.sourceAppLabel.takeIf { it.isNotBlank() && it != "Payment App" }
@@ -287,8 +287,8 @@ object SharedReceiptHelper {
             if (clip.itemCount <= 0) return null
 
             val label = clip.description?.label?.toString().orEmpty()
-            // Skip ODIYA's own copied account numbers & payable amounts
-            if (label.startsWith("ODIYA ", ignoreCase = true)) {
+            // Skip Shoppapp's own copied account numbers & payable amounts
+            if (label.startsWith("Shoppapp ", ignoreCase = true) || label.startsWith("ODIYA ", ignoreCase = true)) {
                 return null
             }
 
@@ -599,6 +599,7 @@ object SharedReceiptHelper {
                     token.contains("sender", true) ||
                     token.contains("session", true) ||
                     token.contains("reference", true) ||
+                    token.contains("shoppapp", true) ||
                     token.contains("odiya", true)
                 ) {
                     collectedStrings.add(token)

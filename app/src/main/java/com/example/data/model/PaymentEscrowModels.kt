@@ -5,7 +5,7 @@ import java.util.UUID
 
 enum class EscrowStatus(val label: String) {
     NONE("No Escrow (Pay on Delivery)"),
-    HELD("Held in ODIYA Escrow (Buyer Protected)"),
+    HELD("Held in Shoppapp Escrow (Buyer Protected)"),
     DELIVERY_CONFIRMED("Delivery Confirmed — Release Queued"),
     RELEASED("Released to Merchant"),
     REFUNDED("Refunded to Customer Wallet"),

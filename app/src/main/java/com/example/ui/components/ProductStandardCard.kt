@@ -331,7 +331,7 @@ fun ProductStandardCard(
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "ODIYA",
+                                text = "SHOPPAPP",
                                 color = Color.White,
                                 fontWeight = FontWeight.Black,
                                 fontSize = 11.5.sp,
@@ -702,7 +702,7 @@ fun ProductStandardCard(
                                             )
                                             Spacer(modifier = Modifier.width(2.dp))
                                             Text(
-                                                text = "ODIYA",
+                                                text = "SHOPPAPP",
                                                 color = Color.White,
                                                 fontWeight = FontWeight.Black,
                                                 fontSize = 8.5.sp

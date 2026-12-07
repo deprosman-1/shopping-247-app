@@ -269,7 +269,7 @@ object ShopNotificationHelper {
             OrderStatus.CONFIRMED, OrderStatus.VERIFIED ->
                 "Payment Confirmed ($orderId)" to (note.ifBlank { "Your payment was confirmed and your order is now processing." })
             OrderStatus.OUT_FOR_DELIVERY ->
-                "Out for Delivery ($orderId)" to (note.ifBlank { "Your ODIYA order has been dispatched and is on the way!" })
+                "Out for Delivery ($orderId)" to (note.ifBlank { "Your Shoppapp order has been dispatched and is on the way!" })
             OrderStatus.DELIVERED ->
                 "Delivered ($orderId)" to (note.ifBlank { "Your order has arrived. Enjoy your items and leave a review!" })
             OrderStatus.CANCELLED ->
@@ -308,12 +308,12 @@ object ShopNotificationHelper {
             "$stageLabel • $batchOrderId"
         }
         val paymentSuffix = if (paystackOneTimeAccount.isNotBlank()) {
-            " Present Package ID $batchOrderId at station & pay $amountText via Paystack One-Time Acct: $paystackOneTimeAccount ($paystackBankName) before inspection."
+            " Present Package ID $batchOrderId at station & pay $amountText via Paystack One-Time Acct: $paystackOneTimeAccount ($paystackBankName). Agent confirms & locks 24h Escrow before handover."
         } else {
             ""
         }
         val body = if (isReadyForPickup) {
-            "Your package ID $batchOrderId is READY for pickup at your selected ODIYA station: $cleanStation. 5 working days free pickup window starts today.$paymentSuffix"
+            "Your package ID $batchOrderId has ARRIVED & is READY for pickup at Shoppapp station: $cleanStation. 5 working days free pickup window starts today.$paymentSuffix"
         } else {
             "Package $batchOrderId status: $stageLabel (Destination: $cleanStation).$paymentSuffix"
         }
@@ -328,6 +328,35 @@ object ShopNotificationHelper {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
         postNotification(context, CHANNEL_ORDERS, ("pickup_$batchOrderId").hashCode(), title, body)
+    }
+
+    fun notifyPodOrderConfirmedInbox(
+        context: Context,
+        orderId: String,
+        amountText: String,
+        isPickupStation: Boolean,
+        paystackOneTimeAccount: String = "",
+        paystackBankName: String = ""
+    ) {
+        val deliveryMode = if (isPickupStation) "Shoppapp Pickup Station Delivery" else "Home Payment on Delivery"
+        val acctPart = if (paystackOneTimeAccount.isNotBlank()) {
+            " Use Paystack One-Time Acct: $paystackOneTimeAccount ($paystackBankName) for exact payment ($amountText)."
+        } else {
+            " Your Paystack One-Time Account for exact payment ($amountText) is being delivered to your inbox."
+        }
+        val title = "Order Confirmed ($orderId)"
+        val body = "$deliveryMode order $orderId confirmed!$acctPart Rider / station agent confirms payment on arrival, and funds remain protected in 24-hour Escrow."
+        recordCustomerNotification(
+            context = context,
+            dedupKey = "pod_order_confirmed_${orderId}_${paystackOneTimeAccount}",
+            title = title,
+            body = body,
+            category = "ORDER",
+            referenceId = orderId
+        )
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        postNotification(context, CHANNEL_ORDERS, ("pod_conf_$orderId").hashCode(), title, body)
     }
 
     fun notifyPickupWorkingDaysRemaining(
@@ -390,7 +419,7 @@ object ShopNotificationHelper {
     ) {
         val scopeLabel = category?.let { "on $it" } ?: "Storewide"
         val fullTitle = "Flash Promo Live: $discountPercent% OFF $scopeLabel!"
-        val fullBody = title.ifBlank { "ODIYA Promo Discount is active now." }
+        val fullBody = title.ifBlank { "Shoppapp Promo Discount is active now." }
         recordCustomerNotification(
             context = context,
             dedupKey = "promo_${fullTitle}_${fullBody.hashCode()}",
@@ -471,7 +500,7 @@ object ShopNotificationHelper {
             channelId = CHANNEL_ORDERS,
             notificationId = ("partner_${partnerName}_$orderId").hashCode(),
             title = "Partner Payment Alert • $partnerName ($orderId)",
-            body = "Paid $grossAmountText via $paymentAccount. ODIYA Profit: $commissionProfitText | Partner Payout: $partnerPayoutText."
+            body = "Paid $grossAmountText via $paymentAccount. Shoppapp Profit: $commissionProfitText | Partner Payout: $partnerPayoutText."
         )
     }
 
@@ -481,7 +510,7 @@ object ShopNotificationHelper {
         productTitle: String
     ) {
         val fullTitle = "Back in Stock: $productTitle"
-        val fullBody = "Good news! $productTitle is available again on ODIYA. Tap to grab yours before it sells out."
+        val fullBody = "Good news! $productTitle is available again on Shoppapp. Tap to grab yours before it sells out."
         recordCustomerNotification(
             context = context,
             dedupKey = "restock_$productId",
@@ -562,7 +591,7 @@ object ShopNotificationHelper {
     ) {
         if (syncedCount <= 0) return
         val fullTitle = "Connection Restored • Synced"
-        val fullBody = "$syncedCount queued offline update(s) synced safely to ODIYA Cloud."
+        val fullBody = "$syncedCount queued offline update(s) synced safely to Shoppapp Cloud."
         recordCustomerNotification(
             context = context,
             dedupKey = "offline_sync_${System.currentTimeMillis() / 10000L}",
@@ -589,7 +618,7 @@ object ShopNotificationHelper {
     ) {
         val cleanText = messageText.trim()
         if (cleanText.isBlank()) return
-        val fullTitle = "Message from ${senderName.ifBlank { "ODIYA Admin" }}"
+        val fullTitle = "Message from ${senderName.ifBlank { "Shoppapp Admin" }}"
         recordCustomerNotification(
             context = context,
             dedupKey = "admin_msg_${roomId}_${cleanText.hashCode()}_${System.currentTimeMillis() / 2000L}",
@@ -627,7 +656,7 @@ object ShopNotificationHelper {
             channelId = CHANNEL_ORDERS,
             notificationId = 24805,
             title = "Incoming $kind • $callerName",
-            body = "$callerName is reaching Admin live on ODIYA. Tap to answer via Live Chat, Audio, or Video."
+            body = "$callerName is reaching Admin live on Shoppapp. Tap to answer via Live Chat, Audio, or Video."
         )
     }
 
@@ -682,7 +711,7 @@ object ShopNotificationHelper {
         versionCode: Int,
         notes: String = ""
     ) {
-        val fullTitle = "New ODIYA Update Ready (v$versionName)"
+        val fullTitle = "New Shoppapp Update Ready (v$versionName)"
         val bodyText = notes.ifBlank { "Tap to install the latest features and live upgrades on your phone." }
         recordCustomerNotification(
             context = context,
@@ -726,7 +755,7 @@ object ShopNotificationHelper {
         targetPhone: String = ""
     ) {
         val phoneSuffix = if (targetPhone.isNotBlank()) " • Sent to $targetPhone" else ""
-        val fullTitle = "New Arrival on ODIYA: $productTitle"
+        val fullTitle = "New Arrival on Shoppapp: $productTitle"
         val fullBody = "Category: $category • Price: $priceText$phoneSuffix. Tap to view & shop now!"
         recordCustomerNotification(
             context = context,
@@ -752,7 +781,7 @@ object ShopNotificationHelper {
         title: String,
         message: String
     ) {
-        val fullTitle = title.ifBlank { "ODIYA App Maintenance & Upgrade" }
+        val fullTitle = title.ifBlank { "Shoppapp App Maintenance & Upgrade" }
         val fullBody = message.ifBlank { "Scheduled system upgrade in progress for faster shopping. Thank you for your patience." }
         recordCustomerNotification(
             context = context,
@@ -796,7 +825,7 @@ object ShopNotificationHelper {
         amountText: String
     ) {
         val fullTitle = "ORDER & PAYMENT CONFIRMED ($orderId)"
-        val fullBody = "ODIYA account credited $amountText via $portalTitle. Your ORDER & PAYMENT CONFIRMATION RECEIPT is ready!"
+        val fullBody = "Shoppapp account credited $amountText via $portalTitle (24h Escrow active). Your ORDER & PAYMENT CONFIRMATION RECEIPT is ready!"
         recordCustomerNotification(
             context = context,
             dedupKey = "pay_ok_$orderId",
@@ -824,14 +853,14 @@ object ShopNotificationHelper {
         isNetworkDelay: Boolean = false
     ) {
         val title = if (isNetworkDelay) {
-            "ORDER & PAYMENT PENDING NETWORK ($orderId)"
+            "PAYMENT PENDING NETWORK CURE ($orderId)"
         } else {
-            "ORDER & PAYMENT FAILED ($orderId)"
+            "PAYMENT FAILED OR DECLINED ($orderId)"
         }
         val body = if (isNetworkDelay) {
-            "Network delay detected for $amountText via $portalTitle. Once network restores, transfer pushes automatically to credit ODIYA."
+            "Network delay detected for $amountText via $portalTitle. Excluded from Escrow unless network confirms transfer within 1 hour."
         } else {
-            "ODIYA account has NOT received credit alert for $amountText ($portalTitle) yet. Status turns to ORDER & PAYMENT CONFIRMED once credited."
+            "Shoppapp account has NOT received credit alert for $amountText ($portalTitle). Status remains FAILED or DECLINED (not in Escrow unless cured within 1 hour)."
         }
         recordCustomerNotification(
             context = context,
@@ -859,7 +888,7 @@ object ShopNotificationHelper {
         amountText: String
     ) {
         val title = "Order & Receipt Submitted ($orderId)"
-        val body = "Submitted $portalTitle receipt ($amountText). Awaiting ODIYA account credit confirmation via Paystack & Supabase before issuing ORDER & PAYMENT CONFIRMED."
+        val body = "Submitted $portalTitle receipt ($amountText). Awaiting Shoppapp account credit confirmation via Paystack & Supabase before issuing ORDER & PAYMENT CONFIRMED."
         recordCustomerNotification(
             context = context,
             dedupKey = "pay_pending_sub_$orderId",
@@ -931,15 +960,15 @@ object ShopNotificationHelper {
         val numericAmount = plainAmount.ifBlank {
             formattedAmount.filter { it.isDigit() || it == '.' }
         }
-        val title = "ODIYA Pay: $formattedAmount -> Acct $accountNumber"
-        val body = "Merchant: $merchantTitle • Account: $accountNumber ($accountName) • Total Payable: $formattedAmount. Use Copy buttons below right inside $merchantTitle, then tap to return to ODIYA Checkout."
+        val title = "Shoppapp Pay: $formattedAmount -> Acct $accountNumber"
+        val body = "Merchant: $merchantTitle • Account: $accountNumber ($accountName) • Total Payable: $formattedAmount. Use Copy buttons below right inside $merchantTitle, then tap to return to Shoppapp Checkout."
 
         val copyAcctPendingIntent = createMerchantCopyPendingIntent(
             context = context,
             requestCode = 24901,
-            label = "ODIYA Account",
+            label = "Shoppapp Account",
             value = accountNumber,
-            toastMessage = "Copied ODIYA Account: $accountNumber"
+            toastMessage = "Copied Shoppapp Account: $accountNumber"
         )
         val copyAmtPendingIntent = createMerchantCopyPendingIntent(
             context = context,

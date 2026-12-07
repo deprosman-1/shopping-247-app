@@ -174,14 +174,14 @@ fun AuthScreen(
     val topTitle = when (accountDestination) {
         CustomerAccountDestination.MENU -> "Customer Account"
         CustomerAccountDestination.WELCOME_PROFILE -> "WELCOME"
-        CustomerAccountDestination.WALLET -> "ODIYA WALLET & ESCROW"
+        CustomerAccountDestination.WALLET -> "SHOPPAPP WALLET & ESCROW"
         CustomerAccountDestination.INBOX -> "INBOX"
         CustomerAccountDestination.PRE_ORDER -> "PRE-ORDER"
         CustomerAccountDestination.ORDER_TRACKING -> "ORDER TRACKING"
         CustomerAccountDestination.RATINGS_AND_REVIEWS -> "RATINGS AND REVIEWS"
         CustomerAccountDestination.VOUCHERS -> "VOUCHERS"
         CustomerAccountDestination.PARTNERSHIP -> "PARTNERSHIP"
-        CustomerAccountDestination.FOLLOW_STORE -> "FOLLOW ODIYA"
+        CustomerAccountDestination.FOLLOW_STORE -> "FOLLOW SHOPPAPP"
     }
 
     BackHandler {
@@ -296,7 +296,7 @@ fun AuthScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = resolvedName.ifBlank { "ODIYA Customer" },
+                                        text = resolvedName.ifBlank { "Shoppapp Customer" },
                                         fontWeight = FontWeight.Black,
                                         fontSize = 15.sp,
                                         color = Color.White,
@@ -330,7 +330,7 @@ fun AuthScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
                                             imageVector = Icons.Default.Store,
-                                            contentDescription = "Nearest ODIYA Pickup Station",
+                                            contentDescription = "Nearest Shoppapp Pickup Station",
                                             tint = SuccessGreen,
                                             modifier = Modifier.size(13.dp)
                                         )
@@ -440,7 +440,7 @@ fun AuthScreen(
                         )
 
                         CustomerAccountMenuItem(
-                            title = "ODIYA WALLET & ESCROW",
+                            title = "SHOPPAPP WALLET & ESCROW",
                             subtitle = "Balance: ${walletNairaFormat.format(userWallet.balanceNaira)} • Escrow: ${walletNairaFormat.format(userWallet.lockedEscrowNaira)}",
                             icon = Icons.Default.AccountBalanceWallet,
                             accentColor = CyberCyan,
@@ -518,7 +518,7 @@ fun AuthScreen(
                             subtitle = when {
                                 acceptedPartnerOffersCount > 0 -> "Accepted! Tap to complete MOU & signatures"
                                 myPartnershipOffers.isNotEmpty() -> "${myPartnershipOffers.size} partnership offer(s) sent • View status"
-                                else -> "Tap Am Interested to partner & sell with ODIYA"
+                                else -> "Tap Am Interested to partner & sell with Shoppapp"
                             },
                             icon = Icons.Default.Handshake,
                             accentColor = AccentGold,
@@ -527,8 +527,8 @@ fun AuthScreen(
                         )
 
                         CustomerAccountMenuItem(
-                            title = "FOLLOW ODIYA",
-                            subtitle = if (isFollowingStore) "Following ODIYA ✓" else "Follow official channels & updates",
+                            title = "FOLLOW SHOPPAPP",
+                            subtitle = if (isFollowingStore) "Following Shoppapp ✓" else "Follow official channels & updates",
                             icon = if (isFollowingStore) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             accentColor = SuccessGreen,
                             onClick = { viewModel.selectCustomerAccountDestination(CustomerAccountDestination.FOLLOW_STORE) },
@@ -712,7 +712,7 @@ fun AuthScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "ODIYA App Version",
+                                    text = "Shoppapp App Version",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -755,7 +755,7 @@ fun AuthScreen(
                                     value = signInPhone,
                                     onValueChange = { signInPhone = it },
                                     label = { Text("Phone Number or Admin ID") },
-                                    placeholder = { Text("e.g. +234 800 000 0000 or odiya-admin") },
+                                    placeholder = { Text("e.g. +234 800 000 0000 or shoppapp-admin") },
                                     leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
@@ -978,7 +978,7 @@ fun AuthScreen(
                                     stations = pickupStations,
                                     selectedStation = signUpPickupStation,
                                     onSelectStation = { signUpPickupStation = it },
-                                    label = "Nearest ODIYA Pickup Station",
+                                    label = "Nearest Shoppapp Pickup Station",
                                     dropdownTestTag = "auth_signup_pickup_station_dropdown"
                                 )
                                 Button(
@@ -1069,7 +1069,7 @@ fun AuthScreen(
                                 stations = pickupStations,
                                 selectedStation = addrPickupStation,
                                 onSelectStation = { addrPickupStation = it },
-                                label = "Nearest ODIYA Pickup Station",
+                                label = "Nearest Shoppapp Pickup Station",
                                 dropdownTestTag = "add_address_pickup_station_dropdown"
                             )
                             Text("Delivery Zone:", fontSize = 11.sp, fontWeight = FontWeight.Bold)

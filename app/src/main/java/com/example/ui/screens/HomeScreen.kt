@@ -320,14 +320,14 @@ fun HomeScreen(
                                 ) {
                                     AsyncImage(
                                         model = R.drawable.shopping_logo_icon_1794752250458,
-                                        contentDescription = "ODIYA Logo",
+                                        contentDescription = "Shoppapp Logo",
                                         modifier = Modifier
                                             .size(22.dp)
                                             .clip(RoundedCornerShape(5.dp))
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "ODIYA",
+                                        text = "SHOPPAPP",
                                         fontSize = 9.5.sp,
                                         lineHeight = 10.sp,
                                         fontWeight = FontWeight.Black,
@@ -386,7 +386,7 @@ fun HomeScreen(
                                 onClick = {
                                     val oneClickLink = viewModel.buildCatalogShareLink(category = selectedCategory, query = searchQuery)
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    clipboard.setPrimaryClip(ClipData.newPlainText("ODIYA 1-Click App Link", oneClickLink))
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("Shoppapp 1-Click App Link", oneClickLink))
                                     Toast.makeText(context, "🔗 1-Click App Link copied & ready to share!", Toast.LENGTH_SHORT).show()
                                     showQrShareDialog = true
                                 },
@@ -767,7 +767,7 @@ fun HomeScreen(
             if (pendingSharedReceipt != null) {
                 val receiptLabel = pendingSharedReceipt?.detectedPaymentMethod?.title
                     ?: pendingSharedReceipt?.sourceAppLabel
-                    ?: "OPay / Moniepoint"
+                    ?: "Paystack / OPay"
                 Surface(
                     onClick = {
                         if (cartCount > 0) viewModel.navigateTo(AppScreen.CHECKOUT)
@@ -1246,7 +1246,7 @@ fun HomeScreen(
                         onClick = {
                             val oneClickLink = viewModel.buildCatalogShareLink(category = selectedCategory, query = searchQuery)
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("ODIYA 1-Click App Link", oneClickLink))
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Shoppapp 1-Click App Link", oneClickLink))
                             Toast.makeText(context, "🔗 1-Click App Link ready!", Toast.LENGTH_SHORT).show()
                             showQrShareDialog = true
                         },
@@ -1532,7 +1532,7 @@ fun HomeScreen(
                                                     )
                                                     Spacer(modifier = Modifier.width(2.dp))
                                                     Text(
-                                                        text = "ODIYA",
+                                                        text = "SHOPPAPP",
                                                         color = Color(0xFFDC2626),
                                                         fontWeight = FontWeight.Black,
                                                         fontSize = 11.sp
@@ -1891,7 +1891,7 @@ fun HomeScreen(
                         }
 
                         Text(
-                            text = "Tap the QR code or link once to open in 1 click, or scan with any phone camera to open ${storeProfile.storeName.ifBlank { "ODIYA" }}.",
+                            text = "Tap the QR code or link once to open in 1 click, or scan with any phone camera to open ${storeProfile.storeName.ifBlank { "Shoppapp" }}.",
                             fontSize = 11.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -1971,7 +1971,7 @@ fun HomeScreen(
                                     shareQrCodeImage(
                                         context = context,
                                         qrTargetUrl = dynamicCatalogUrl,
-                                        storeTitle = "${storeProfile.storeName.ifBlank { "ODIYA" }} ($scopeSummary)",
+                                        storeTitle = "${storeProfile.storeName.ifBlank { "Shoppapp" }} ($scopeSummary)",
                                         versionLabel = "v$effName • Build $effCode"
                                     )
                                 },

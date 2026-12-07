@@ -105,7 +105,7 @@ fun HelpSupportScreen(
         listOf(
             FaqEntry(
                 "How do I pay and confirm my order?",
-                "At Checkout, pick your delivery zone, select Paystack, OPay, Moniepoint MFB, PalmPay, POS Transfer, or Payment on Delivery, transfer to the official ODIYA account, and attach your transfer receipt photo. Admin verifies payments promptly and sends an instant notification."
+                "At Checkout, choose Online Prepaid (Paystack One-Time Account, Debit/Credit Card, USSD, or OPay) or Payment on Delivery / Pickup Station. Clicking 'Pay Now' generates a unified Paystack one-time account number and copies it with your exact Naira total to paste seamlessly into your merchant/bank portal, attaching your receipt to Send Order & Payment Receipt. Once Paystack and Supabase confirm credit, you receive 'ORDER & PAYMENT CONFIRMED'. Unconfirmed transfers remain 'Failed or Declined' unless recovered by network within 1 hour."
             ),
             FaqEntry(
                 "How do I track, modify, or cancel my order?",
@@ -113,7 +113,7 @@ fun HelpSupportScreen(
             ),
             FaqEntry(
                 "What is the Return & Refund policy?",
-                "Delivered items with wrong sizing, defects, or transport damage are eligible for Return or Refund within 24 hours of delivery. For Payment on Delivery orders, funds stay protected in ODIYA Escrow for 1 hour after rider payment confirmation so you can inspect and test your item at home before release. Open Orders -> Request Return/Refund, select your reason, and attach photo proof via the Android Photo Picker."
+                "All confirmed payments (Online Prepaid, Home Delivery POD, and Shoppapp Pickup Station) are protected in Shoppapp Escrow for 24 hours after confirmation/delivery before release to Shoppapp's main account, while eligible items may also be submitted for return/refund within 24 hours of delivery. Open Orders -> Request Return/Refund, select your reason, and attach photo proof via the Android Photo Picker."
             ),
             FaqEntry(
                 "How do Loyalty Points & Referral Credits work?",
@@ -558,7 +558,7 @@ fun HelpSupportScreen(
                                 text = "1. Order Confirmation: Bank/POS transfers are verified before dispatch; Payment on Delivery orders use a Paystack one-time generated account confirmed by the dispatch rider before handover.\n" +
                                     "2. Order Changes, Substitution & Cancellations: Product substitution, order modifications, and cancellations must be made within 1 hour of placing your order using the live 1-hour countdown actions; after 1 hour, those options auto-inactivate.\n" +
                                     "3. Returns & Refunds: Eligible items may be submitted for return/refund within 24 hours of delivery with clear photo documentation.\n" +
-                                    "4. Partner Sellers: Verified partner business items hosted on ODIYA follow identical warranty, delivery ETA, and customer protection standards.",
+                                    "4. Partner Sellers: Verified partner business items hosted on Shoppapp follow identical warranty, delivery ETA, and customer protection standards.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -128,14 +128,14 @@ fun PickupStationConditionsAndReturnPolicyCard(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Icon(
                         imageVector = Icons.Default.Policy,
-                        contentDescription = "ODIYA Pickup Station Conditions",
+                        contentDescription = "Shoppapp Pickup Station Conditions",
                         tint = AccentGold,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = "ODIYA PICKUP STATION CONDITIONS & RETURN POLICY",
+                            text = "SHOPPAPP PICKUP STATION CONDITIONS & RETURN POLICY",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Black,
                             color = AccentGold
@@ -201,7 +201,7 @@ fun PickupStationConditionsAndReturnPolicyCard(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                     Text(
-                        text = "ODIYA Product Return Policy (24 Hours • 30 Working Days):",
+                        text = "Shoppapp Product Return Policy (24 Hours • 30 Working Days):",
                         fontWeight = FontWeight.Black,
                         fontSize = 11.5.sp,
                         color = SuccessGreen
@@ -252,7 +252,7 @@ fun PickupStationSelectorSection(
                 Icon(Icons.Default.Store, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "SELECT ODIYA PICKUP STATION IN YOUR STATE",
+                    text = "SELECT SHOPPAPP PICKUP STATION IN YOUR STATE",
                     fontWeight = FontWeight.Black,
                     fontSize = 12.sp,
                     color = SuccessGreen
@@ -518,7 +518,7 @@ fun AdminPickupStationsManagementSection(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "ODIYA PICKUP STATION HOLDING FEE (AFTER 5 WORKING DAYS)",
+                    text = "SHOPPAPP PICKUP STATION HOLDING FEE (AFTER 5 WORKING DAYS)",
                     fontWeight = FontWeight.Black,
                     fontSize = 12.sp,
                     color = AccentGold
@@ -607,7 +607,7 @@ fun AdminPickupStationsManagementSection(
                     value = stationNameInput,
                     onValueChange = { stationNameInput = it },
                     label = { Text("Station Name *") },
-                    placeholder = { Text("e.g. ODIYA Festac Express Hub") },
+                    placeholder = { Text("e.g. Shoppapp Festac Express Hub") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -919,7 +919,7 @@ fun NearestPickupStationDropdown(
     selectedStation: PickupStation?,
     onSelectStation: (PickupStation) -> Unit,
     modifier: Modifier = Modifier,
-    label: String = "Nearest ODIYA Pickup Station",
+    label: String = "Nearest Shoppapp Pickup Station",
     dropdownTestTag: String = "nearest_pickup_station_dropdown"
 ) {
     val activeStations = remember(stations) {
@@ -943,7 +943,7 @@ fun NearestPickupStationDropdown(
                 onValueChange = {},
                 readOnly = true,
                 label = { Text(label) },
-                placeholder = { Text("Select nearest ODIYA Pickup Station") },
+                placeholder = { Text("Select nearest Shoppapp Pickup Station") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Store,
@@ -1075,7 +1075,7 @@ fun ChangeDeliveryAndPickupStationDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Relocated to a new area or state? Update your delivery address and choose your nearest ODIYA pickup station in your new location.",
+                    text = "Relocated to a new area or state? Update your delivery address and choose your nearest Shoppapp pickup station in your new location.",
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1118,7 +1118,7 @@ fun ChangeDeliveryAndPickupStationDialog(
                     stations = stations,
                     selectedStation = chosenStation,
                     onSelectStation = { chosenStation = it },
-                    label = "New Nearest ODIYA Pickup Station",
+                    label = "New Nearest Shoppapp Pickup Station",
                     dropdownTestTag = "relocation_pickup_station_dropdown"
                 )
             }

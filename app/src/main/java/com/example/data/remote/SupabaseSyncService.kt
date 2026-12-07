@@ -1298,7 +1298,7 @@ class SupabaseSyncService(
             -- 1D. STORE MERCHANT ACCOUNT SETTINGS & FORWARDED RECEIPT DOCUMENTS
             CREATE TABLE IF NOT EXISTS public.store_profile (
                 id TEXT PRIMARY KEY,
-                store_name TEXT DEFAULT 'ODIYA',
+                store_name TEXT DEFAULT 'Shoppapp',
                 tagline TEXT DEFAULT 'Shopping with ease and comfort',
                 phone_number TEXT DEFAULT '',
                 secondary_phone_number TEXT DEFAULT '',
@@ -1306,11 +1306,11 @@ class SupabaseSyncService(
                 support_email TEXT DEFAULT '',
                 store_address TEXT DEFAULT '',
                 opay_account_number TEXT DEFAULT '',
-                opay_account_name TEXT DEFAULT 'ODIYA',
+                opay_account_name TEXT DEFAULT 'Shoppapp',
                 moniepoint_account_number TEXT DEFAULT '',
-                moniepoint_account_name TEXT DEFAULT 'ODIYA',
+                moniepoint_account_name TEXT DEFAULT 'Shoppapp',
                 palmpay_account_number TEXT DEFAULT '',
-                palmpay_account_name TEXT DEFAULT 'ODIYA',
+                palmpay_account_name TEXT DEFAULT 'Shoppapp',
                 pos_terminal_id TEXT DEFAULT '',
                 pos_terminal_name TEXT DEFAULT '',
                 extra_bank_name TEXT DEFAULT '',
@@ -1792,7 +1792,7 @@ class SupabaseSyncService(
                 END IF;
                 UPDATE public.user_wallets SET balance_naira = COALESCE(balance_naira, 0) - p_amount, updated_at = v_now WHERE customer_id = p_customer_id;
                 INSERT INTO public.wallet_transactions (id, customer_id, order_id, type, amount_naira, reference, status, note, created_at)
-                VALUES (v_tx_id, p_customer_id, COALESCE(p_order_id, ''), 'ORDER_DEBIT', p_amount, COALESCE(NULLIF(p_ref, ''), v_tx_id), 'COMPLETED', 'Paid order using ODIYA Wallet balance', v_now);
+                VALUES (v_tx_id, p_customer_id, COALESCE(p_order_id, ''), 'ORDER_DEBIT', p_amount, COALESCE(NULLIF(p_ref, ''), v_tx_id), 'COMPLETED', 'Paid order using Shoppapp Wallet balance', v_now);
                 RETURN jsonb_build_object('ok', true, 'tx_id', v_tx_id, 'remaining_balance', v_wallet.balance_naira - p_amount);
             END;
             $$;
@@ -1883,7 +1883,7 @@ class SupabaseSyncService(
                             if (id.isBlank() || title.isBlank()) continue
 
                             val category = obj.optCleanString("category", "Clothes").ifBlank { "Clothes" }
-                            val brand = obj.optCleanString("brand", "ODIYA").ifBlank { "ODIYA" }
+                            val brand = obj.optCleanString("brand", "Shoppapp").ifBlank { "Shoppapp" }
                             val availableBrandsStr = obj.optCleanString("available_brands")
                             val availableSizesStr = obj.optCleanString("available_sizes")
                             val availableColorsStr = obj.optCleanString("available_colors")
@@ -3400,7 +3400,7 @@ class SupabaseSyncService(
             if (pk.startsWith("sk_", ignoreCase = true)) "" else pk
         }
         return StoreProfileConfig(
-            storeName = str("store_name", "storeName", fallback.storeName.ifBlank { "ODIYA" }),
+            storeName = str("store_name", "storeName", fallback.storeName.ifBlank { "Shoppapp" }).let { if (it.equals("ODIYA", ignoreCase = true)) "Shoppapp" else it },
             tagline = str("tagline", "tagline", fallback.tagline.ifBlank { "Shopping with ease and comfort" }),
             phoneNumber = rawStr("phone_number", "phoneNumber"),
             secondaryPhoneNumber = rawStr("secondary_phone_number", "secondaryPhoneNumber"),
@@ -3408,11 +3408,11 @@ class SupabaseSyncService(
             supportEmail = rawStr("support_email", "supportEmail"),
             storeAddress = rawStr("store_address", "storeAddress"),
             opayAccountNumber = rawStr("opay_account_number", "opayAccountNumber"),
-            opayAccountName = str("opay_account_name", "opayAccountName", "ODIYA"),
+            opayAccountName = str("opay_account_name", "opayAccountName", "Shoppapp").let { if (it.equals("ODIYA", ignoreCase = true)) "Shoppapp" else it },
             moniepointAccountNumber = rawStr("moniepoint_account_number", "moniepointAccountNumber"),
-            moniepointAccountName = str("moniepoint_account_name", "moniepointAccountName", "ODIYA"),
+            moniepointAccountName = str("moniepoint_account_name", "moniepointAccountName", "Shoppapp").let { if (it.equals("ODIYA", ignoreCase = true)) "Shoppapp" else it },
             palmpayAccountNumber = rawStr("palmpay_account_number", "palmpayAccountNumber"),
-            palmpayAccountName = str("palmpay_account_name", "palmpayAccountName", "ODIYA"),
+            palmpayAccountName = str("palmpay_account_name", "palmpayAccountName", "Shoppapp").let { if (it.equals("ODIYA", ignoreCase = true)) "Shoppapp" else it },
             posTerminalId = rawStr("pos_terminal_id", "posTerminalId"),
             posTerminalName = rawStr("pos_terminal_name", "posTerminalName"),
             extraBankName = rawStr("extra_bank_name", "extraBankName"),

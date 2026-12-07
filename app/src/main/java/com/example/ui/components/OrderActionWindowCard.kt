@@ -428,7 +428,7 @@ fun OrderOneHourActionWindowCard(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Within the 1-hour window (${countdownFormatted} left), cancelling immediately restores reserved stock and credits any confirmed wallet/escrow payment back to your ODIYA Wallet.",
+                        text = "Within the 1-hour window (${countdownFormatted} left), cancelling immediately restores reserved stock and credits any confirmed wallet/escrow payment back to your Shoppapp Wallet.",
                         fontSize = 12.sp
                     )
                     OutlinedTextField(
@@ -482,7 +482,7 @@ fun OrderPodPaystackAccountCard(
     val resolvedBank = generatedAccount?.bankName?.takeIf { it.isNotBlank() }
         ?: order.paymentAccount.substringBefore(":").takeIf { it.isNotBlank() && !it.contains("Doorstep", true) }
         ?: "Paystack Titan / Virtual Bank"
-    val resolvedAcctName = generatedAccount?.accountName?.takeIf { it.isNotBlank() } ?: "ODIYA POD (${order.orderId})"
+    val resolvedAcctName = generatedAccount?.accountName?.takeIf { it.isNotBlank() } ?: "Shoppapp POD (${order.orderId})"
     val resolvedRef = generatedAccount?.reference?.takeIf { it.isNotBlank() } ?: order.paymentReference
 
     var inspectionRemainingMs by remember(order.orderId, order.escrowStatus, order.escrowReleaseAt) {
@@ -497,7 +497,10 @@ fun OrderPodPaystackAccountCard(
         }
     }
     val inspectionSecs = (inspectionRemainingMs / 1000L).coerceAtLeast(0L)
-    val inspectionFormatted = String.format(Locale.US, "%02d:%02d", inspectionSecs / 60L, inspectionSecs % 60L)
+    val inspHours = inspectionSecs / 3600L
+    val inspMins = (inspectionSecs % 3600L) / 60L
+    val inspRemSecs = inspectionSecs % 60L
+    val inspectionFormatted = String.format(Locale.US, "%02d:%02d:%02d", inspHours, inspMins, inspRemSecs)
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -598,12 +601,12 @@ fun OrderPodPaystackAccountCard(
                 Text(
                     text = if (order.isCreditAlertConfirmed) {
                         if (order.escrowStatus == EscrowStatus.HELD && inspectionRemainingMs > 0L) {
-                            "1-Hr Home Inspection Escrow Active ($inspectionFormatted left) — test at home and confirm delivery or file return before release."
+                            "24-Hr POD Escrow Active ($inspectionFormatted left) — inspect & test at home and confirm delivery or file return before release to Shoppapp main account."
                         } else {
-                            "Dispatch rider confirmed Paystack transfer payment. 1-hour POD inspection Escrow protection applied."
+                            "Dispatch rider confirmed Paystack one-time transfer payment. 24-hour POD inspection Escrow protection applied."
                         }
                     } else {
-                        "Transfer exact total to the Paystack one-time account on arrival. Once the rider confirms payment, funds stay in 1-hour ODIYA Escrow while you inspect & test at home."
+                        "Transfer exact total to the Paystack one-time account sent to your App Inbox. Once the rider confirms payment, funds stay in 24-hour Shoppapp Escrow before release."
                     },
                     fontSize = 10.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -628,7 +631,7 @@ fun OrderPodPaystackAccountCard(
                             Icon(Icons.Default.Schedule, contentDescription = null, tint = Color(0xFFB45309), modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "1-Hr Home Inspection Escrow Hold",
+                                text = "24-Hr POD Escrow Hold",
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Black,
                                 color = Color(0xFFB45309)

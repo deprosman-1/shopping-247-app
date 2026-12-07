@@ -1726,7 +1726,7 @@ private fun CustomerFileModal(
                                             TextButton(
                                                 onClick = {
                                                     val credDump = """
-                                                        ODIYA — CUSTOMER SIGN-UP CREDENTIALS
+                                                        SHOPPAPP — CUSTOMER SIGN-UP CREDENTIALS
                                                         Folder ID: #CUST-${customer.id.take(8).uppercase()}
                                                         Full Name: ${customer.fullName}
                                                         Login Phone: ${customer.phoneNumber.ifBlank { "N/A" }}
@@ -3220,7 +3220,7 @@ private fun ProductManagementTab(
                                 OutlinedTextField(
                                     value = chosenPartner?.let {
                                         "${it.partnerIdentifierIcon.ifBlank { "🏷️" }} ${it.businessName} (${it.partnerIdentifierLabel.ifBlank { it.id }} • ${it.stipulatedCommissionPercent}%)"
-                                    } ?: "ODIYA Direct Store (No Partner Split)",
+                                    } ?: "Shoppapp Direct Store (No Partner Split)",
                                     onValueChange = {},
                                     readOnly = true,
                                     label = { Text("Assign Partner / Split Account") },
@@ -3236,7 +3236,7 @@ private fun ProductManagementTab(
                                     onDismissRequest = { partnerSelectorExpanded = false }
                                 ) {
                                     DropdownMenuItem(
-                                        text = { Text("ODIYA Direct Store (No Partner Split)", fontWeight = FontWeight.Bold) },
+                                        text = { Text("Shoppapp Direct Store (No Partner Split)", fontWeight = FontWeight.Bold) },
                                         onClick = {
                                             selectedPartnerId = ""
                                             customPartnerIdentifierLabel = ""
@@ -7048,7 +7048,7 @@ private fun AdminFullOrderAndReceiptBlock(
                 border = BorderStroke(1.dp, creditColor.copy(alpha = 0.45f))
             ) {
                 Text(
-                    text = if (order.isCreditAlertConfirmed) "ODIYA Account Credited ✓ • Payment Confirmation ON" else order.creditVerificationStatus.label,
+                    text = if (order.isCreditAlertConfirmed) "Shoppapp Account Credited ✓ • Payment Confirmation ON" else order.creditVerificationStatus.label,
                     color = creditColor,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Black,
@@ -8579,7 +8579,7 @@ private fun SupabaseCloudTab(
                             text = if (liveWebCustomerLink != null) {
                                 "Tap QR Code or Link to open in 1 click • Live Store Link ($effVerLabel)"
                             } else {
-                                "Tap QR Code or Link to open in 1 click • ODIYA Direct App Link ($effVerLabel)"
+                                "Tap QR Code or Link to open in 1 click • Shoppapp Direct App Link ($effVerLabel)"
                             },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -8644,7 +8644,7 @@ private fun SupabaseCloudTab(
                                     Icon(Icons.Default.Link, contentDescription = "Direct App Link", tint = SuccessGreen, modifier = Modifier.size(18.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Direct App Link (Tap once to open ODIYA)",
+                                            text = "Direct App Link (Tap once to open Shoppapp)",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = SuccessGreen
@@ -8916,7 +8916,7 @@ private fun SupabaseCloudTab(
                             value = customPortalUrl,
                             onValueChange = { customPortalUrl = it },
                             label = { Text("Your GitHub Pages Web URL (Optional)") },
-                            placeholder = { Text("https://yourusername.github.io/odiya-store/") },
+                            placeholder = { Text("https://yourusername.github.io/shoppapp-store/") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -9111,7 +9111,7 @@ private fun SupabaseCloudTab(
                             val schema = viewModel.repository.supabaseSync.generateSupabaseSqlSchema()
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "Odiya Supabase Database & RLS SQL Script")
+                                putExtra(Intent.EXTRA_SUBJECT, "Shoppapp Supabase Database & RLS SQL Script")
                                 putExtra(Intent.EXTRA_TEXT, schema)
                             }
                             try {
@@ -9235,7 +9235,7 @@ private fun SupabaseCloudTab(
                                         onClick = {
                                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
-                                                putExtra(Intent.EXTRA_SUBJECT, "Odiya Supabase Database & RLS SQL Script")
+                                                putExtra(Intent.EXTRA_SUBJECT, "Shoppapp Supabase Database & RLS SQL Script")
                                                 putExtra(Intent.EXTRA_TEXT, schemaScript)
                                             }
                                             try {
@@ -9487,7 +9487,7 @@ private fun SupabaseCloudTab(
                     fontSize = 14.sp
                 )
                 Text(
-                    text = "Keep your Paystack Secret Key (sk_live_... or sk_test_...) strictly inside Supabase Edge Function Secrets — NEVER put it in the APK. Debit/Credit Card usage (${storeProfile.paystackAcceptedCardBrands}) is enabled via Paystack channels and returns directly to ODIYA Checkout without landing on Supabase. Deploy 'paystack-init', 'paystack-verify', and 'paystack-webhook' using the snippet below.",
+                    text = "Keep your Paystack Secret Key (sk_live_... or sk_test_...) strictly inside Supabase Edge Function Secrets — NEVER put it in the APK. Debit/Credit Card usage (${storeProfile.paystackAcceptedCardBrands}) is enabled via Paystack channels and returns directly to Shoppapp Checkout without landing on Supabase. Deploy 'paystack-init', 'paystack-verify', and 'paystack-webhook' using the snippet below.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -10744,7 +10744,7 @@ private fun AdminSecurityLockScreen(viewModel: MainViewModel) {
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Tip: Long-press the ODIYA logo badge on the Home front view anytime to open this restricted portal.",
+                    text = "Tip: Long-press the Shoppapp logo badge on the Home front view anytime to open this restricted portal.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -10930,7 +10930,7 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Text(
-                        text = "When activated, every item in the ODIYA store (or selected category) gets this discount percentage automatically calculated at checkout without hardcoded product edits.",
+                        text = "When activated, every item in the Shoppapp store (or selected category) gets this discount percentage automatically calculated at checkout without hardcoded product edits.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -10991,7 +10991,7 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                         onValueChange = { titleInput = it },
                         enabled = isEditingUnlocked,
                         label = { Text("Promo Campaign Title") },
-                        placeholder = { Text("e.g. ODIYA Flash Sale / Holiday Discount") },
+                        placeholder = { Text("e.g. Shoppapp Flash Sale / Holiday Discount") },
                         singleLine = true,
                         trailingIcon = {
                             Icon(
@@ -11148,7 +11148,7 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                             viewModel.updatePromo(
                                 isActive = isActive,
                                 discountPercent = pct,
-                                title = titleInput.ifBlank { "ODIYA Promo Discount" },
+                                title = titleInput.ifBlank { "Shoppapp Promo Discount" },
                                 targetCategory = targetCat,
                                 durationHours = durationHours
                             )
@@ -12892,15 +12892,11 @@ private fun AdminSecuritySettingsTab(
     var addressInput by remember(storeProfile.storeAddress) { mutableStateOf(storeProfile.storeAddress) }
     var opayNumberInput by remember(storeProfile.opayAccountNumber) { mutableStateOf(storeProfile.opayAccountNumber) }
     var opayNameInput by remember(storeProfile.opayAccountName) { mutableStateOf(storeProfile.opayAccountName) }
-    var monieNumberInput by remember(storeProfile.moniepointAccountNumber) { mutableStateOf(storeProfile.moniepointAccountNumber) }
-    var monieNameInput by remember(storeProfile.moniepointAccountName) { mutableStateOf(storeProfile.moniepointAccountName) }
-    var palmpayNumberInput by remember(storeProfile.palmpayAccountNumber) { mutableStateOf(storeProfile.palmpayAccountNumber) }
-    var palmpayNameInput by remember(storeProfile.palmpayAccountName) { mutableStateOf(storeProfile.palmpayAccountName) }
     var maintenanceEnabledInput by remember(storeProfile.isMaintenanceMode) { mutableStateOf(storeProfile.isMaintenanceMode) }
     var maintenanceMessageInput by remember(storeProfile.maintenanceMessage) {
         mutableStateOf(
             storeProfile.maintenanceMessage.ifBlank {
-                "Scheduled ODIYA system upgrade & performance maintenance in progress. Orders will auto-sync seamlessly."
+                "Scheduled Shoppapp system upgrade & performance maintenance in progress. Orders will auto-sync seamlessly."
             }
         )
     }
@@ -13065,7 +13061,7 @@ private fun AdminSecuritySettingsTab(
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "Write the official email address for the ODIYA app below (customers will never be asked for an email address).",
+                                text = "Write the official email address for the Shoppapp app below (customers will never be asked for an email address).",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -13074,7 +13070,7 @@ private fun AdminSecuritySettingsTab(
                                 value = emailInput,
                                 onValueChange = { emailInput = it },
                                 label = { Text("App Email Address") },
-                                placeholder = { Text("e.g. store@odiya.store") },
+                                placeholder = { Text("e.g. store@shoppapp.store") },
                                 leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -13120,46 +13116,6 @@ private fun AdminSecuritySettingsTab(
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f).testTag("admin_opay_name_input")
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = monieNumberInput,
-                            onValueChange = { monieNumberInput = it },
-                            label = { Text("Moniepoint Account No.") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).testTag("admin_monie_number_input")
-                        )
-                        OutlinedTextField(
-                            value = monieNameInput,
-                            onValueChange = { monieNameInput = it },
-                            label = { Text("Moniepoint Account Name") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).testTag("admin_monie_name_input")
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = palmpayNumberInput,
-                            onValueChange = { palmpayNumberInput = it },
-                            label = { Text("PalmPay Account No.") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).testTag("admin_palmpay_number_input")
-                        )
-                        OutlinedTextField(
-                            value = palmpayNameInput,
-                            onValueChange = { palmpayNameInput = it },
-                            label = { Text("PalmPay Account Name") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).testTag("admin_palmpay_name_input")
                         )
                     }
 
@@ -13348,7 +13304,7 @@ private fun AdminSecuritySettingsTab(
                         onClick = {
                             viewModel.updateStoreProfile(
                                 StoreProfileConfig(
-                                    storeName = storeNameInput.trim().ifBlank { "ODIYA" },
+                                    storeName = storeNameInput.trim().ifBlank { "Shoppapp" },
                                     tagline = taglineInput.trim().ifBlank { "Shopping with ease and comfort" },
                                     phoneNumber = phoneInput.trim(),
                                     secondaryPhoneNumber = secondaryPhoneInput.trim(),
@@ -13356,11 +13312,11 @@ private fun AdminSecuritySettingsTab(
                                     supportEmail = emailInput.trim(),
                                     storeAddress = addressInput.trim(),
                                     opayAccountNumber = opayNumberInput.trim(),
-                                    opayAccountName = opayNameInput.trim().ifBlank { "ODIYA" },
-                                    moniepointAccountNumber = monieNumberInput.trim(),
-                                    moniepointAccountName = monieNameInput.trim().ifBlank { "ODIYA" },
-                                    palmpayAccountNumber = palmpayNumberInput.trim(),
-                                    palmpayAccountName = palmpayNameInput.trim().ifBlank { "ODIYA" },
+                                    opayAccountName = opayNameInput.trim().ifBlank { "Shoppapp" },
+                                    moniepointAccountNumber = storeProfile.moniepointAccountNumber,
+                                    moniepointAccountName = storeProfile.moniepointAccountName.ifBlank { "Shoppapp" },
+                                    palmpayAccountNumber = storeProfile.palmpayAccountNumber,
+                                    palmpayAccountName = storeProfile.palmpayAccountName.ifBlank { "Shoppapp" },
                                     posTerminalId = posTerminalIdInput.trim(),
                                     posTerminalName = posTerminalNameInput.trim(),
                                     extraBankName = extraBankNameInput.trim(),
@@ -13710,10 +13666,10 @@ private fun AdminSecuritySettingsTab(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(
-                            "Test Push" to ("ODIYA Supabase Push Live" to "Live push notification test successful via Supabase Realtime!"),
-                            "Flash Promo" to ("ODIYA Flash Promo Live!" to "Enjoy limited-time discounts across all categories. Open ODIYA now to shop."),
+                            "Test Push" to ("Shoppapp Supabase Push Live" to "Live push notification test successful via Supabase Realtime!"),
+                            "Flash Promo" to ("Shoppapp Flash Promo Live!" to "Enjoy limited-time discounts across all categories. Open Shoppapp now to shop."),
                             "New Stock" to ("Fresh Arrivals Just Landed!" to "New quality items are now live in the catalog. Tap to explore and order."),
-                            "Pickup Notice" to ("ODIYA Pickup Reminder" to "Orders ready at ODIYA Pickup Stations can be paid via Paystack one-time account before inspection.")
+                            "Pickup Notice" to ("Shoppapp Pickup Reminder" to "Orders ready at Shoppapp Pickup Stations can be paid via Paystack one-time account before inspection.")
                         ).forEach { (chipLabel, templatePair) ->
                             FilterChip(
                                 selected = customPushTitle == templatePair.first,
@@ -13872,7 +13828,7 @@ private fun AdminSecuritySettingsTab(
                                 val firstLine = signedUpPhones.firstOrNull().orEmpty()
                                 val itemTitle = latestProduct?.title ?: "New Arrival"
                                 val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$firstLine")).apply {
-                                    putExtra("sms_body", "🛍️ ${storeProfile.storeName} New Arrival: $itemTitle is now live in the app! Open ODIYA to order now.")
+                                    putExtra("sms_body", "🛍️ ${storeProfile.storeName} New Arrival: $itemTitle is now live in the app! Open Shoppapp to order now.")
                                 }
                                 runCatching { context.startActivity(smsIntent) }
                             },
@@ -14825,7 +14781,7 @@ private fun ReturnsAndSupportAdminTab(
                                     onClick = {
                                         viewModel.replySupportTicket(
                                             ticketId = ticket.id,
-                                            reply = replyInput.ifBlank { "Your issue has been resolved. Thank you for shopping with Odiya!" },
+                                            reply = replyInput.ifBlank { "Your issue has been resolved. Thank you for shopping with Shoppapp!" },
                                             status = SupportTicketStatus.RESOLVED
                                         )
                                         Toast.makeText(context, "Reply sent & Ticket ${ticket.id} Resolved!", Toast.LENGTH_SHORT).show()

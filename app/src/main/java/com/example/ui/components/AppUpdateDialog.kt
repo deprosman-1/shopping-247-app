@@ -204,7 +204,7 @@ fun AppUpdateDialog(
                                 ApkInstallLaunchResult.NeedsInstallPermission -> {
                                     needsInstallPermission = true
                                     isErrorStatus = false
-                                    statusText = "Allow 'Install unknown apps' for ODIYA in Settings, then return & tap 'INSTALL DOWNLOADED APK'."
+                                    statusText = "Allow 'Install unknown apps' for Shoppapp in Settings, then return & tap 'INSTALL DOWNLOADED APK'."
                                 }
                                 is ApkInstallLaunchResult.Failed -> {
                                     isErrorStatus = true
@@ -217,7 +217,7 @@ fun AppUpdateDialog(
                         isDownloading = true
                         downloadProgress = 0f
                         isErrorStatus = false
-                        statusText = "Downloading ODIYA v$latestVersionName APK..."
+                        statusText = "Downloading Shoppapp v$latestVersionName APK..."
 
                         scope.launch {
                             when (val dl = ApkUpdateInstaller.downloadApk(
@@ -248,7 +248,7 @@ fun AppUpdateDialog(
                                             statusText = "Enable 'Allow from this source' in Android Settings, then come back and tap 'INSTALL DOWNLOADED APK'."
                                             Toast.makeText(
                                                 context,
-                                                "Allow ODIYA to install app updates, then return to finish installing!",
+                                                "Allow Shoppapp to install app updates, then return to finish installing!",
                                                 Toast.LENGTH_LONG
                                             ).show()
                                         }
@@ -330,7 +330,7 @@ fun AppUpdateDialog(
 
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Downloads the latest ODIYA APK directly on your device and launches the Android installer.",
+                    text = "Downloads the latest Shoppapp APK directly on your device and launches the Android installer.",
                     fontSize = 10.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center

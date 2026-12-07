@@ -284,7 +284,7 @@ fun Product3DCard(
                             color = MaterialTheme.colorScheme.error
                         ) {
                             Text(
-                                text = "ODIYA",
+                                text = "SHOPPAPP",
                                 color = Color.White,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,

@@ -28,18 +28,18 @@ enum class PickupMilestoneStage(
     ),
     ARRIVED_WAREHOUSE_SORTING(
         stepIndex = 4,
-        label = "Arrived ODIYA Warehouse (Sorting & Packaging)",
-        customerNoticeTitle = "Arrived ODIYA Warehouse for Sorting & Packaging"
+        label = "Arrived Shoppapp Warehouse (Sorting & Packaging)",
+        customerNoticeTitle = "Arrived Shoppapp Warehouse for Sorting & Packaging"
     ),
     ARRIVED_PICKUP_STATION(
         stepIndex = 5,
-        label = "Arrived ODIYA Pickup Station",
-        customerNoticeTitle = "Arrived ODIYA Pickup Station"
+        label = "Arrived Shoppapp Pickup Station",
+        customerNoticeTitle = "Arrived Shoppapp Pickup Station"
     ),
     READY_FOR_PICKUP(
         stepIndex = 6,
         label = "Ready for Pickup at Selected Station",
-        customerNoticeTitle = "Ready for Pickup at Your Selected ODIYA Station"
+        customerNoticeTitle = "Ready for Pickup at Your Selected Shoppapp Station"
     ),
     PAID_AND_COLLECTED(
         stepIndex = 7,
@@ -234,16 +234,16 @@ object PickupStationPolicy {
     const val RETURN_RESOLUTION_WORKING_DAYS = 30
 
     val CONDITIONS_RULES: List<String> = listOf(
-        "Present a Valid & verifiable ODIYA Order Package ID at the pickup station before payment and collection.",
-        "Payment at ODIYA pickup stations is exclusively via a Paystack one-time dedicated account generated uniquely for each packaged Order ID. Multi-batch arrivals generate separate Order IDs & separate one-time accounts.",
-        "Pay before inspection: Customer pays via Paystack-enabled merchant / bank transfer first; once confirmed by the ODIYA in-house pickup agent, the parcel is handed over for physical inspection & testing.",
+        "Present a Valid & verifiable Shoppapp Order Package ID at the pickup station before payment and collection.",
+        "Payment at Shoppapp pickup stations is exclusively via a Paystack one-time dedicated account generated uniquely for each packaged Order ID. Multi-batch arrivals generate separate Order IDs & separate one-time accounts.",
+        "Pay before inspection: Customer pays via Paystack-enabled merchant / bank transfer first; once confirmed by the Shoppapp in-house pickup agent, the parcel is handed over for physical inspection & testing.",
         "Pickup window is 5 working days with daily countdown alerts. After 5 working days, a 3-day extended window applies with an Admin-configured holding fee. After those additional 3 days without pickup, the order is automatically Cancelled ('Order Cancelled, reorder products')."
     )
 
     val RETURN_POLICY_RULES: List<String> = listOf(
         "Eligible only for: (1) physical damage during transportation or malfunctioning, or (2) inaccurate ordered product specifications against delivered product (brand, size, colour).",
         "Returns must be initiated within 24 hours of delivery/collection, with ZERO signs of additional or self-inflicted damage/malfunction in customer custody.",
-        "ODIYA always tests and verifies products before dispatch in good condition; claims without valid proof are not accepted.",
+        "Shoppapp always tests and verifies products before dispatch in good condition; claims without valid proof are not accepted.",
         "Verified returned products take a minimum of 30 working days for a refund or replacement, with live status notifications sent to the customer."
     )
 

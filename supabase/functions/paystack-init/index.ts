@@ -48,7 +48,7 @@ Deno.serve(async (req: Request) => {
       normalizedPhoneDigits ||
       (reference || orderId || "guest").replace(/[^A-Za-z0-9]/g, "").slice(0, 10).toLowerCase() ||
       "guest";
-    const email = rawEmail && rawEmail.includes("@") ? rawEmail : `customer.${fallbackToken}@odiya.store`;
+    const email = rawEmail && rawEmail.includes("@") ? rawEmail : `customer.${fallbackToken}@shoppapp.store`;
     const rawCallbackUrl = String(body.callback_url ?? "depros://paystack-callback").trim();
     const callbackLower = rawCallbackUrl.toLowerCase();
     const callbackPointsToSupabase =
@@ -103,7 +103,7 @@ Deno.serve(async (req: Request) => {
           customer_name: String(metadata.customer_name ?? body.customer_name ?? ""),
           customer_phone: String(metadata.customer_phone ?? body.customer_phone ?? ""),
           customer_email: email,
-          store_brand: "Odiya",
+          store_brand: "Shoppapp",
         },
       };
 
@@ -119,7 +119,7 @@ Deno.serve(async (req: Request) => {
       const d = chargeJson?.data ?? {};
       const acctNum = String(d.account_number ?? d.bank_transfer?.account_number ?? "").trim();
       const bankName = String(d.bank?.name ?? d.bank_name ?? "Paystack Titan / Wema").trim();
-      const acctName = String(d.account_name ?? `ODIYA (${batchOrderId || parentOrderId})`).trim();
+      const acctName = String(d.account_name ?? `Shoppapp (${batchOrderId || parentOrderId})`).trim();
       const returnedRef = String(d.reference ?? reference ?? "").trim();
       const returnedExpires = String(d.account_expires_at ?? expiresAtIso).trim();
       const dvaReady = Boolean(chargeRes.ok && chargeJson?.status && acctNum);
@@ -211,7 +211,7 @@ Deno.serve(async (req: Request) => {
           customer_name: String(metadata.customer_name ?? body.customer_name ?? ""),
           customer_phone: String(metadata.customer_phone ?? body.customer_phone ?? ""),
           customer_email: email,
-          store_brand: "Odiya",
+          store_brand: "Shoppapp",
         },
       };
       const chargeRes = await fetch("https://api.paystack.co/transaction/charge_authorization", {
@@ -279,7 +279,7 @@ Deno.serve(async (req: Request) => {
                 status: "HELD",
                 held_at: nowMs,
                 release_after_at: nowMs + oneDayMs,
-                note: "Funds locked in ODIYA Escrow via 1-Click Saved Card (auto-releases after 24h if unconfirmed)",
+                note: "Funds locked in Shoppapp Escrow via 1-Click Saved Card (auto-releases after 24h if unconfirmed)",
               },
               { onConflict: "order_id" },
             );
@@ -383,7 +383,7 @@ Deno.serve(async (req: Request) => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          name: `ODIYA-${orderId || reference || Date.now()}`.slice(0, 60),
+          name: `Shoppapp-${orderId || reference || Date.now()}`.slice(0, 60),
           type: "flat",
           currency: "NGN",
           subaccounts: splitSubaccounts,
@@ -459,7 +459,7 @@ Deno.serve(async (req: Request) => {
       hosting_fee_kobo: hostingFeeKobo,
       partner_net_kobo: resolvedPartnerNetKobo,
       customer_email: email,
-      store_brand: "Odiya",
+      store_brand: "Shoppapp",
     };
 
     const paystackRes = await fetch("https://api.paystack.co/transaction/initialize", {

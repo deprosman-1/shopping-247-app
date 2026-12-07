@@ -270,7 +270,9 @@ fun CheckoutScreen(
     val userWallet by viewModel.userWallet.collectAsState()
     val savedPaymentCards by viewModel.savedPaymentCards.collectAsState()
     val initMethod = remember {
-        PaymentMethod.entries.firstOrNull { it.name == checkoutSnapshot.paymentMethodName } ?: PaymentMethod.OPAY
+        PaymentMethod.entries.firstOrNull {
+            it.name == checkoutSnapshot.paymentMethodName && it.isPaystackCompatibleOption
+        } ?: PaymentMethod.PAYSTACK
     }
     var selectedPaymentMethod by remember { mutableStateOf(initMethod) }
     var useWalletBalance by rememberSaveable { mutableStateOf(checkoutSnapshot.useWalletBalance) }
@@ -297,6 +299,7 @@ fun CheckoutScreen(
     }
     val pendingSharedReceipt by viewModel.pendingSharedReceipt.collectAsState()
     val topPaystackUiState by viewModel.paystackCheckoutState.collectAsState()
+    val checkoutOneTimeAccount by viewModel.checkoutOneTimeAccount.collectAsState()
     val checkoutSessionNonce by viewModel.checkoutSessionNonce.collectAsState()
     var lastConsumedCheckoutNonce by rememberSaveable { mutableStateOf(checkoutSessionNonce) }
     var lastAppliedSharedTimestamp by rememberSaveable { mutableStateOf(0L) }
@@ -764,23 +767,19 @@ fun CheckoutScreen(
                                     ?: storeProfile.opayAccountNumber.ifBlank { "Contact Store for Account" }
                                 val opayName = activePartnerFolder?.opayAccountName?.takeIf { it.isNotBlank() }
                                     ?: storeProfile.opayAccountName.ifBlank { storeProfile.storeName }
-                                val monieNum = activePartnerFolder?.moniepointAccountNumber?.takeIf { it.isNotBlank() }
-                                    ?: storeProfile.moniepointAccountNumber.ifBlank { "Contact Store for Account" }
-                                val monieName = activePartnerFolder?.moniepointAccountName?.takeIf { it.isNotBlank() }
-                                    ?: storeProfile.moniepointAccountName.ifBlank { storeProfile.storeName }
-                                val palmpayNum = storeProfile.palmpayAccountNumber.ifBlank { storeProfile.opayAccountNumber.ifBlank { "Contact Store for Account" } }
-                                val palmpayName = storeProfile.palmpayAccountName.ifBlank { storeProfile.storeName }
                                 val posId = storeProfile.posTerminalId.ifBlank { storeProfile.storeName }
                                 val folderTag = if (activePartnerFolder != null) " [Folder: ${activePartnerFolder.businessName}]" else ""
+                                val oneTimeTag = checkoutOneTimeAccount?.takeIf { it.accountNumber.isNotBlank() }?.let {
+                                    "Paystack 1-Time (${it.bankName}: ${it.accountNumber})"
+                                }
                                 val accountOrTerminal = when (selectedPaymentMethod) {
-                                    PaymentMethod.PAYSTACK -> "Paystack Merchant (${storeProfile.storeName})$folderTag"
+                                    PaymentMethod.PAYSTACK -> oneTimeTag?.plus(folderTag) ?: "Paystack Merchant (${storeProfile.storeName})$folderTag"
                                     PaymentMethod.SAVED_CARD -> "Paystack 1-Click Saved Card (${storeProfile.storeName})$folderTag"
-                                    PaymentMethod.WALLET -> "ODIYA In-App Wallet"
-                                    PaymentMethod.OPAY -> "OPay: $opayNum ($opayName)$folderTag"
-                                    PaymentMethod.MONIEPOINT -> "Moniepoint: $monieNum ($monieName)$folderTag"
-                                    PaymentMethod.PALMPAY -> "PalmPay: $palmpayNum ($palmpayName)$folderTag"
+                                    PaymentMethod.WALLET -> "Shoppapp In-App Wallet"
+                                    PaymentMethod.OPAY -> oneTimeTag?.let { "OPay via $it$folderTag" } ?: "OPay: $opayNum ($opayName)$folderTag"
+                                    PaymentMethod.MONIEPOINT, PaymentMethod.PALMPAY -> oneTimeTag?.plus(folderTag) ?: "Paystack 1-Time Account (${storeProfile.storeName})$folderTag"
                                     PaymentMethod.POS_TRANSFER -> "POS Terminal: $posId"
-                                    PaymentMethod.CASH_ON_DELIVERY -> "Paystack One-Time Account (Dispatch Rider Confirms)"
+                                    PaymentMethod.CASH_ON_DELIVERY -> "Paystack One-Time Account (Sent to App Inbox — Dispatch Rider / Agent Confirms)"
                                 }
 
                                 val receiptUrl = receiptImageUri?.toString() ?: ""
@@ -814,9 +813,6 @@ fun CheckoutScreen(
                                         placedOrderSnapshot = submittedOrder
                                         placedOrderId = submittedOrder.orderId
                                         currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
-                                        if (submittedOrder.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
-                                            viewModel.generatePaystackOneTimeAccountForOrder(submittedOrder.orderId)
-                                        }
                                         Toast.makeText(context, statusMsg, Toast.LENGTH_LONG).show()
                                     } else {
                                         Toast.makeText(context, statusMsg, Toast.LENGTH_LONG).show()
@@ -921,39 +917,45 @@ fun CheckoutScreen(
                                     viewModel.dismissPaystackPendingState()
                                 }
                                 activeDirectPortalMethod = portalMethod
-                                val payableNow = appliedCheckoutBargainPrice ?: (total - couponDiscountAmount - combinedLoyaltyDiscountAmount).coerceAtLeast(0.0)
-                                val acctNum = when (portalMethod) {
-                                    PaymentMethod.OPAY -> activePartnerFolder?.opayAccountNumber?.takeIf { it.isNotBlank() } ?: storeProfile.opayAccountNumber.ifBlank { "9012345678" }
-                                    PaymentMethod.MONIEPOINT -> activePartnerFolder?.moniepointAccountNumber?.takeIf { it.isNotBlank() } ?: storeProfile.moniepointAccountNumber.ifBlank { "5012345678" }
-                                    PaymentMethod.PALMPAY -> storeProfile.palmpayAccountNumber.ifBlank { "8012345678" }
-                                    else -> storeProfile.opayAccountNumber.ifBlank { "9012345678" }
-                                }
-                                val acctName = when (portalMethod) {
-                                    PaymentMethod.OPAY -> activePartnerFolder?.opayAccountName?.takeIf { it.isNotBlank() } ?: storeProfile.opayAccountName.ifBlank { storeProfile.storeName }
-                                    PaymentMethod.MONIEPOINT -> activePartnerFolder?.moniepointAccountName?.takeIf { it.isNotBlank() } ?: storeProfile.moniepointAccountName.ifBlank { storeProfile.storeName }
-                                    PaymentMethod.PALMPAY -> storeProfile.palmpayAccountName.ifBlank { storeProfile.storeName }
-                                    else -> storeProfile.storeName
-                                }
-                                val plainAmt = String.format(Locale.US, "%.2f", payableNow)
-                                MerchantAppLauncher.copyAmountToClipboard(context, plainAmt)
-                                checkoutCoroutineScope.launch {
-                                    delay(180)
-                                    val launchResult = MerchantAppLauncher.launchInstalledMerchantApp(
-                                        context = context,
-                                        method = portalMethod,
-                                        accountNumber = acctNum,
-                                        accountName = acctName,
-                                        storeName = storeProfile.storeName,
-                                        payableAmount = payableNow
-                                    )
-                                    if (launchResult.launchedInstalledApp) {
-                                        Toast.makeText(
-                                            context,
-                                            "Opening ${portalMethod.title} — both Account ($acctNum) & Amount (${nairaFormat.format(payableNow)}) saved in clipboard!",
-                                            Toast.LENGTH_LONG
-                                        ).show()
+                                val payableBeforeWallet = appliedCheckoutBargainPrice ?: (total - couponDiscountAmount - combinedLoyaltyDiscountAmount).coerceAtLeast(0.0)
+                                val walletAppliedAmt = if (useWalletBalance || portalMethod == PaymentMethod.WALLET) {
+                                    minOf(userWallet.balanceNaira, payableBeforeWallet).coerceAtLeast(0.0)
+                                } else 0.0
+                                viewModel.initiateCheckoutPayNowWithOneTimeAccount(
+                                    context = context,
+                                    paymentMethod = portalMethod,
+                                    customerName = fullName,
+                                    customerPhone = phone,
+                                    deliveryFeeAmount = deliveryFee,
+                                    customBargainTotal = appliedCheckoutBargainPrice,
+                                    couponDiscountAmount = couponDiscountAmount,
+                                    loyaltyDiscountAmount = combinedLoyaltyDiscountAmount,
+                                    walletAppliedNaira = walletAppliedAmt,
+                                    onGenerated = { oneTimeAcct, payableNow ->
+                                        paymentReference = oneTimeAcct.reference
+                                        checkoutCoroutineScope.launch {
+                                            delay(180)
+                                            val launchResult = MerchantAppLauncher.launchInstalledMerchantApp(
+                                                context = context,
+                                                method = portalMethod,
+                                                accountNumber = oneTimeAcct.accountNumber,
+                                                accountName = "${oneTimeAcct.bankName} • ${oneTimeAcct.accountName}",
+                                                storeName = storeProfile.storeName,
+                                                payableAmount = payableNow
+                                            )
+                                            if (launchResult.launchedInstalledApp) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Opening ${portalMethod.title} — Paystack 1-Time Acct (${oneTimeAcct.accountNumber}) & Amount (${nairaFormat.format(payableNow)}) pasted!",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    onFailure = { errMsg ->
+                                        Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
                                     }
-                                }
+                                )
                             },
                             selectedCurrency = selectedCurrency,
                             vatPercent = vatPercent,
@@ -1068,18 +1070,13 @@ fun CheckoutScreen(
 
     activeDirectPortalMethod?.let { portalMethod ->
         val payableNow = appliedCheckoutBargainPrice ?: (total - couponDiscountAmount - combinedLoyaltyDiscountAmount).coerceAtLeast(0.0)
-        val portalAcctNum = when (portalMethod) {
-            PaymentMethod.OPAY -> activePartnerFolder?.opayAccountNumber?.takeIf { it.isNotBlank() } ?: storeProfile.opayAccountNumber.ifBlank { "9012345678" }
-            PaymentMethod.MONIEPOINT -> activePartnerFolder?.moniepointAccountNumber?.takeIf { it.isNotBlank() } ?: storeProfile.moniepointAccountNumber.ifBlank { "5012345678" }
-            PaymentMethod.PALMPAY -> storeProfile.palmpayAccountNumber.ifBlank { "8012345678" }
-            else -> storeProfile.opayAccountNumber.ifBlank { "9012345678" }
-        }
-        val portalAcctName = when (portalMethod) {
-            PaymentMethod.OPAY -> activePartnerFolder?.opayAccountName?.takeIf { it.isNotBlank() } ?: storeProfile.opayAccountName.ifBlank { storeProfile.storeName }
-            PaymentMethod.MONIEPOINT -> activePartnerFolder?.moniepointAccountName?.takeIf { it.isNotBlank() } ?: storeProfile.moniepointAccountName.ifBlank { storeProfile.storeName }
-            PaymentMethod.PALMPAY -> storeProfile.palmpayAccountName.ifBlank { storeProfile.storeName }
-            else -> storeProfile.storeName
-        }
+        val uniformOneTime = checkoutOneTimeAccount?.takeIf { it.accountNumber.isNotBlank() }
+        val portalAcctNum = uniformOneTime?.accountNumber
+            ?: activePartnerFolder?.opayAccountNumber?.takeIf { it.isNotBlank() }
+            ?: storeProfile.opayAccountNumber.ifBlank { "Paystack 1-Time Acct Generating..." }
+        val portalAcctName = uniformOneTime?.let { "${it.bankName} • ${it.accountName}" }
+            ?: activePartnerFolder?.opayAccountName?.takeIf { it.isNotBlank() }
+            ?: storeProfile.opayAccountName.ifBlank { storeProfile.storeName }
         DirectPortalCheckoutDialog(
             paymentMethod = portalMethod,
             accountNumber = portalAcctNum,
@@ -1320,11 +1317,11 @@ fun CheckoutScreen(
                             currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
                             val statusMsg = when (order.creditVerificationStatus) {
                                 CreditVerificationStatus.CONFIRMED_CREDITED ->
-                                    "✅ ORDER & PAYMENT CONFIRMATION RECEIPT generated! Exact amount debited & ODIYA credited."
+                                    "✅ ORDER & PAYMENT CONFIRMATION RECEIPT generated! Shoppapp credited & protected in 24h Escrow."
                                 CreditVerificationStatus.NETWORK_DELAYED_PENDING ->
-                                    "⏳ Network delay queued — transfer will push & confirm automatically when network restores."
+                                    "⏳ Network delay queued — transfer cures automatically within 1 hour when network restores."
                                 else ->
-                                    "⚠️ ORDER & PAYMENT FAILED: ODIYA has not received credit alert yet."
+                                    "⚠️ ORDER & PAYMENT FAILED/DECLINED: Shoppapp has not received credit alert yet (not held in Escrow)."
                             }
                             Toast.makeText(context, statusMsg, Toast.LENGTH_LONG).show()
                         },
@@ -1886,45 +1883,7 @@ private fun PaymentReceiptUploadStep(
 
     Spacer(modifier = Modifier.height(10.dp))
 
-    // Payment Option 2: MONIEPOINT
-    PaymentOptionCard(
-        title = "Moniepoint MFB",
-        subtitle = "Direct bank transfer to Moniepoint Account",
-        brandColor = MoniepointBlue,
-        icon = Icons.Default.AccountBalance,
-        isSelected = selectedPaymentMethod == PaymentMethod.MONIEPOINT,
-        onSelect = { onSelectPaymentMethod(PaymentMethod.MONIEPOINT) }
-    ) {
-        BankTransferDetailsBox(
-            bankName = "Moniepoint Microfinance Bank",
-            accountNumber = storeProfile.moniepointAccountNumber.ifBlank { "Contact Store for Account" },
-            accountName = storeProfile.moniepointAccountName.ifBlank { storeProfile.storeName },
-            brandColor = MoniepointBlue
-        )
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-
-    // Payment Option 3: PALMPAY
-    PaymentOptionCard(
-        title = "PalmPay Wallet / Transfer",
-        subtitle = "Direct settlement via PalmPay Account",
-        brandColor = PalmPayPurple,
-        icon = Icons.Default.AccountBalanceWallet,
-        isSelected = selectedPaymentMethod == PaymentMethod.PALMPAY,
-        onSelect = { onSelectPaymentMethod(PaymentMethod.PALMPAY) }
-    ) {
-        BankTransferDetailsBox(
-            bankName = "PalmPay Digital Bank",
-            accountNumber = storeProfile.palmpayAccountNumber.ifBlank { storeProfile.opayAccountNumber.ifBlank { "Contact Store for Account" } },
-            accountName = storeProfile.palmpayAccountName.ifBlank { storeProfile.storeName },
-            brandColor = PalmPayPurple
-        )
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-
-    // Payment Option 4: POS TRANSFER
+    // Payment Option 2: POS TRANSFER (Legacy fallback — Moniepoint & PalmPay removed from active Paystack-compatible selection)
     PaymentOptionCard(
         title = "POS Terminal Transfer",
         subtitle = "Terminal debit swipe or agent slip transfer",
@@ -2121,7 +2080,7 @@ private fun PaymentConfirmedStatusStep(
             modifier = Modifier.padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Clickable ODIYA Official Target Recipient Logo
+            // Clickable Shoppapp Official Target Recipient Logo
             Surface(
                 onClick = {
                     targetRecipientSelected = true
@@ -2143,7 +2102,7 @@ private fun PaymentConfirmedStatusStep(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Image(
                             painter = painterResource(id = R.drawable.shopping_logo_icon_1794752250458),
-                            contentDescription = "ODIYA Official Recipient Logo",
+                            contentDescription = "Shoppapp Official Recipient Logo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(38.dp)
@@ -2221,13 +2180,13 @@ private fun PaymentConfirmedStatusStep(
             Text(
                 text = when {
                     isConfirmed ->
-                        "ODIYA account credit has been verified! Admin Payment Confirmation is automatically ON and your receipt is confirmed."
+                        "Shoppapp account credit verified! Your payment is protected in 24-hour Escrow and your receipt is confirmed."
                     isFailedUncredited ->
-                        "Your payment has NOT been confirmed by Paystack or ODIYA's bank yet. Please try again or use another payment gateway (Paystack, OPay, Moniepoint, or PalmPay). Confirmation unlocks automatically once ODIYA is credited."
+                        "Payment Failed or Declined — NOT held in Escrow unless network cures it within 1 hour of order creation. Please retry or use a Paystack-compatible option."
                     isNetworkDelayed ->
-                        "Your payment is currently pending gateway or bank confirmation. Once Paystack or Supabase verifies ODIYA is credited, Admin's 'Payment Confirmed' turns ON automatically and sends your confirmation notification — or try another gateway."
+                        "Your payment is currently pending gateway confirmation. If confirmed within 1 hour, it moves into 24-hour Shoppapp Escrow and updates automatically."
                     else ->
-                        "Your payment receipt has been sent to Admin. Payment is NOT confirmed yet — once Paystack or Supabase verifies ODIYA account is credited, Admin's 'Payment Confirmed' turns ON automatically and sends your Payment Received & Confirmed notification."
+                        "Your order/receipt is logged. Once Paystack or Supabase verifies credit, Shoppapp locks your payment in 24-hour Escrow and sends ORDER & PAYMENT CONFIRMED."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2245,9 +2204,9 @@ private fun PaymentConfirmedStatusStep(
                 Text(
                     text = when {
                         isConfirmed -> "● ORDER & PAYMENT CONFIRMED ✓"
-                        isFailedUncredited -> "● PAYMENT FAILED / PENDING RETRY"
-                        isNetworkDelayed -> "● PENDING GATEWAY / BANK CONFIRMATION"
-                        else -> "● PENDING — AWAITING ODIYA CREDIT CONFIRMATION"
+                        isFailedUncredited -> "● FAILED OR DECLINED (EXCLUDED FROM ESCROW)"
+                        isNetworkDelayed -> "● PENDING GATEWAY CONFIRMATION (1h CURE WINDOW)"
+                        else -> "● PENDING — AWAITING SHOPPAPP CREDIT CONFIRMATION"
                     },
                     color = themeColor,
                     fontSize = 11.sp,
@@ -2283,7 +2242,7 @@ private fun PaymentConfirmedStatusStep(
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (order.paymentMethod == PaymentMethod.PAYSTACK) "Re-Check Paystack Payment" else if (isNetworkDelayed) "Re-Check Credit Status" else "Verify Credit Alert to ODIYA",
+                        text = if (order.paymentMethod == PaymentMethod.PAYSTACK) "Re-Check Paystack Payment" else if (isNetworkDelayed) "Re-Check Credit Status" else "Verify Credit Alert to Shoppapp",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Black
                     )
@@ -2605,7 +2564,7 @@ private fun PaymentConfirmedStatusStep(
                                     color = AccentGold
                                 )
                                 Text(
-                                    text = "ODIYA & ${order?.partnerName} received automated alert logs for this order.",
+                                    text = "Shoppapp & ${order?.partnerName} received automated alert logs for this order.",
                                     fontSize = 10.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2778,7 +2737,7 @@ private fun PaymentConfirmedStatusStep(
                             Icon(Icons.Default.Security, contentDescription = null, tint = escrowAccent, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "ODIYA Escrow: ${order.escrowStatus.label}",
+                                text = "Shoppapp Escrow: ${order.escrowStatus.label}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Black,
                                 color = escrowAccent
@@ -2786,7 +2745,7 @@ private fun PaymentConfirmedStatusStep(
                         }
                         if (isHeld) {
                             Text(
-                                text = "Your payment is protected in ODIYA Escrow until your items arrive and you confirm delivery below.",
+                                text = "Your payment is protected in Shoppapp Escrow (24h hold) before release to Shoppapp's main account.",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2924,7 +2883,7 @@ private fun PaymentConfirmedStatusStep(
                     val saved = WordInvoiceExporter.writeToUri(context, targetUri, targetOrder, storeProfile)
                     Toast.makeText(
                         context,
-                        if (saved) "Word Receipt (.doc) saved with ODIYA recipient!" else "Could not save Word receipt",
+                        if (saved) "Word Receipt (.doc) saved with Shoppapp recipient!" else "Could not save Word receipt",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -2946,7 +2905,7 @@ private fun PaymentConfirmedStatusStep(
 
             if (order != null) {
                 Text(
-                    text = "Forward Payment Receipt Directly to ODIYA (Word or PDF)",
+                    text = "Forward Payment Receipt Directly to Shoppapp (Word or PDF)",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Black,
                     color = MaterialTheme.colorScheme.primary,
@@ -3220,7 +3179,7 @@ private fun BankTransferDetailsBox(
                     clipboardCopiedNotice = true
                     Toast.makeText(
                         context,
-                        if (plainAmt.isNotBlank()) "Copied ODIYA Account ($accountNumber) & Total ($plainAmt)!" else "Copied ODIYA Account: $accountNumber",
+                        if (plainAmt.isNotBlank()) "Copied Shoppapp Account ($accountNumber) & Total ($plainAmt)!" else "Copied Shoppapp Account: $accountNumber",
                         Toast.LENGTH_SHORT
                     ).show()
                 },
@@ -3239,7 +3198,7 @@ private fun BankTransferDetailsBox(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("ODIYA Account Number (Tap to Copy)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Shoppapp Account Number (Tap to Copy)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
                             text = accountNumber,
                             fontWeight = FontWeight.Black,
@@ -3249,7 +3208,7 @@ private fun BankTransferDetailsBox(
                     }
                     Icon(
                         imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Tap to paste odiya account number and total amount",
+                        contentDescription = "Tap to paste shoppapp account number and total amount",
                         tint = brandColor,
                         modifier = Modifier.size(20.dp)
                     )
@@ -3315,7 +3274,7 @@ private fun BankTransferDetailsBox(
                     clipboardCopiedNotice = true
                     Toast.makeText(
                         context,
-                        "Clipboard ready: ODIYA Account ($accountNumber) & Total Amount ($plainAmt)!",
+                        "Clipboard ready: Shoppapp Account ($accountNumber) & Total Amount ($plainAmt)!",
                         Toast.LENGTH_LONG
                     ).show()
                 },
@@ -3334,16 +3293,16 @@ private fun BankTransferDetailsBox(
                 ) {
                     Icon(
                         imageVector = if (clipboardCopiedNotice) Icons.Default.CheckCircle else Icons.Default.ContentCopy,
-                        contentDescription = "Tap to paste odiya account number and total amount",
+                        contentDescription = "Tap to paste shoppapp account number and total amount",
                         tint = if (clipboardCopiedNotice) SuccessGreen else brandColor,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = if (clipboardCopiedNotice) {
-                            "Copied Account & Total Amount! Tap to paste odiya account number and total amount"
+                            "Copied Account & Total Amount! Tap to paste shoppapp account number and total amount"
                         } else {
-                            "Tap to paste odiya account number and total amount"
+                            "Tap to paste shoppapp account number and total amount"
                         },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Black,
@@ -4244,13 +4203,13 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "OFFICIAL PAYMENT ACCOUNT CHANNELS (PAYSTACK, OPAY, MONIEPOINT & PALMPAY)",
+                    text = "PAYSTACK ONE-TIME ACCOUNT & COMPATIBLE CHANNELS (PAYSTACK • CARDS • TRANSFER • USSD • OPAY)",
                     fontWeight = FontWeight.Black,
                     fontSize = 11.5.sp,
                     color = CyberCyan
                 )
                 Text(
-                    text = "Pay seamlessly through the official Paystack payment gateway (Debit/Credit Cards: ${storeProfile.paystackAcceptedCardBrands}, Bank Transfer, USSD, or OPay) or transfer directly to your existing merchant bank app (OPay, Moniepoint, or PalmPay). ODIYA account details and payable amount in figures appear automatically; Google Play download is only for customers without an existing banking app.",
+                    text = "Tapping \"Pay Now\" signals Paystack to generate a uniform Paystack One-Time Account Number and automatically pastes BOTH the account number and total Naira amount into your merchant bank portal. Debit/Credit Cards (${storeProfile.paystackAcceptedCardBrands}), Bank Transfer, USSD, OPay, and POD/Pickup Station are supported.",
                     style = MaterialTheme.typography.bodySmall,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp,
@@ -4261,18 +4220,13 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         Spacer(modifier = Modifier.height(10.dp))
 
         val effectiveOpayNum = partnerFolder?.opayAccountNumber?.takeIf { it.isNotBlank() }
-            ?: storeProfile.opayAccountNumber.ifBlank { "Contact Store for Account Number" }
+            ?: storeProfile.opayAccountNumber.ifBlank { "Generated via Paystack 1-Time Acct" }
         val effectiveOpayName = partnerFolder?.opayAccountName?.takeIf { it.isNotBlank() }
             ?: storeProfile.opayAccountName.ifBlank { storeProfile.storeName }
-        val effectiveMonieNum = partnerFolder?.moniepointAccountNumber?.takeIf { it.isNotBlank() }
-            ?: storeProfile.moniepointAccountNumber.ifBlank { "Contact Store for Account Number" }
-        val effectiveMonieName = partnerFolder?.moniepointAccountName?.takeIf { it.isNotBlank() }
-            ?: storeProfile.moniepointAccountName.ifBlank { storeProfile.storeName }
-
-        val effectivePalmpayNum = storeProfile.palmpayAccountNumber.ifBlank { storeProfile.opayAccountNumber.ifBlank { "Contact Store for Account Number" } }
-        val effectivePalmpayName = storeProfile.palmpayAccountName.ifBlank { storeProfile.storeName }
 
         val paystackUiState by viewModel.paystackCheckoutState.collectAsState()
+        val checkoutOneTimeAccount by viewModel.checkoutOneTimeAccount.collectAsState()
+        val isGeneratingOneTimeAccount by viewModel.isGeneratingCheckoutOneTimeAccount.collectAsState()
         val partnerOrgsForSplit by viewModel.partnerOrganizations.collectAsState()
         val paystackSplitPlan = remember(
             cartItems,
@@ -4331,13 +4285,13 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "ODIYA BUYER-PROTECTION ESCROW ACTIVE",
+                        text = "SHOPPAPP 24-HOUR BUYER-PROTECTION ESCROW",
                         fontWeight = FontWeight.Black,
                         fontSize = 11.sp,
                         color = SuccessGreen
                     )
                     Text(
-                        text = "Prepaid payments stay locked in escrow for 24h after delivery, while Payment on Delivery transfers stay locked for 1 hour so you can inspect & test at home before release.",
+                        text = "All confirmed payments (Online Prepaid, Home POD, and Pickup Station) stay locked in Escrow for 24 hours before release to Shoppapp's main account. Failed or declined payments are NOT held unless network cures them within 1 hour.",
                         fontSize = 10.5.sp,
                         lineHeight = 14.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -4366,7 +4320,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                             Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = CyberCyan, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
-                                Text("ODIYA In-App Wallet Balance", fontWeight = FontWeight.Black, fontSize = 12.sp, color = CyberCyan)
+                                Text("Shoppapp In-App Wallet Balance", fontWeight = FontWeight.Black, fontSize = 12.sp, color = CyberCyan)
                                 Text(
                                     text = "Available: ${nairaFormat.format(userWallet.balanceNaira)} • In Escrow: ${nairaFormat.format(userWallet.lockedEscrowNaira)}",
                                     fontSize = 11.sp,
@@ -4411,7 +4365,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                             Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "1-Click Pay ${nairaFormat.format(grossPayableBeforeWallet)} with ODIYA Wallet",
+                                text = "1-Click Pay ${nairaFormat.format(grossPayableBeforeWallet)} with Shoppapp Wallet",
                                 fontWeight = FontWeight.Black,
                                 fontSize = 11.5.sp
                             )
@@ -4632,7 +4586,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                     }
                 }
                 Button(
-                    enabled = !paystackUiState.isLoading && !isPlacingOrder,
+                    enabled = !paystackUiState.isLoading && !isGeneratingOneTimeAccount && !isPlacingOrder,
                     onClick = {
                         if (fullName.isBlank() || phone.isBlank() || address.isBlank()) {
                             Toast.makeText(paystackContext, "Please enter Customer Delivery Information below first!", Toast.LENGTH_LONG).show()
@@ -4642,31 +4596,60 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                             Toast.makeText(paystackContext, "Your cart is empty", Toast.LENGTH_SHORT).show()
                             return@Button
                         }
-                        val zoneDesc = selectedDeliveryZone?.let { "${it.zoneName} • ${it.etaLabel}" } ?: "Standard Zone"
-                        viewModel.initiatePaystackCheckout(
-                            customerName = fullName,
-                            customerPhone = phone,
-                            deliveryAddress = address,
-                            senderName = senderName.ifBlank { fullName },
-                            deliveryConditionTitle = "${selectedDeliveryOption?.title ?: "Standard Delivery"} ($zoneDesc)",
-                            deliveryFeeAmount = deliveryFee,
-                            customBargainTotal = appliedBargainPrice,
-                            appliedCouponCode = appliedCouponCode,
-                            couponDiscountAmount = couponDiscountAmount,
-                            loyaltyPointsRedeemed = loyaltyPointsRedeemed,
-                            loyaltyDiscountAmount = loyaltyDiscountAmount,
-                            specialLoyaltyOfferClaimed = specialLoyaltyDiscountAmount > 0.0,
-                            specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
-                            receiptImageUrl = receiptImageUri?.toString().orEmpty(),
-                            paymentChannelMode = selectedPaystackChannelMode,
-                            onReadyToOpenUrl = { authUrl, _, ref ->
-                                Toast.makeText(paystackContext, "Opening Paystack Portal ($ref)...", Toast.LENGTH_LONG).show()
-                                onLaunchPaystackPortal(authUrl, ref)
-                            },
-                            onFailure = { errMsg ->
-                                Toast.makeText(paystackContext, errMsg, Toast.LENGTH_LONG).show()
-                            }
-                        )
+                        onSelectPaymentMethod(PaymentMethod.PAYSTACK)
+                        if (selectedPaystackChannelMode == PaystackPaymentChannelMode.CARD_ONLY) {
+                            val zoneDesc = selectedDeliveryZone?.let { "${it.zoneName} • ${it.etaLabel}" } ?: "Standard Zone"
+                            viewModel.initiatePaystackCheckout(
+                                customerName = fullName,
+                                customerPhone = phone,
+                                deliveryAddress = address,
+                                senderName = senderName.ifBlank { fullName },
+                                deliveryConditionTitle = "${selectedDeliveryOption?.title ?: "Standard Delivery"} ($zoneDesc)",
+                                deliveryFeeAmount = deliveryFee,
+                                customBargainTotal = appliedBargainPrice,
+                                appliedCouponCode = appliedCouponCode,
+                                couponDiscountAmount = couponDiscountAmount,
+                                loyaltyPointsRedeemed = loyaltyPointsRedeemed,
+                                loyaltyDiscountAmount = loyaltyDiscountAmount,
+                                specialLoyaltyOfferClaimed = specialLoyaltyDiscountAmount > 0.0,
+                                specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
+                                receiptImageUrl = receiptImageUri?.toString().orEmpty(),
+                                paymentChannelMode = selectedPaystackChannelMode,
+                                onReadyToOpenUrl = { authUrl, _, ref ->
+                                    Toast.makeText(paystackContext, "Opening Paystack Portal ($ref)...", Toast.LENGTH_LONG).show()
+                                    onLaunchPaystackPortal(authUrl, ref)
+                                },
+                                onFailure = { errMsg ->
+                                    Toast.makeText(paystackContext, errMsg, Toast.LENGTH_LONG).show()
+                                }
+                            )
+                        } else {
+                            val grossPay = appliedBargainPrice ?: effectivePayableTotal
+                            val wAmt = if (useWalletBalance) minOf(userWallet.balanceNaira, grossPay).coerceAtLeast(0.0) else 0.0
+                            viewModel.initiateCheckoutPayNowWithOneTimeAccount(
+                                context = paystackContext,
+                                paymentMethod = PaymentMethod.PAYSTACK,
+                                customerName = fullName,
+                                customerPhone = phone,
+                                deliveryFeeAmount = deliveryFee,
+                                customBargainTotal = appliedBargainPrice,
+                                couponDiscountAmount = couponDiscountAmount,
+                                loyaltyDiscountAmount = loyaltyDiscountAmount,
+                                walletAppliedNaira = wAmt,
+                                onGenerated = { oneTimeAcct, payableNow ->
+                                    onPaymentReferenceChange(oneTimeAcct.reference)
+                                    Toast.makeText(
+                                        paystackContext,
+                                        "Paystack 1-Time Acct ${oneTimeAcct.accountNumber} & ${nairaFormat.format(payableNow)} ready & auto-copied!",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    onOpenDirectPortal(PaymentMethod.OPAY)
+                                },
+                                onFailure = { errMsg ->
+                                    Toast.makeText(paystackContext, errMsg, Toast.LENGTH_LONG).show()
+                                }
+                            )
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
                     shape = RoundedCornerShape(12.dp),
@@ -4675,10 +4658,10 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         .height(48.dp)
                         .testTag("paystack_checkout_launch_button")
                 ) {
-                    if (paystackUiState.isLoading) {
+                    if (paystackUiState.isLoading || isGeneratingOneTimeAccount) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), color = PaystackNavy, strokeWidth = 2.dp)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("CONNECTING PAYSTACK...", fontSize = 12.sp, fontWeight = FontWeight.Black)
+                        Text("GENERATING PAYSTACK 1-TIME ACCT...", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
                     } else {
                         Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -4686,11 +4669,133 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                             text = if (selectedPaystackChannelMode == PaystackPaymentChannelMode.CARD_ONLY) {
                                 "Pay by Card via Paystack (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})"
                             } else {
-                                "Pay via Paystack Gateway (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})"
+                                "Pay Now — Paystack 1-Time Acct (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})"
                             },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Black
                         )
+                    }
+                }
+
+                if (selectedPaystackChannelMode != PaystackPaymentChannelMode.CARD_ONLY) {
+                    OutlinedButton(
+                        enabled = !paystackUiState.isLoading && !isPlacingOrder,
+                        onClick = {
+                            if (fullName.isBlank() || phone.isBlank() || address.isBlank()) {
+                                Toast.makeText(paystackContext, "Please enter Customer Delivery Information below first!", Toast.LENGTH_LONG).show()
+                                return@OutlinedButton
+                            }
+                            val zoneDesc = selectedDeliveryZone?.let { "${it.zoneName} • ${it.etaLabel}" } ?: "Standard Zone"
+                            viewModel.initiatePaystackCheckout(
+                                customerName = fullName,
+                                customerPhone = phone,
+                                deliveryAddress = address,
+                                senderName = senderName.ifBlank { fullName },
+                                deliveryConditionTitle = "${selectedDeliveryOption?.title ?: "Standard Delivery"} ($zoneDesc)",
+                                deliveryFeeAmount = deliveryFee,
+                                customBargainTotal = appliedBargainPrice,
+                                appliedCouponCode = appliedCouponCode,
+                                couponDiscountAmount = couponDiscountAmount,
+                                loyaltyPointsRedeemed = loyaltyPointsRedeemed,
+                                loyaltyDiscountAmount = loyaltyDiscountAmount,
+                                specialLoyaltyOfferClaimed = specialLoyaltyDiscountAmount > 0.0,
+                                specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
+                                receiptImageUrl = receiptImageUri?.toString().orEmpty(),
+                                paymentChannelMode = selectedPaystackChannelMode,
+                                onReadyToOpenUrl = { authUrl, _, ref ->
+                                    onLaunchPaystackPortal(authUrl, ref)
+                                },
+                                onFailure = { errMsg ->
+                                    Toast.makeText(paystackContext, errMsg, Toast.LENGTH_LONG).show()
+                                }
+                            )
+                        },
+                        border = BorderStroke(1.dp, PaystackTeal),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("paystack_web_gateway_button")
+                    ) {
+                        Text("Open Paystack Card / USSD / Bank Web Portal", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = PaystackTeal)
+                    }
+                }
+
+                checkoutOneTimeAccount?.takeIf { it.accountNumber.isNotBlank() }?.let { oneTime ->
+                    val netPayableNow = ((appliedBargainPrice ?: effectivePayableTotal) -
+                        (if (useWalletBalance) minOf(userWallet.balanceNaira, appliedBargainPrice ?: effectivePayableTotal).coerceAtLeast(0.0) else 0.0))
+                        .coerceAtLeast(100.0)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SuccessGreen.copy(alpha = 0.10f),
+                        border = BorderStroke(1.5.dp, SuccessGreen),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("checkout_paystack_one_time_ready_card")
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "UNIFORM PAYSTACK ONE-TIME ACCOUNT GENERATED",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                color = SuccessGreen
+                            )
+                            Text(
+                                text = "${oneTime.bankName}: ${oneTime.accountNumber}",
+                                fontSize = 16.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Black
+                            )
+                            Text(
+                                text = "${oneTime.accountName} • Total Payable: ${nairaFormat.format(netPayableNow)}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PaystackTeal
+                            )
+                            Text(
+                                text = "Account number & exact Naira total are auto-copied for your merchant bank portal.",
+                                fontSize = 10.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val otScope = rememberCoroutineScope()
+                            Button(
+                                onClick = {
+                                    onPaymentReferenceChange(oneTime.reference)
+                                    viewModel.generateAndAttachMerchantPortalReceipt(
+                                        context = paystackContext,
+                                        format = "PDF",
+                                        paymentMethod = PaymentMethod.PAYSTACK,
+                                        accountNumber = oneTime.accountNumber,
+                                        accountName = "${oneTime.bankName} • ${oneTime.accountName}",
+                                        customerName = fullName.ifBlank { "Customer" },
+                                        customerPhone = phone,
+                                        deliveryAddress = address,
+                                        deliveryConditionTitle = selectedDeliveryOption?.title ?: "Standard Delivery",
+                                        deliveryFeeAmount = deliveryFee,
+                                        payableAmount = netPayableNow,
+                                        senderName = senderName.ifBlank { fullName },
+                                        paymentReference = oneTime.reference
+                                    ) { ok, msg ->
+                                        Toast.makeText(paystackContext, msg, Toast.LENGTH_LONG).show()
+                                        if (ok) {
+                                            otScope.launch {
+                                                receiptBoxBringIntoViewRequester.bringIntoView()
+                                            }
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("checkout_confirm_paid_attach_receipt_button")
+                            ) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("I Have Confirmed & Paid — Attach Receipt", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                            }
+                        }
                     }
                 }
 
@@ -4826,13 +4931,13 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "Cart & Delivery Saved — Need an Instant Alternative?",
+                                text = "Cart & Delivery Saved — Switch Paystack-Compatible Option?",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Black,
                                 color = AccentGold
                             )
                             Text(
-                                text = "Switch directly to OPay or Moniepoint Instant Transfer without re-entering your cart or address:",
+                                text = "Generate a Paystack One-Time Account directly via OPay Portal or select Payment on Delivery without re-entering your cart:",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -4844,16 +4949,15 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                     },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                 ) {
-                                    Text("Use OPay", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OPayGreen)
+                                    Text("Use OPay (Paystack 1-Time)", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = OPayGreen)
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        onSelectPaymentMethod(PaymentMethod.MONIEPOINT)
-                                        onOpenDirectPortal(PaymentMethod.MONIEPOINT)
+                                        onSelectPaymentMethod(PaymentMethod.CASH_ON_DELIVERY)
                                     },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                 ) {
-                                    Text("Use Moniepoint", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MoniepointBlue)
+                                    Text("Use POD 1-Time Acct", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
                                 }
                             }
                         }
@@ -4935,11 +5039,11 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         Spacer(modifier = Modifier.height(8.dp))
 
         PaymentOptionCard(
-            title = "OPay Transfer",
+            title = "OPay (via Paystack One-Time Account)",
             subtitle = if (partnerFolder?.opayAccountNumber?.isNotBlank() == true)
-                "Partner Folder OPay Account (${partnerFolder.businessName})"
+                "Partner OPay + Paystack 1-Time Acct (${partnerFolder.businessName})"
             else
-                "One-click redirect to installed OPay app with embedded ODIYA account & total",
+                "Tap Pay Now to generate Paystack One-Time Acct & auto-paste into OPay app",
             brandColor = OPayGreen,
             icon = Icons.Default.PhoneAndroid,
             isSelected = selectedPaymentMethod == PaymentMethod.OPAY,
@@ -4949,9 +5053,9 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             }
         ) {
             BankTransferDetailsBox(
-                bankName = "OPay (Paycom)",
-                accountNumber = effectiveOpayNum,
-                accountName = effectiveOpayName,
+                bankName = checkoutOneTimeAccount?.bankName?.takeIf { it.isNotBlank() } ?: "Paystack 1-Time / OPay",
+                accountNumber = checkoutOneTimeAccount?.accountNumber?.takeIf { it.isNotBlank() } ?: effectiveOpayNum,
+                accountName = checkoutOneTimeAccount?.accountName?.takeIf { it.isNotBlank() } ?: effectiveOpayName,
                 brandColor = OPayGreen,
                 payableAmount = appliedBargainPrice ?: effectivePayableTotal
             )
@@ -4968,91 +5072,8 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                 Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Pay with OPay App (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Black
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        PaymentOptionCard(
-            title = "Moniepoint MFB",
-            subtitle = if (partnerFolder?.moniepointAccountNumber?.isNotBlank() == true)
-                "Partner Folder Moniepoint Account (${partnerFolder.businessName})"
-            else
-                "One-click redirect to installed Moniepoint app with embedded ODIYA account & total",
-            brandColor = MoniepointBlue,
-            icon = Icons.Default.AccountBalance,
-            isSelected = selectedPaymentMethod == PaymentMethod.MONIEPOINT,
-            onSelect = {
-                onSelectPaymentMethod(PaymentMethod.MONIEPOINT)
-                onOpenDirectPortal(PaymentMethod.MONIEPOINT)
-            }
-        ) {
-            BankTransferDetailsBox(
-                bankName = "Moniepoint Microfinance Bank",
-                accountNumber = effectiveMonieNum,
-                accountName = effectiveMonieName,
-                brandColor = MoniepointBlue,
-                payableAmount = appliedBargainPrice ?: effectivePayableTotal
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Button(
-                onClick = { onOpenDirectPortal(PaymentMethod.MONIEPOINT) },
-                colors = ButtonDefaults.buttonColors(containerColor = MoniepointBlue, contentColor = Color.White),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("direct_portal_moniepoint_button")
-            ) {
-                Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Pay with Moniepoint App (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Black
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        PaymentOptionCard(
-            title = "PalmPay Digital Wallet",
-            subtitle = "One-click redirect to installed PalmPay app with embedded ODIYA account & total",
-            brandColor = PalmPayPurple,
-            icon = Icons.Default.AccountBalanceWallet,
-            isSelected = selectedPaymentMethod == PaymentMethod.PALMPAY,
-            onSelect = {
-                onSelectPaymentMethod(PaymentMethod.PALMPAY)
-                onOpenDirectPortal(PaymentMethod.PALMPAY)
-            }
-        ) {
-            BankTransferDetailsBox(
-                bankName = "PalmPay Digital Bank",
-                accountNumber = effectivePalmpayNum,
-                accountName = effectivePalmpayName,
-                brandColor = PalmPayPurple,
-                payableAmount = appliedBargainPrice ?: effectivePayableTotal
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Button(
-                onClick = { onOpenDirectPortal(PaymentMethod.PALMPAY) },
-                colors = ButtonDefaults.buttonColors(containerColor = PalmPayPurple, contentColor = Color.White),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("direct_portal_palmpay_button")
-            ) {
-                Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Pay with PalmPay App (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})",
-                    fontSize = 12.sp,
+                    text = "Pay Now with OPay / Paystack 1-Time (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})",
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Black
                 )
             }
@@ -5084,8 +5105,8 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         Spacer(modifier = Modifier.height(8.dp))
 
         PaymentOptionCard(
-            title = "Payment on Delivery (Paystack One-Time Account)",
-            subtitle = "Pay via Paystack one-time generated account at doorstep — Dispatch rider confirms payment",
+            title = "Payment on Delivery (Home POD / Pickup Station • Paystack 1-Time Acct)",
+            subtitle = "Send Order Only — Paystack One-Time Acct sent to App Inbox (+24-Hr Escrow)",
             brandColor = SuccessGreen,
             icon = Icons.Default.LocalShipping,
             isSelected = selectedPaymentMethod == PaymentMethod.CASH_ON_DELIVERY,
@@ -5099,13 +5120,13 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Paystack One-Time Account + Dispatch Rider Confirmation",
+                        text = "Order-Only Confirmation + App Inbox Paystack 1-Time Account",
                         fontWeight = FontWeight.Bold,
                         color = SuccessGreen,
                         fontSize = 12.5.sp
                     )
                     Text(
-                        text = "When your order arrives, Paystack generates a one-time transfer account for exact payment. Our dispatch rider confirms the Paystack credit alert before handing over your parcel, protecting funds in ODIYA Escrow.",
+                        text = "Send your order without pre-transferring. You receive an instant Order Confirmation and your Paystack One-Time Account in your App Inbox (plus Pickup Station arrival notice when applicable). On delivery/pickup, our rider or Shoppapp agent confirms credit, hands over the order, and holds funds in 24-hour Escrow before release to Shoppapp's main account.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -5121,17 +5142,17 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         Text(
             text = when {
                 isPosTransferSelected -> "3. Upload Payment Receipt (Optional for POS Machine)"
-                isPodSelected -> "3. Paystack One-Time POD (No Pre-Transfer Receipt Required)"
-                else -> "3. Upload Payment Receipt (Paystack / OPay / Moniepoint / PalmPay)"
+                isPodSelected -> "3. Order-Only POD — Paystack 1-Time Acct Sent to App Inbox"
+                else -> "3. Upload Payment Receipt (Paystack 1-Time Acct / Cards / OPay)"
             },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
         Text(
             text = when {
-                isPosTransferSelected -> "POS receipt upload is optional — submit directly or upload your merchant bank receipt from your phone Inbox or Gallery below, then click Submit Order and Payment Receipt."
-                isPodSelected -> "Payment on Delivery via Paystack one-time generated account selected — tap Submit Order below to lock your order and generate your Paystack delivery account."
-                else -> "Tap Share -> ODIYA logo inside Paystack, OPay, Moniepoint, or PalmPay (or click Send Receipt as PDF/Word in the portal) to auto-paste your receipt here automatically, or upload from Phone Gallery / Inbox below."
+                isPosTransferSelected -> "POS receipt upload is optional — submit directly or upload your receipt from Phone Inbox or Gallery below."
+                isPodSelected -> "Payment on Delivery / Pickup Station selected — tap \"Send Order Only\" below to receive Order Confirmation and your Paystack One-Time Account in your App Inbox (24h Escrow)."
+                else -> "Clicking \"Pay Now\" auto-attaches your Paystack receipt here automatically — or tap Share -> Shoppapp logo / upload from Gallery or Inbox, then tap Submit Order and Payment Receipt."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -5263,7 +5284,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         text = if (isPosTransferSelected) {
                             "Received your POS bank payment receipt in your phone Inbox or Gallery? Upload it directly here, or skip receipt upload and tap Submit Order and Payment Receipt."
                         } else {
-                            "In OPay, Moniepoint, PalmPay, or Paystack: click Share Receipts -> tap the ODIYA logo to auto-pick & paste directly here (no file searching needed!), or upload below."
+                            "In Paystack or OPay: click Share Receipts -> tap the Shoppapp logo (or click 'I Have Confirmed & Paid' above) to auto-attach directly here, or upload below."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -5455,7 +5476,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Store,
-                        contentDescription = "Nearest ODIYA Pickup Station",
+                        contentDescription = "Nearest Shoppapp Pickup Station",
                         tint = SuccessGreen,
                         modifier = Modifier.size(16.dp)
                     )
@@ -5597,7 +5618,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        // 6. ACTION BUTTON: SUBMIT ORDER AND PAYMENT RECEIPT TOGETHER
+        // 6. ACTION BUTTON: SUBMIT ORDER AND PAYMENT RECEIPT TOGETHER (OR ORDER ONLY FOR POD)
         Button(
             onClick = {
                 if (!isPlacingOrder) {
@@ -5621,14 +5642,25 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                     strokeWidth = 2.dp
                 )
                 Spacer(modifier = Modifier.width(10.dp))
-                Text(text = "SUBMITTING ORDER & RECEIPT...", fontWeight = FontWeight.Black)
+                Text(
+                    text = if (selectedPaymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
+                        "SENDING ORDER..."
+                    } else {
+                        "SUBMITTING ORDER & RECEIPT..."
+                    },
+                    fontWeight = FontWeight.Black
+                )
             } else {
                 Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Submit Order and Payment Receipt (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})",
+                    text = if (selectedPaymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
+                        "Send Order Only — Get Paystack 1-Time Acct (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})"
+                    } else {
+                        "Submit Order and Payment Receipt (${nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)})"
+                    },
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -5754,7 +5786,7 @@ private fun DirectPortalCheckoutDialog(
                                 color = SuccessGreen
                             )
                             Text(
-                                text = "Both ODIYA Account ($accountNumber) and Payable Amount (${nairaFormat.format(payableAmount)}) are copied as separate clipboard tiles when ${paymentMethod.title} opens. After paying, upload your bank receipt below and tap Return to Complete Payment.",
+                                text = "Both Shoppapp Paystack 1-Time Account ($accountNumber) and Payable Amount (${nairaFormat.format(payableAmount)}) are auto-copied as separate clipboard tiles when ${paymentMethod.title} opens. After paying, tap Confirm & Attach Receipt below.",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -5777,7 +5809,7 @@ private fun DirectPortalCheckoutDialog(
                                             if (res.launchedInstalledApp) {
                                                 "Opening ${paymentMethod.title} with Account ($accountNumber) & Amount ($plainAmt) ready in clipboard!"
                                             } else {
-                                                "ODIYA account & amount copied! Open ${paymentMethod.title} or complete below."
+                                                "Shoppapp account & amount copied! Open ${paymentMethod.title} or complete below."
                                             },
                                             Toast.LENGTH_LONG
                                         ).show()
@@ -5802,7 +5834,7 @@ private fun DirectPortalCheckoutDialog(
                                 color = AccentGold
                             )
                             Text(
-                                text = "Only download from Google Play if you do not already have a ${paymentMethod.title} account or app on your phone. You can also pay with another device using ODIYA's details below.",
+                                text = "Only download from Google Play if you do not already have a ${paymentMethod.title} account or app on your phone. You can also pay with another device using Shoppapp's Paystack details below.",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -5828,7 +5860,7 @@ private fun DirectPortalCheckoutDialog(
                     }
                 }
 
-                // Embedded ODIYA Account Number & Exact Payable Amount in Figures
+                // Embedded Shoppapp Paystack One-Time Account Number & Exact Payable Amount in Figures
                 val portalAmtPlain = remember(payableAmount) { String.format(Locale.US, "%.2f", payableAmount) }
                 var portalCopiedBoth by remember { mutableStateOf(false) }
                 Surface(
@@ -5838,13 +5870,13 @@ private fun DirectPortalCheckoutDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("EMBEDDED ODIYA ACCOUNT & AMOUNT BOXES", fontSize = 10.sp, fontWeight = FontWeight.Black, color = portalColor)
+                        Text("PAYSTACK ONE-TIME ACCOUNT & AMOUNT BOXES", fontSize = 10.sp, fontWeight = FontWeight.Black, color = portalColor)
 
                         Surface(
                             onClick = {
                                 MerchantAppLauncher.copyAccountToClipboard(context, accountNumber, portalAmtPlain)
                                 portalCopiedBoth = true
-                                Toast.makeText(context, "Copied ODIYA Account ($accountNumber) & Total Amount ($portalAmtPlain)!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Copied Shoppapp Account ($accountNumber) & Total Amount ($portalAmtPlain)!", Toast.LENGTH_SHORT).show()
                             },
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -5937,13 +5969,13 @@ private fun DirectPortalCheckoutDialog(
                             ) {
                                 Icon(
                                     imageVector = if (portalCopiedBoth) Icons.Default.CheckCircle else Icons.Default.ContentCopy,
-                                    contentDescription = "Tap to paste odiya account number and total amount",
+                                    contentDescription = "Tap to copy Shoppapp account number and total amount",
                                     tint = if (portalCopiedBoth) SuccessGreen else portalColor,
                                     modifier = Modifier.size(17.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Tap to paste odiya account number and total amount",
+                                    text = "Tap to copy Shoppapp account number and total amount",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Black,
                                     color = if (portalCopiedBoth) SuccessGreen else portalColor
@@ -6008,7 +6040,7 @@ private fun DirectPortalCheckoutDialog(
                                 }
                                 Button(
                                     onClick = onSendReceiptAsWord,
-                                    colors = ButtonDefaults.buttonColors(containerColor = MoniepointBlue, contentColor = Color.White),
+                                    colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
                                     shape = RoundedCornerShape(10.dp),
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier
@@ -6081,7 +6113,7 @@ private fun DirectPortalCheckoutDialog(
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Settlement Verification Mode", fontSize = 10.5.sp, fontWeight = FontWeight.Black)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Instant Credit Alert to ODIYA Account", fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            Text("Instant Credit Alert to Shoppapp Account", fontSize = 11.sp, modifier = Modifier.weight(1f))
                             Switch(
                                 checked = simulateCreditAlert && !simulateNetworkDelay,
                                 onCheckedChange = {

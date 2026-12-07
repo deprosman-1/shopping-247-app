@@ -229,7 +229,7 @@ fun ReturnRefundRequestDialog(
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = "ODIYA RETURN POLICY (24H WINDOW • 30 WORKING DAYS)",
+                            text = "SHOPPAPP RETURN POLICY (24H WINDOW • 30 WORKING DAYS)",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Black,
                             color = Color(0xFFFDE047)

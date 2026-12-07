@@ -196,13 +196,13 @@ fun AdminEscrowLedgerSection(
             ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "ODIYA Escrow Ledger",
+                    text = "Shoppapp Escrow Ledger",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Black,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Monitor held buyer funds, 24-hour prepaid & 1-hour POD home-inspection escrow windows, and wallet refunds",
+                    text = "Monitor all confirmed Paystack & Wallet transactions held in 24-hour Escrow before release to Shoppapp main account (failed/declined orders excluded unless cured within 1 hour)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -318,7 +318,7 @@ fun AdminEscrowLedgerSection(
                         modifier = Modifier.weight(1f)
                     )
                     EscrowMetricTile(
-                        title = "ODIYA Share Total",
+                        title = "Shoppapp Share Total",
                         amount = nairaFormat.format(platformTotal),
                         accent = Color(0xFFA7F3D0),
                         modifier = Modifier.weight(1f)
@@ -516,7 +516,7 @@ fun AdminEscrowLedgerSection(
                                         Text(nairaFormat.format(entry.grossAmount), fontSize = 13.sp, fontWeight = FontWeight.Black)
                                     }
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("ODIYA Platform Share", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Shoppapp Platform Share", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(nairaFormat.format(entry.platformFeeAmount), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
                                     }
                                     if (entry.partnerName.isNotBlank() || entry.partnerId.isNotBlank()) {
@@ -681,7 +681,7 @@ fun AdminEscrowLedgerSection(
 
     refundTarget?.let { target ->
         var refundReasonInput by remember(target.orderId) {
-            mutableStateOf("Admin approved Escrow refund to customer ODIYA Wallet")
+            mutableStateOf("Admin approved Escrow refund to customer Shoppapp Wallet")
         }
         AlertDialog(
             onDismissRequest = { refundTarget = null },
@@ -689,7 +689,7 @@ fun AdminEscrowLedgerSection(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Credit ${nairaFormat.format(target.grossAmount)} to the customer's ODIYA Wallet and mark this escrow entry REFUNDED?",
+                        text = "Credit ${nairaFormat.format(target.grossAmount)} to the customer's Shoppapp Wallet and mark this escrow entry REFUNDED?",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     OutlinedTextField(

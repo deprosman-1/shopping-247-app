@@ -58,7 +58,7 @@ object PdfInvoiceExporter {
             maximumFractionDigits = 0
         }
         val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(order.createdAt))
-        val storeTitle = storeProfile.storeName.ifBlank { "ODIYA" }.uppercase()
+        val storeTitle = storeProfile.storeName.ifBlank { "Shoppapp" }.uppercase()
         val parsed = OrderSlipFormatter.parseOrderSlipDetails(order)
         val itemLines = parsed.items.mapIndexed { idx, item ->
             val priceSuffix = when {
@@ -149,19 +149,19 @@ object PdfInvoiceExporter {
         val headerPaint = Paint().apply { color = Color.parseColor("#065F46") }
         canvas.drawRect(0f, 0f, 595f, 118f, headerPaint)
 
-        // ODIYA Target Recipient Seal Badge (Top-Right)
+        // Shoppapp Target Recipient Seal Badge (Top-Right)
         val badgeBg = Paint().apply { color = Color.parseColor("#F59E0B"); isAntiAlias = true }
         canvas.drawCircle(525f, 58f, 36f, badgeBg)
         val badgeInner = Paint().apply { color = Color.parseColor("#052E16"); isAntiAlias = true }
         canvas.drawCircle(525f, 58f, 32f, badgeInner)
         val badgeTitle = Paint().apply {
             color = Color.parseColor("#F59E0B")
-            textSize = 10.5f
+            textSize = 9.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
             isAntiAlias = true
         }
-        canvas.drawText("ODIYA", 525f, 53f, badgeTitle)
+        canvas.drawText("SHOPPAPP", 525f, 53f, badgeTitle)
         val badgeSub = Paint().apply {
             color = Color.WHITE
             textSize = 7.2f
@@ -417,13 +417,13 @@ object PdfInvoiceExporter {
     ): Boolean {
         val pdfUri = generateAndGetUri(context, order, storeProfile) ?: return false
         val naira = NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
-        val storeTitle = storeProfile.storeName.ifBlank { "ODIYA" }
+        val storeTitle = storeProfile.storeName.ifBlank { "Shoppapp" }
         val targetWa = storeProfile.whatsappNumber.ifBlank { storeProfile.phoneNumber }
         val body = """
             $storeTitle PAYMENT RECEIPT (PDF FORMAT)
             Order ID: ${order.orderId}
             Portal: ${order.paymentMethod.title}
-            ODIYA Account: ${order.paymentAccount}
+            Shoppapp Account: ${order.paymentAccount}
             Amount Paid: ${naira.format(order.totalAmount)}
             Customer: ${order.customerName} (${order.customerPhone})
             Ref: ${order.paymentReference}
