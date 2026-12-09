@@ -89,6 +89,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -513,6 +514,44 @@ fun AdminPartnerHubTab(
                                 autoDeductHostingFromPaystackSplit = autoDeduct
                             )
                             Toast.makeText(context, "Paystack Split settings saved for ${activeFolder.businessName}!", Toast.LENGTH_SHORT).show()
+                        },
+                        onVerifyAndSaveSplitRule = { subCode, recCode, bankCode, acctNum, acctNm, splitType, splitValue, dueHostAmt, autoDeduct, pin, onDone ->
+                            val bankLabel = com.example.data.remote.PaystackGatewayService.SUPPORTED_NIGERIAN_SETTLEMENT_BANKS
+                                .find { it.code == bankCode }?.name ?: bankCode
+                            viewModel.updatePartnerSubaccountSplitRuleWithPin(
+                                partnerId = activeFolder.id,
+                                businessName = activeFolder.businessName,
+                                subaccountCode = subCode,
+                                recipientCode = recCode,
+                                bankName = bankLabel,
+                                accountNumber = acctNum,
+                                splitType = splitType,
+                                splitValue = splitValue,
+                                adminPin = pin
+                            ) { ok, msg ->
+                                if (ok) {
+                                    viewModel.updatePartnerEditableTerms(
+                                        partnerId = activeFolder.id,
+                                        commissionPercent = if (splitType == "percentage") (100.0 - splitValue).coerceIn(0.0, 95.0) else activeFolder.stipulatedCommissionPercent,
+                                        agreedQtyPerPeriod = activeFolder.agreedQuantityPerPeriod,
+                                        periodUnit = activeFolder.periodUnit,
+                                        monthlyHostingPayment = activeFolder.monthlyHostingPayment,
+                                        hostingDuration = activeFolder.hostingDuration,
+                                        opayNumber = activeFolder.opayAccountNumber,
+                                        opayName = activeFolder.opayAccountName,
+                                        moniepointNumber = activeFolder.moniepointAccountNumber,
+                                        moniepointName = activeFolder.moniepointAccountName,
+                                        paystackBankCode = bankCode,
+                                        paystackAccountNumber = acctNum,
+                                        paystackAccountName = acctNm,
+                                        paystackSubaccountCode = subCode,
+                                        pendingHostingFeeBalance = dueHostAmt,
+                                        autoDeductHostingFromPaystackSplit = autoDeduct
+                                    )
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                onDone(ok, msg)
+                            }
                         },
                         onRegisterPaystackSubaccount = { bankCode, acctNum, subCode ->
                             viewModel.registerPartnerPaystackSubaccount(
@@ -1765,6 +1804,7 @@ private fun AdminSinglePartnerFolderAnalytics(
     onBillNextHostingCycleNow: () -> Unit,
     onCollectOfflinePenalty: (String, Int, String) -> Unit,
     onSavePaystackSplitSettings: (String, String, String, String, Double, Boolean) -> Unit,
+    onVerifyAndSaveSplitRule: (String, String, String, String, String, String, Double, Double, Boolean, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, _, _, _, _, _, _, _, cb -> cb(true, "Saved") },
     onRegisterPaystackSubaccount: (String, String, String) -> Unit,
     onPayHostingViaPaystack: (Double?) -> Unit,
     onVerifyPaystackHosting: (String) -> Unit,
@@ -1800,6 +1840,15 @@ private fun AdminSinglePartnerFolderAnalytics(
     var psSubaccountCode by remember(folder.id, folder.paystackSubaccountCode) {
         mutableStateOf(folder.paystackSubaccountCode)
     }
+    var psRecipientCode by remember(folder.id, folder.paystackRecipientCode) {
+        mutableStateOf(folder.paystackRecipientCode)
+    }
+    var psSplitType by remember(folder.id) { mutableStateOf("percentage") }
+    var psSplitValueInput by remember(folder.id, folder.stipulatedCommissionPercent) {
+        mutableStateOf((100.0 - folder.stipulatedCommissionPercent).coerceIn(5.0, 99.0).toInt().toString())
+    }
+    var showSplitPinDialog by remember { mutableStateOf(false) }
+    var splitPinInput by remember { mutableStateOf("") }
     var psDueHostingAmt by remember(folder.id, folder.pendingHostingFeeBalance) {
         mutableStateOf(folder.pendingHostingFeeBalance.toInt().toString())
     }
@@ -2280,7 +2329,7 @@ private fun AdminSinglePartnerFolderAnalytics(
                 }
             }
             Text(
-                text = "Splits customer Paystack payments: Shoppapp main account receives ${folder.stipulatedCommissionPercent}% commission + due Hosting Fee offset; Partner Subaccount (${psSubaccountCode.ifBlank { "unregistered" }}) receives Partner Net payout.",
+                text = "Splits customer Paystack payments automatically after the 1-hour inspection escrow: Shoppapp main account receives Admin split + due Hosting Fee; Partner Subaccount (${psSubaccountCode.ifBlank { "ACCT_..." }}) / Recipient (${psRecipientCode.ifBlank { "RCP_..." }}) receives Partner Net payout.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -2325,6 +2374,35 @@ private fun AdminSinglePartnerFolderAnalytics(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("admin_paystack_subaccount_input")
             )
+            OutlinedTextField(
+                value = psRecipientCode,
+                onValueChange = { psRecipientCode = it.trim() },
+                label = { Text("Paystack Transfer Recipient Code (RCP_...)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("admin_paystack_recipient_input")
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(
+                    selected = psSplitType == "percentage",
+                    onClick = { psSplitType = "percentage" },
+                    label = { Text("% Split", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+                FilterChip(
+                    selected = psSplitType == "flat",
+                    onClick = { psSplitType = "flat" },
+                    label = { Text("Flat Split ₦", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+                OutlinedTextField(
+                    value = psSplitValueInput,
+                    onValueChange = { psSplitValueInput = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text(if (psSplitType == "percentage") "Partner Share %" else "Partner Flat ₦") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("admin_paystack_split_value_input")
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { onRegisterPaystackSubaccount(psBankCode, psAccountNum, psSubaccountCode) },
@@ -2338,22 +2416,74 @@ private fun AdminSinglePartnerFolderAnalytics(
                 }
                 OutlinedButton(
                     onClick = {
-                        onSavePaystackSplitSettings(
-                            psBankCode,
-                            psAccountNum,
-                            psAccountNm,
-                            psSubaccountCode,
-                            psDueHostingAmt.toDoubleOrNull() ?: 0.0,
-                            psAutoDeductHosting
-                        )
+                        splitPinInput = ""
+                        showSplitPinDialog = true
                     },
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
                         .testTag("admin_save_paystack_split_button")
                 ) {
-                    Text("Save Split Settings", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("PIN Save Split", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
+            }
+            if (showSplitPinDialog) {
+                AlertDialog(
+                    onDismissRequest = { showSplitPinDialog = false },
+                    title = { Text("Confirm Subaccount Split Edit", fontWeight = FontWeight.Black) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Enter your Admin Confirmation PIN to save ${psSubaccountCode.ifBlank { "ACCT_" }} / ${psRecipientCode.ifBlank { "RCP_" }} split rule for ${folder.businessName}.",
+                                fontSize = 12.sp
+                            )
+                            OutlinedTextField(
+                                value = splitPinInput,
+                                onValueChange = { splitPinInput = it.filter { c -> c.isDigit() }.take(8) },
+                                label = { Text("Admin Confirmation PIN") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_partner_split_pin_input")
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            enabled = splitPinInput.length >= 4,
+                            onClick = {
+                                val parsedVal = psSplitValueInput.toDoubleOrNull() ?: (100.0 - folder.stipulatedCommissionPercent)
+                                onVerifyAndSaveSplitRule(
+                                    psSubaccountCode,
+                                    psRecipientCode,
+                                    psBankCode,
+                                    psAccountNum,
+                                    psAccountNm,
+                                    psSplitType,
+                                    parsedVal,
+                                    psDueHostingAmt.toDoubleOrNull() ?: 0.0,
+                                    psAutoDeductHosting,
+                                    splitPinInput
+                                ) { ok, _ ->
+                                    if (ok) showSplitPinDialog = false
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_confirm_partner_split_pin_button")
+                        ) {
+                            Text("Verify PIN & Save", fontWeight = FontWeight.Black)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showSplitPinDialog = false }) { Text("Cancel") }
+                    }
+                )
             }
             HorizontalDivider()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

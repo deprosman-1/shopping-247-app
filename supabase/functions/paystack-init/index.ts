@@ -78,7 +78,7 @@ Deno.serve(async (req: Request) => {
 
     if (requestedAction === "bank_transfer_one_time") {
       const expiresAtIso = String(
-        body.account_expires_at ?? new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
+        body.account_expires_at ?? new Date(Date.now() + 30 * 60 * 1000).toISOString(),
       ).trim();
       const rawBatchOrOrder = String(body.batch_order_id ?? orderId ?? reference).trim();
       const rawParent = String(body.parent_order_id ?? orderId ?? rawBatchOrOrder).trim();

@@ -352,8 +352,21 @@ fun ReceiptViewDialog(
                 if (order.walletAmountUsed > 0.0) {
                     ReceiptRow(label = "Wallet Credit Used", value = nairaFormat.format(order.walletAmountUsed), highlight = true)
                 }
-                if (order.escrowStatus != EscrowStatus.NONE) {
-                    ReceiptRow(label = "Escrow Protection", value = order.escrowStatus.label, highlight = true)
+                if (order.escrowStatus != EscrowStatus.NONE || order.cashlessState != com.example.data.model.CashlessEscrowState.UNPAID) {
+                    ReceiptRow(label = "Escrow State", value = order.cashlessState.label, highlight = true)
+                    if (order.otpVerifiedAtMs > 0L) {
+                        ReceiptRow(label = "Delivery OTP", value = "Verified (${dateFormat.format(Date(order.otpVerifiedAtMs))})", highlight = true)
+                    } else if (order.customerDeliveryOtpPlain.isNotBlank()) {
+                        ReceiptRow(label = "Delivery OTP", value = "Issued to Customer", highlight = false)
+                    }
+                    val partnerSplitNaira = order.partnerNetPayout.coerceAtLeast(0.0)
+                    val adminSplitNaira = (order.totalAmount - partnerSplitNaira).coerceAtLeast(0.0)
+                    if (order.totalAmount > 0.0) {
+                        ReceiptRow(
+                            label = "Escrow Split",
+                            value = "Admin ${nairaFormat.format(adminSplitNaira)} • Partner ${nairaFormat.format(partnerSplitNaira)}"
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))

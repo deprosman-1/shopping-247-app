@@ -110,15 +110,17 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
+import com.example.data.model.CashlessPaymentMode
 import com.example.data.model.Product
 import com.example.data.model.ReturnRefundRequest
 import com.example.data.model.ReturnRefundStatus
-import com.example.data.remote.PaystackOneTimeAccountResult
 import com.example.ui.components.CancelOrderConfirmDialog
+import com.example.ui.components.CustomerDeliveryOtpBanner
 import com.example.ui.components.CustomerPreOrdersList
+import com.example.ui.components.DoorstepCashlessPaymentSheet
 import com.example.ui.components.DualAxisScrollContainer
+import com.example.ui.components.OneHourInspectionCountdownCard
 import com.example.ui.components.OrderOneHourActionWindowCard
-import com.example.ui.components.OrderPodPaystackAccountCard
 import com.example.ui.components.OrderProgressStepper
 import com.example.ui.components.PreOrderRequestCard
 import com.example.ui.components.PreOrderRequestDialog
@@ -139,10 +141,10 @@ fun OrdersReceiptsScreen(
     val returnRequests by viewModel.returnRequests.collectAsState()
     val isWideDualAxisMode by viewModel.isWideDualAxisMode.collectAsState()
     val catalogProducts by viewModel.allProducts.collectAsState()
-    val podGeneratedAccounts by viewModel.podGeneratedAccounts.collectAsState()
     var showPreOrderDialog by remember { mutableStateOf(false) }
     var cancellingOrder by remember { mutableStateOf<Order?>(null) }
     var returningOrder by remember { mutableStateOf<Order?>(null) }
+    var activeDoorstepPortalSession by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var isExpandedReceiptView by rememberSaveable { mutableStateOf(false) }
     var receiptSearchQuery by rememberSaveable { mutableStateOf("") }
     var selectedStatusFilterName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -542,7 +544,7 @@ fun OrdersReceiptsScreen(
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
                                         text = if (orders.isEmpty()) {
-                                            "Your offline payment receipts will show here once confirmed."
+                                            "Your cashless Paystack orders and verified escrow receipts will show here once placed."
                                         } else {
                                             "Clear the search dropdown filter to view all ${orders.size} receipt(s)."
                                         },
@@ -602,13 +604,37 @@ fun OrdersReceiptsScreen(
                                     com.example.CustomerAccountDestination.RATINGS_AND_REVIEWS
                                 )
                             },
-                            onConfirmDeliveryEscrow = {
-                                viewModel.confirmOrderDeliveryAndReleaseEscrow(order.orderId) { _, msg ->
+                            onVerifyReleaseEarly = {
+                                viewModel.verifyProductAndReleaseEscrowEarly(order.orderId) { _, msg ->
                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
                             },
+                            onFreezeDisputeWithPhoto = { cat, reason, photoUri ->
+                                viewModel.freezeEscrowDisputeWithinOneHour(
+                                    orderId = order.orderId,
+                                    faultCategory = cat,
+                                    reason = reason,
+                                    photoUri = photoUri
+                                ) { _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            onGenerateDoorstepChannel = { mode ->
+                                viewModel.generateDoorstepPaystackPayment(order.orderId, mode) { _, _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            onCheckPaymentStatus = {
+                                if (order.paymentReference.isNotBlank()) {
+                                    viewModel.verifyPaystackPayment(order.paymentReference, order.orderId) { _, msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            onOpenPaystackUrl = { url, ref ->
+                                activeDoorstepPortalSession = Triple(order.orderId, url, ref)
+                            },
                             catalogProducts = catalogProducts,
-                            podAccount = podGeneratedAccounts[order.orderId],
                             onSubstituteOrder = { prod, note ->
                                 viewModel.substituteOrModifyOrderWithinOneHour(
                                     orderId = order.orderId,
@@ -625,11 +651,6 @@ fun OrdersReceiptsScreen(
                             },
                             onQuickCancelOrder = { reason ->
                                 viewModel.cancelCustomerOrder(order.orderId, reason) { _, msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                            onGeneratePodAccount = {
-                                viewModel.generatePaystackOneTimeAccountForOrder(order.orderId) { _, msg, _ ->
                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
                             }
@@ -672,6 +693,23 @@ fun OrdersReceiptsScreen(
                     }
                 )
             }
+            activeDoorstepPortalSession?.let { (ordId, portalUrl, portalRef) ->
+                PaystackPortalWebViewDialog(
+                    authUrl = portalUrl,
+                    reference = portalRef,
+                    onDismissReturnToCheckout = { activeDoorstepPortalSession = null },
+                    onCallbackDetectedAndVerify = { detectedRef ->
+                        activeDoorstepPortalSession = null
+                        viewModel.verifyPaystackPayment(detectedRef.ifBlank { portalRef }, ordId) { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    onOpenInBrowserFallback = { fallbackUrl ->
+                        activeDoorstepPortalSession = null
+                        com.example.util.WebPortalExporter.openExternalUrl(context, fallbackUrl)
+                    }
+                )
+            }
         }
     }
 }
@@ -687,13 +725,15 @@ private fun OrderReceiptCard(
     onCancelOrder: () -> Unit = {},
     onRequestReturn: () -> Unit = {},
     onRateOrder: () -> Unit = {},
-    onConfirmDeliveryEscrow: () -> Unit = {},
+    onVerifyReleaseEarly: () -> Unit = {},
+    onFreezeDisputeWithPhoto: (category: String, reason: String, photoUri: String) -> Unit = { _, _, _ -> },
+    onGenerateDoorstepChannel: (CashlessPaymentMode) -> Unit = {},
+    onCheckPaymentStatus: () -> Unit = {},
+    onOpenPaystackUrl: (String, String) -> Unit = { _, _ -> },
     catalogProducts: List<Product> = emptyList(),
-    podAccount: PaystackOneTimeAccountResult? = null,
     onSubstituteOrder: (Product, String) -> Unit = { _, _ -> },
     onEditOrderDetails: (String, String) -> Unit = { _, _ -> },
-    onQuickCancelOrder: (String) -> Unit = {},
-    onGeneratePodAccount: () -> Unit = {}
+    onQuickCancelOrder: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val parsedSlip = remember(order.itemsSummary, order.deliveryAddress) {
@@ -927,12 +967,21 @@ private fun OrderReceiptCard(
             )
             if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
                 Spacer(modifier = Modifier.height(10.dp))
-                OrderPodPaystackAccountCard(
+                DoorstepCashlessPaymentSheet(
                     order = order,
-                    generatedAccount = podAccount,
-                    onGenerateOneTimeAccount = onGeneratePodAccount
+                    onGenerateDoorstepChannel = onGenerateDoorstepChannel,
+                    onCheckPaymentStatus = onCheckPaymentStatus,
+                    onOpenPaystackUrl = onOpenPaystackUrl
                 )
             }
+            Spacer(modifier = Modifier.height(8.dp))
+            CustomerDeliveryOtpBanner(order = order)
+            Spacer(modifier = Modifier.height(8.dp))
+            OneHourInspectionCountdownCard(
+                order = order,
+                onVerifyReleaseEarly = onVerifyReleaseEarly,
+                onFreezeDisputeWithPhoto = onFreezeDisputeWithPhoto
+            )
             Spacer(modifier = Modifier.height(10.dp))
             OrderOneHourActionWindowCard(
                 order = order,
@@ -1012,18 +1061,7 @@ private fun OrderReceiptCard(
                         }
                     }
 
-                    if (order.escrowStatus == EscrowStatus.HELD && order.status != OrderStatus.CANCELLED) {
-                        Button(
-                            onClick = onConfirmDeliveryEscrow,
-                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("confirm_delivery_release_escrow_${order.orderId}")
-                        ) {
-                            Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Confirm Delivery & Release Escrow", fontSize = 11.sp, fontWeight = FontWeight.Black)
-                        }
-                    }
+
 
                     OutlinedButton(
                         onClick = onTrackOrder,

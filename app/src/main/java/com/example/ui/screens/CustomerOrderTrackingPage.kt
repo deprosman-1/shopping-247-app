@@ -57,7 +57,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +75,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.MainViewModel
 import com.example.OrderTrackingFilter
+import com.example.data.model.CashlessEscrowState
+import com.example.data.model.CashlessPaymentMode
 import com.example.data.model.CreditVerificationStatus
 import com.example.data.model.EscrowStatus
 import com.example.data.model.Order
@@ -84,8 +88,10 @@ import com.example.data.model.PickupStationPolicy
 import com.example.data.model.Product
 import com.example.data.remote.PaystackOneTimeAccountResult
 import com.example.ui.components.CustomerActivePickupBatchesSection
+import com.example.ui.components.CustomerDeliveryOtpBanner
+import com.example.ui.components.DoorstepCashlessPaymentSheet
+import com.example.ui.components.OneHourInspectionCountdownCard
 import com.example.ui.components.OrderOneHourActionWindowCard
-import com.example.ui.components.OrderPodPaystackAccountCard
 import com.example.ui.components.OrderProgressStepper
 import com.example.ui.components.PickupStationConditionsAndReturnPolicyCard
 import com.example.ui.theme.AccentGold
@@ -134,6 +140,8 @@ fun CustomerOrderTrackingPage(
         }
     }
 
+    var activeDoorstepPortalSession by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+
     CustomerOrderTrackingContent(
         trackingState = trackingState,
         scopedOrders = scopedOrders,
@@ -156,15 +164,43 @@ fun CustomerOrderTrackingPage(
         },
         onViewReceipt = { viewModel.showReceipt(it) },
         onBrowseStore = { viewModel.navigateToHome() },
-        onConfirmDeliveryEscrow = { orderId ->
-            viewModel.confirmOrderDeliveryAndReleaseEscrow(orderId) { _, msg ->
+        onVerifyReleaseEarly = { orderId ->
+            viewModel.verifyProductAndReleaseEscrowEarly(orderId) { _, msg ->
                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
+        },
+        onFreezeDisputeWithPhoto = { orderId, category, reason, photoUri ->
+            viewModel.freezeEscrowDisputeWithinOneHour(
+                orderId = orderId,
+                faultCategory = category,
+                reason = reason,
+                photoUri = photoUri
+            ) { _, msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        },
+        onGenerateDoorstepChannel = { orderId, mode ->
+            viewModel.generateDoorstepPaystackPayment(orderId, mode) { _, _, msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        },
+        onCheckPaymentStatus = { orderId, ref ->
+            if (ref.isNotBlank()) {
+                viewModel.verifyPaystackPayment(ref, orderId) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            } else {
+                viewModel.refreshSingleOrderTracking(orderId) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
+        onOpenPaystackUrl = { orderId, url, ref ->
+            activeDoorstepPortalSession = Triple(orderId, url, ref)
         },
         pickupBatches = scopedPickupBatches,
         pickupLateFeeNaira = pickupLateFeeNaira,
         catalogProducts = catalogProducts,
-        podGeneratedAccounts = podGeneratedAccounts,
         onSubstituteOrder = { orderId, product, note ->
             viewModel.substituteOrModifyOrderWithinOneHour(
                 orderId = orderId,
@@ -184,13 +220,26 @@ fun CustomerOrderTrackingPage(
                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
         },
-        onGeneratePodAccount = { orderId ->
-            viewModel.generatePaystackOneTimeAccountForOrder(orderId) { _, msg, _ ->
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-            }
-        },
         modifier = modifier
     )
+
+    activeDoorstepPortalSession?.let { (ordId, portalUrl, portalRef) ->
+        PaystackPortalWebViewDialog(
+            authUrl = portalUrl,
+            reference = portalRef,
+            onDismissReturnToCheckout = { activeDoorstepPortalSession = null },
+            onCallbackDetectedAndVerify = { detectedRef ->
+                activeDoorstepPortalSession = null
+                viewModel.verifyPaystackPayment(detectedRef.ifBlank { portalRef }, ordId) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            },
+            onOpenInBrowserFallback = { fallbackUrl ->
+                activeDoorstepPortalSession = null
+                com.example.util.WebPortalExporter.openExternalUrl(context, fallbackUrl)
+            }
+        )
+    }
 }
 
 @Composable
@@ -207,15 +256,17 @@ fun CustomerOrderTrackingContent(
     onViewReceipt: (Order) -> Unit,
     onBrowseStore: () -> Unit,
     modifier: Modifier = Modifier,
-    onConfirmDeliveryEscrow: (String) -> Unit = {},
+    onVerifyReleaseEarly: (String) -> Unit = {},
+    onFreezeDisputeWithPhoto: (orderId: String, category: String, reason: String, photoUri: String) -> Unit = { _, _, _, _ -> },
+    onGenerateDoorstepChannel: (orderId: String, mode: CashlessPaymentMode) -> Unit = { _, _ -> },
+    onCheckPaymentStatus: (orderId: String, reference: String) -> Unit = { _, _ -> },
+    onOpenPaystackUrl: (orderId: String, url: String, ref: String) -> Unit = { _, _, _ -> },
     pickupBatches: List<OrderPickupBatch> = emptyList(),
     pickupLateFeeNaira: Double = PickupStationPolicy.DEFAULT_LATE_PICKUP_FEE_NAIRA,
     catalogProducts: List<Product> = emptyList(),
-    podGeneratedAccounts: Map<String, PaystackOneTimeAccountResult> = emptyMap(),
     onSubstituteOrder: (orderId: String, product: Product, note: String) -> Unit = { _, _, _ -> },
     onEditOrderDetails: (orderId: String, address: String, note: String) -> Unit = { _, _, _ -> },
-    onCancelOrder: (orderId: String, reason: String) -> Unit = { _, _ -> },
-    onGeneratePodAccount: (orderId: String) -> Unit = {}
+    onCancelOrder: (orderId: String, reason: String) -> Unit = { _, _ -> }
 ) {
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
@@ -571,14 +622,18 @@ fun CustomerOrderTrackingContent(
                     nairaFormat = nairaFormat,
                     dateFormat = dateFormat,
                     catalogProducts = catalogProducts,
-                    podAccount = podGeneratedAccounts[order.orderId],
                     onRefreshOrder = { onRefreshOrder(order.orderId) },
                     onViewReceipt = { onViewReceipt(order) },
-                    onConfirmDeliveryEscrow = { onConfirmDeliveryEscrow(order.orderId) },
+                    onVerifyReleaseEarly = { onVerifyReleaseEarly(order.orderId) },
+                    onFreezeDisputeWithPhoto = { cat, reason, photoUri ->
+                        onFreezeDisputeWithPhoto(order.orderId, cat, reason, photoUri)
+                    },
+                    onGenerateDoorstepChannel = { mode -> onGenerateDoorstepChannel(order.orderId, mode) },
+                    onCheckPaymentStatus = { onCheckPaymentStatus(order.orderId, order.paymentReference) },
+                    onOpenPaystackUrl = { url, ref -> onOpenPaystackUrl(order.orderId, url, ref) },
                     onSubstituteOrder = { prod, note -> onSubstituteOrder(order.orderId, prod, note) },
                     onEditOrderDetails = { addr, note -> onEditOrderDetails(order.orderId, addr, note) },
-                    onCancelOrder = { reason -> onCancelOrder(order.orderId, reason) },
-                    onGeneratePodAccount = { onGeneratePodAccount(order.orderId) }
+                    onCancelOrder = { reason -> onCancelOrder(order.orderId, reason) }
                 )
             }
         }
@@ -626,14 +681,16 @@ private fun TrackedOrderDetailCard(
     nairaFormat: NumberFormat,
     dateFormat: SimpleDateFormat,
     catalogProducts: List<Product> = emptyList(),
-    podAccount: PaystackOneTimeAccountResult? = null,
     onRefreshOrder: () -> Unit,
     onViewReceipt: () -> Unit,
-    onConfirmDeliveryEscrow: () -> Unit = {},
+    onVerifyReleaseEarly: () -> Unit = {},
+    onFreezeDisputeWithPhoto: (category: String, reason: String, photoUri: String) -> Unit = { _, _, _ -> },
+    onGenerateDoorstepChannel: (CashlessPaymentMode) -> Unit = {},
+    onCheckPaymentStatus: () -> Unit = {},
+    onOpenPaystackUrl: (String, String) -> Unit = { _, _ -> },
     onSubstituteOrder: (Product, String) -> Unit = { _, _ -> },
     onEditOrderDetails: (String, String) -> Unit = { _, _ -> },
-    onCancelOrder: (String) -> Unit = {},
-    onGeneratePodAccount: () -> Unit = {}
+    onCancelOrder: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val statusColor = when (order.status) {
@@ -953,12 +1010,21 @@ private fun TrackedOrderDetailCard(
             }
 
             if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
-                OrderPodPaystackAccountCard(
+                DoorstepCashlessPaymentSheet(
                     order = order,
-                    generatedAccount = podAccount,
-                    onGenerateOneTimeAccount = onGeneratePodAccount
+                    onGenerateDoorstepChannel = onGenerateDoorstepChannel,
+                    onCheckPaymentStatus = onCheckPaymentStatus,
+                    onOpenPaystackUrl = onOpenPaystackUrl
                 )
             }
+
+            CustomerDeliveryOtpBanner(order = order)
+
+            OneHourInspectionCountdownCard(
+                order = order,
+                onVerifyReleaseEarly = onVerifyReleaseEarly,
+                onFreezeDisputeWithPhoto = onFreezeDisputeWithPhoto
+            )
 
             OrderOneHourActionWindowCard(
                 order = order,
@@ -997,22 +1063,6 @@ private fun TrackedOrderDetailCard(
                     Icon(Icons.Default.Receipt, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("View Receipt", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            if (order.escrowStatus == EscrowStatus.HELD && order.status != OrderStatus.CANCELLED) {
-                Button(
-                    onClick = onConfirmDeliveryEscrow,
-                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("tracking_confirm_delivery_release_escrow_${order.orderId}")
-                ) {
-                    Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Confirm Delivery & Release Escrow", fontSize = 12.sp, fontWeight = FontWeight.Black)
                 }
             }
         }

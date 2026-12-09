@@ -293,7 +293,7 @@ fun CustomerWalletPage(
                     )
                 }
                 Text(
-                    text = "All confirmed payments (Online Prepaid, Home POD, and Pickup Station) stay held in Shoppapp Escrow for 24 hours before release to Shoppapp's main account.",
+                    text = "All confirmed 100% cashless payments (Online Virtual Account, Card/USSD, Saved Card, and Doorstep Pay on Arrival) stay locked in Shoppapp Escrow for 1 hour after 4-digit OTP delivery handover before auto-release and split payout.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

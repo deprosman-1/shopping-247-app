@@ -373,32 +373,34 @@ enum class PaymentMethod(
     val subtitle: String,
     val isPaystackCompatibleOption: Boolean = true
 ) {
-    PAYSTACK("Paystack Checkout", "Paystack One-Time Account, Card, Bank Transfer, USSD & OPay"),
-    SAVED_CARD("Saved Card (1-Click)", "Paystack tokenized card checkout without re-entering card details"),
-    WALLET("Shoppapp Wallet Balance", "Pay seamlessly using refunded / internal wallet credit"),
-    OPAY("OPay (via Paystack 1-Time Acct)", "Pay via OPay using Paystack one-time account & exact total auto-pasted"),
-    @Deprecated("Removed: Moniepoint is not connected natively to Paystack; retained only for historical order decoding")
-    MONIEPOINT("Moniepoint MFB (Legacy)", "Legacy offline record", isPaystackCompatibleOption = false),
-    @Deprecated("Removed: PalmPay is not connected natively to Paystack; retained only for historical order decoding")
-    PALMPAY("PalmPay Wallet (Legacy)", "Legacy offline record", isPaystackCompatibleOption = false),
-    POS_TRANSFER("POS Terminal Transfer", "Offline POS card swipe or terminal slip transfer"),
-    CASH_ON_DELIVERY("Payment on Delivery / Pickup", "Send order now & pay at delivery or Pickup Station via Paystack one-time account (24h Escrow)")
+    PAYSTACK("Paystack One-Time Virtual Account", "30-min dynamic bank transfer • Auto-confirmed via Paystack Webhook", isPaystackCompatibleOption = true),
+    SAVED_CARD("Paystack Instant Card / USSD / Saved Card", "Tokenized Paystack inline checkout with 2FA/OTP authentication", isPaystackCompatibleOption = true),
+    WALLET("Shoppapp Wallet Balance", "Pay seamlessly using refunded / internal wallet credit", isPaystackCompatibleOption = true),
+    @Deprecated("Consolidated into Paystack One-Time Virtual Account / Card-USSD")
+    OPAY("Paystack One-Time Virtual Account", "Instant bank transfer settled digitally via Paystack", isPaystackCompatibleOption = true),
+    @Deprecated("Removed in 100% cashless system; retained only for historical order decoding")
+    MONIEPOINT("Legacy Transfer Record", "Historical order record", isPaystackCompatibleOption = false),
+    @Deprecated("Removed in 100% cashless system; retained only for historical order decoding")
+    PALMPAY("Legacy Transfer Record", "Historical order record", isPaystackCompatibleOption = false),
+    @Deprecated("Removed in 100% cashless system; retained only for historical order decoding")
+    POS_TRANSFER("Legacy POS Record", "Historical order record", isPaystackCompatibleOption = false),
+    CASH_ON_DELIVERY("Pay on Arrival (Cashless Doorstep)", "Zero cash — inspect sealed parcel & settle digitally at doorstep via Paystack 1-Time Account or QR/SMS Link (1-Hr Inspection Escrow)", isPaystackCompatibleOption = true)
 }
 
 enum class CreditVerificationStatus(val label: String) {
-    PENDING_CREDIT("Awaiting Shoppapp Account Credit Alert"),
-    PAYMENT_FAILED_UNCREDITED("ORDER & PAYMENT FAILED / DECLINED — Not Credited"),
-    CONFIRMED_CREDITED("ORDER & PAYMENT CONFIRMED — Account Credited"),
-    NETWORK_DELAYED_PENDING("Network Delayed — Eligible for 1-Hr Cure to Escrow")
+    PENDING_CREDIT("Awaiting Paystack Webhook Confirmation"),
+    PAYMENT_FAILED_UNCREDITED("PAYMENT FAILED / DECLINED — Not Credited"),
+    CONFIRMED_CREDITED("PAYMENT CONFIRMED — Locked in Escrow"),
+    NETWORK_DELAYED_PENDING("Awaiting Paystack Webhook Settlement")
 }
 
 enum class OrderStatus(val label: String) {
-    PENDING_VERIFICATION("Awaiting Admin Confirmation"),
-    CONFIRMED("ORDER CONFIRMED & PROCESSING"),
-    VERIFIED("ORDER CONFIRMED & PROCESSING"),
-    OUT_FOR_DELIVERY("Out for Delivery"),
-    DELIVERED("Delivered Successfully"),
-    CANCELLED("Cancelled")
+    PENDING_VERIFICATION("Awaiting Digital Payment"),
+    CONFIRMED("LOCKED IN ESCROW • PROCESSING"),
+    VERIFIED("LOCKED IN ESCROW • READY FOR DISPATCH"),
+    OUT_FOR_DELIVERY("Out for Delivery (4-Digit OTP Required)"),
+    DELIVERED("Delivered • 1-Hr Inspection Window"),
+    CANCELLED("Cancelled / Refunded")
 }
 
 @Immutable
@@ -418,14 +420,14 @@ data class Order(
     val deliveryAddress: String,
     val itemsSummary: String,
     val totalAmount: Double,
-    val profit: Double = totalAmount * 0.15, // Estimated 15% profit margin
+    val profit: Double = totalAmount * 0.15,
     val paymentMethod: PaymentMethod,
     val paymentAccount: String,
     val paymentReference: String,
     val senderName: String,
     val status: OrderStatus = OrderStatus.PENDING_VERIFICATION,
     val createdAt: Long = System.currentTimeMillis(),
-    val verificationNote: String = "Awaiting admin confirmation",
+    val verificationNote: String = "Awaiting digital Paystack payment confirmation",
     val receiptImageUrl: String = "",
     val statusUpdates: List<StatusUpdate> = emptyList(),
     val dispatchRiderWhatsapp: String = "",
@@ -440,7 +442,25 @@ data class Order(
     val escrowReleaseAt: Long = 0L,
     val buyerConfirmedDeliveryAt: Long = 0L,
     val walletAmountUsed: Double = 0.0,
-    val savedCardLast4: String = ""
+    val savedCardLast4: String = "",
+    val cashlessState: CashlessEscrowState = CashlessEscrowState.UNPAID,
+    val cashlessPaymentMode: CashlessPaymentMode = CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT,
+    val virtualAccountNumber: String = "",
+    val virtualBankName: String = "",
+    val virtualAccountName: String = "",
+    val virtualAccountExpiresAtMs: Long = 0L,
+    val doorstepQrPayload: String = "",
+    val doorstepPaymentUrl: String = "",
+    val deliveryOtpHash: String = "",
+    val customerDeliveryOtpPlain: String = "",
+    val deliveredAtMs: Long = 0L,
+    val escrowExpiresAtMs: Long = 0L,
+    val otpVerifiedAtMs: Long = 0L,
+    val otpGpsCoords: String = "",
+    val disputeFlag: Boolean = false,
+    val disputeCategory: String = "",
+    val disputeReason: String = "",
+    val disputePhotoUri: String = ""
 )
 
 data class SupabaseConfig(
@@ -456,10 +476,10 @@ enum class PaystackPaymentChannelMode(
     val summary: String
 ) {
     ALL_CHANNELS(
-        label = "All Paystack Channels (Card • OPay/Bank • Transfer • USSD)",
+        label = "All Paystack Channels (1-Time Account • Card • USSD • QR)",
         shortTitle = "All Paystack Modes",
-        channels = listOf("card", "bank", "bank_transfer", "ussd", "qr", "payattitude"),
-        summary = "Debit/Credit Cards (Mastercard, Verve, Visa), Pay with OPay / Bank, Transfer, USSD & QR"
+        channels = listOf("card", "bank", "bank_transfer", "ussd", "qr"),
+        summary = "30-min One-Time Virtual Account, Card (Visa/MC/Verve), USSD & Doorstep QR"
     ),
     CARD_ONLY(
         label = "Debit / Credit Card via Paystack",
@@ -468,16 +488,16 @@ enum class PaystackPaymentChannelMode(
         summary = "Direct Mastercard, Verve & Visa payment secured by Paystack 3D-Secure"
     ),
     CARD_AND_TRANSFER(
-        label = "Card + Bank / OPay + Transfer",
-        shortTitle = "Card + Transfer/OPay",
-        channels = listOf("card", "bank_transfer", "bank"),
-        summary = "Debit/Credit Cards (Mastercard, Verve, Visa), Bank Transfer and OPay / Bank"
+        label = "Card + One-Time Virtual Account + USSD",
+        shortTitle = "Card + 1-Time Account",
+        channels = listOf("card", "bank_transfer", "bank", "ussd"),
+        summary = "Debit/Credit Cards, 30-min Virtual Account Transfer and USSD"
     )
 }
 
 data class StoreProfileConfig(
     val storeName: String = "Shoppapp",
-    val tagline: String = "Shopping with ease and comfort",
+    val tagline: String = "100% Cashless Escrow-Protected Shopping",
     val phoneNumber: String = "",
     val secondaryPhoneNumber: String = "",
     val whatsappNumber: String = "",
@@ -506,7 +526,10 @@ data class StoreProfileConfig(
     val paystackEdgeFunctionBaseUrl: String = "",
     val paystackCardPaymentEnabled: Boolean = true,
     val paystackAcceptedCardBrands: String = "Mastercard, Verve, Visa",
-    val paystackPreferredChannels: String = "card,bank,bank_transfer,ussd,qr,payattitude",
+    val paystackPreferredChannels: String = "card,bank,bank_transfer,ussd,qr",
+    val payOnArrivalMinNaira: Double = 2000.0,
+    val payOnArrivalMaxNaira: Double = 200000.0,
+    val payOnArrivalEligibleZones: String = "Lagos,Abuja,Rivers,Ogun,Oyo,Kano,Enugu,Pickup Station",
     val updatedAt: Long = 0L
 )
 

@@ -3346,6 +3346,9 @@ class SupabaseSyncService(
             put("paystack_card_payment_enabled", profile.paystackCardPaymentEnabled)
             put("paystack_accepted_card_brands", profile.paystackAcceptedCardBrands)
             put("paystack_preferred_channels", profile.paystackPreferredChannels)
+            put("pay_on_arrival_min_naira", profile.payOnArrivalMinNaira)
+            put("pay_on_arrival_max_naira", profile.payOnArrivalMaxNaira)
+            put("pay_on_arrival_eligible_zones", profile.payOnArrivalEligibleZones)
             put("updated_at", profile.updatedAt)
         } else {
             put("id", "odiya_main")
@@ -3380,6 +3383,9 @@ class SupabaseSyncService(
             put("paystackCardPaymentEnabled", profile.paystackCardPaymentEnabled)
             put("paystackAcceptedCardBrands", profile.paystackAcceptedCardBrands)
             put("paystackPreferredChannels", profile.paystackPreferredChannels)
+            put("payOnArrivalMinNaira", profile.payOnArrivalMinNaira)
+            put("payOnArrivalMaxNaira", profile.payOnArrivalMaxNaira)
+            put("payOnArrivalEligibleZones", profile.payOnArrivalEligibleZones)
             put("updatedAt", profile.updatedAt)
         }
     }
@@ -3443,6 +3449,19 @@ class SupabaseSyncService(
                 "paystack_preferred_channels",
                 "paystackPreferredChannels",
                 fallback.paystackPreferredChannels.ifBlank { "card,bank,bank_transfer,ussd,qr,payattitude" }
+            ),
+            payOnArrivalMinNaira = obj.optDouble(
+                if (isSnakeCase) "pay_on_arrival_min_naira" else "payOnArrivalMinNaira",
+                fallback.payOnArrivalMinNaira
+            ).takeIf { !it.isNaN() && it >= 0.0 } ?: fallback.payOnArrivalMinNaira,
+            payOnArrivalMaxNaira = obj.optDouble(
+                if (isSnakeCase) "pay_on_arrival_max_naira" else "payOnArrivalMaxNaira",
+                fallback.payOnArrivalMaxNaira
+            ).takeIf { !it.isNaN() && it > 0.0 } ?: fallback.payOnArrivalMaxNaira,
+            payOnArrivalEligibleZones = str(
+                "pay_on_arrival_eligible_zones",
+                "payOnArrivalEligibleZones",
+                fallback.payOnArrivalEligibleZones
             ),
             updatedAt = obj.optLong(if (isSnakeCase) "updated_at" else "updatedAt", 0L)
         )
@@ -4309,6 +4328,220 @@ class SupabaseSyncService(
                 client.newCall(txReq).execute().close()
             }
             Result.success(true)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchCashlessEscrowTransactionsFromCloud(): Result<List<com.example.data.model.EscrowLedgerEntry>> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/escrow_transactions?select=*&order=created_at.desc&limit=250")
+                .addSupabaseAuthHeaders()
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string()?.trim().orEmpty()
+                if (!resp.isSuccessful || !body.startsWith("[")) {
+                    return@withContext Result.success(emptyList())
+                }
+                val arr = JSONArray(body)
+                val list = (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val orderId = o.optString("order_id", "").trim()
+                    if (orderId.isBlank()) return@mapNotNull null
+                    val state = com.example.data.model.CashlessEscrowState.fromDb(o.optString("escrow_status", "unpaid"))
+                    val mappedStatus = when (state) {
+                        com.example.data.model.CashlessEscrowState.UNPAID -> com.example.data.model.EscrowStatus.NONE
+                        com.example.data.model.CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY -> com.example.data.model.EscrowStatus.HELD
+                        com.example.data.model.CashlessEscrowState.IN_ESCROW_1HR_INSPECTION -> com.example.data.model.EscrowStatus.DELIVERY_CONFIRMED
+                        com.example.data.model.CashlessEscrowState.RELEASED -> com.example.data.model.EscrowStatus.RELEASED
+                        com.example.data.model.CashlessEscrowState.DISPUTED_HOLD -> com.example.data.model.EscrowStatus.DISPUTED
+                        com.example.data.model.CashlessEscrowState.REFUNDED -> com.example.data.model.EscrowStatus.REFUNDED
+                    }
+                    fun parseIsoMs(rawIso: String?): Long {
+                        val s = rawIso?.trim().orEmpty()
+                        if (s.isBlank() || s == "null") return 0L
+                        return runCatching { java.time.Instant.parse(s).toEpochMilli() }.getOrDefault(0L)
+                    }
+                    val amountNaira = o.optLong("amount_kobo", 0L) / 100.0
+                    val adminNaira = o.optLong("admin_split_kobo", 0L) / 100.0
+                    val partnerNaira = o.optLong("partner_split_kobo", 0L) / 100.0
+                    com.example.data.model.EscrowLedgerEntry(
+                        id = o.optString("id", "ESCTX-$orderId"),
+                        orderId = orderId,
+                        customerId = o.optString("customer_id", ""),
+                        customerPhone = o.optString("customer_phone", ""),
+                        partnerId = o.optString("partner_id", ""),
+                        partnerName = o.optString("partner_name", ""),
+                        grossAmount = amountNaira,
+                        platformFeeAmount = adminNaira,
+                        vendorPayoutAmount = partnerNaira,
+                        paymentReference = o.optString("paystack_reference", ""),
+                        paymentMode = o.optString("payment_mode", "ONLINE_ONE_TIME_ACCOUNT"),
+                        cashlessState = state,
+                        status = mappedStatus,
+                        heldAt = parseIsoMs(o.optString("created_at")).takeIf { it > 0L } ?: System.currentTimeMillis(),
+                        deliveredAt = parseIsoMs(o.optString("delivered_at")),
+                        otpVerifiedAt = parseIsoMs(o.optString("otp_verified_at")),
+                        otpGpsCoords = o.optString("otp_gps_coords", ""),
+                        releaseAfterAt = parseIsoMs(o.optString("escrow_expires_at")),
+                        releasedAt = parseIsoMs(o.optString("released_at")),
+                        refundedAt = parseIsoMs(o.optString("refunded_at")),
+                        disputeFlag = o.optBoolean("dispute_flag", false),
+                        disputeCategory = o.optString("dispute_category", ""),
+                        disputePhotoUri = o.optString("dispute_photo_url", ""),
+                        note = o.optString("note", "")
+                    )
+                }
+                Result.success(list)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchPartnerSubaccountsFromCloud(): Result<List<com.example.data.model.PartnerSubaccountRule>> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/partner_subaccounts?select=*&order=business_name.asc&limit=150")
+                .addSupabaseAuthHeaders()
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string()?.trim().orEmpty()
+                if (!resp.isSuccessful || !body.startsWith("[")) return@withContext Result.success(emptyList())
+                val arr = JSONArray(body)
+                val list = (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val pid = o.optString("partner_id", "").trim()
+                    if (pid.isBlank()) return@mapNotNull null
+                    com.example.data.model.PartnerSubaccountRule(
+                        partnerId = pid,
+                        businessName = o.optString("business_name", pid),
+                        subaccountCode = o.optString("subaccount_code", ""),
+                        recipientCode = o.optString("recipient_code", ""),
+                        bankName = o.optString("bank_name", ""),
+                        bankCode = o.optString("bank_code", ""),
+                        accountNumber = o.optString("account_number", ""),
+                        splitType = o.optString("split_type", "percentage"),
+                        splitValue = o.optDouble("split_value", 85.0),
+                        adminFeePercent = o.optDouble("admin_fee_percent", 15.0),
+                        isActive = o.optBoolean("is_active", true)
+                    )
+                }
+                Result.success(list)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertPartnerSubaccountToCloud(rule: com.example.data.model.PartnerSubaccountRule): Result<Boolean> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val payload = JSONObject().apply {
+                put("partner_id", rule.partnerId)
+                put("business_name", rule.businessName)
+                put("subaccount_code", rule.subaccountCode)
+                put("recipient_code", rule.recipientCode)
+                put("bank_name", rule.bankName)
+                put("bank_code", rule.bankCode)
+                put("account_number", rule.accountNumber)
+                put("split_type", rule.splitType)
+                put("split_value", rule.splitValue)
+                put("admin_fee_percent", rule.adminFeePercent)
+                put("is_active", rule.isActive)
+            }
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/partner_subaccounts?on_conflict=partner_id")
+                .addSupabaseAuthHeaders()
+                .header("Content-Type", "application/json")
+                .header("Prefer", "resolution=merge-duplicates,return=minimal")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp -> Result.success(resp.isSuccessful) }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchEscrowPayoutsFromCloud(): Result<List<com.example.data.model.EscrowPayoutRecord>> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/escrow_payouts?select=*&order=created_at.desc&limit=250")
+                .addSupabaseAuthHeaders()
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string()?.trim().orEmpty()
+                if (!resp.isSuccessful || !body.startsWith("[")) return@withContext Result.success(emptyList())
+                val arr = JSONArray(body)
+                val list = (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val id = o.optString("id", "").trim()
+                    if (id.isBlank()) return@mapNotNull null
+                    com.example.data.model.EscrowPayoutRecord(
+                        id = id,
+                        payoutKey = o.optString("payout_key", id),
+                        orderId = o.optString("order_id", ""),
+                        recipientType = o.optString("recipient_type", "ADMIN"),
+                        partnerId = o.optString("partner_id", ""),
+                        recipientCode = o.optString("recipient_code", ""),
+                        subaccountCode = o.optString("subaccount_code", ""),
+                        amountNaira = o.optLong("amount_kobo", 0L) / 100.0,
+                        paystackTransferRef = o.optString("paystack_transfer_ref", ""),
+                        status = o.optString("status", "success"),
+                        triggerSource = o.optString("trigger_source", "cron")
+                    )
+                }
+                Result.success(list)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchAuditLogsFromCloud(): Result<List<com.example.data.model.EscrowAuditLogEntry>> = withContext(Dispatchers.IO) {
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/audit_logs?select=*&order=created_at.desc&limit=150")
+                .addSupabaseAuthHeaders()
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string()?.trim().orEmpty()
+                if (!resp.isSuccessful || !body.startsWith("[")) return@withContext Result.success(emptyList())
+                val arr = JSONArray(body)
+                val list = (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val id = o.optString("id", "").trim()
+                    if (id.isBlank()) return@mapNotNull null
+                    com.example.data.model.EscrowAuditLogEntry(
+                        id = id,
+                        orderId = o.optString("order_id", ""),
+                        actorRole = o.optString("actor_role", "SYSTEM"),
+                        actorId = o.optString("actor_id", ""),
+                        action = o.optString("action", ""),
+                        summary = o.optJSONObject("details_json")?.toString().orEmpty()
+                    )
+                }
+                Result.success(list)
+            }
         } catch (e: Exception) {
             Result.failure(e)
         }

@@ -140,9 +140,9 @@ class OrderAndPartnerEnhancementsTest {
     }
 
     @Test
-    fun paymentOnDelivery_hasNoCashCopyAndDisplaysPaystackOneTimeAccountCard() {
-        assertFalse(PaymentMethod.CASH_ON_DELIVERY.title.contains("cash", ignoreCase = true))
-        assertFalse(PaymentMethod.CASH_ON_DELIVERY.subtitle.contains("cash", ignoreCase = true))
+    fun paymentOnDelivery_isZeroCashAndDisplaysPaystackOneTimeAccountCard() {
+        assertTrue(PaymentMethod.CASH_ON_DELIVERY.title.contains("Cashless", ignoreCase = true))
+        assertTrue(PaymentMethod.CASH_ON_DELIVERY.subtitle.contains("Zero cash", ignoreCase = true))
         assertTrue(PaymentMethod.CASH_ON_DELIVERY.subtitle.contains("Paystack", ignoreCase = true))
 
         val podOrder = Order(
@@ -313,7 +313,7 @@ class OrderAndPartnerEnhancementsTest {
     }
 
     @Test
-    fun podOrder_applies24HourEscrowOnConfirmation_andDisplaysTimer() = runBlocking {
+    fun podOrder_appliesOneHourEscrowOnConfirmation_andDisplaysTimer() = runBlocking {
         val podItem = Product(
             id = "prod-pod-escrow-1",
             title = "Smart Blender Pro",
@@ -365,21 +365,21 @@ class OrderAndPartnerEnhancementsTest {
         }
         assertTrue(riderConfirmed)
 
-        val twentyFourHoursMs = 24L * 60L * 60L * 1000L
+        val oneHourMs = MainViewModel.ONE_HOUR_INSPECTION_ESCROW_MS
         val afterConfirmOrder = viewModel.allOrders.value.first { it.orderId == podOrderId }
         val heldEntry = viewModel.escrowLedger.value.first { it.orderId == podOrderId }
         assertEquals(EscrowStatus.HELD, afterConfirmOrder.escrowStatus)
         assertEquals(EscrowStatus.HELD, heldEntry.status)
         assertTrue(
-            "POD Escrow hold must be 24 hours",
-            heldEntry.releaseAfterAt in (confirmStartMs + twentyFourHoursMs - 10_000L)..(System.currentTimeMillis() + twentyFourHoursMs + 10_000L)
+            "POD Escrow hold must be 1 hour",
+            heldEntry.releaseAfterAt in (confirmStartMs + oneHourMs - 10_000L)..(System.currentTimeMillis() + oneHourMs + 10_000L)
         )
         assertTrue(
-            heldEntry.note.contains("24 hours", ignoreCase = true) ||
-                heldEntry.note.contains("24-Hr", ignoreCase = true)
+            heldEntry.note.contains("1-Hour", ignoreCase = true) ||
+                heldEntry.note.contains("1 hour", ignoreCase = true)
         )
 
-        // At +23h59m, Escrow must stay HELD for the full 24-hour protection window
+        // At +59m, Escrow must stay HELD for the full 1-hour inspection window
         viewModel.processExpiredEscrowReleasesLocalAndCloud(nowMillis = heldEntry.releaseAfterAt - 60_000L)
         repeat(8) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -387,7 +387,7 @@ class OrderAndPartnerEnhancementsTest {
         }
         assertEquals(EscrowStatus.HELD, viewModel.escrowLedger.value.first { it.orderId == podOrderId }.status)
 
-        // Verify live 24-Hr POD Escrow countdown renders on OrderPodPaystackAccountCard
+        // Verify live 1-Hour Inspection Escrow countdown renders on OrderPodPaystackAccountCard
         composeRule.setContent {
             MyApplicationTheme(darkTheme = false) {
                 OrderPodPaystackAccountCard(
@@ -400,7 +400,7 @@ class OrderAndPartnerEnhancementsTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pod_inspection_escrow_timer_$podOrderId").assertExists()
 
-        // After 24 hours passes, POD Escrow auto-releases cleanly to Shoppapp main account
+        // After 1 hour passes, POD Escrow auto-releases cleanly to Shoppapp & Partner split accounts
         viewModel.processExpiredEscrowReleasesLocalAndCloud(nowMillis = heldEntry.releaseAfterAt + 1_000L)
         repeat(10) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()

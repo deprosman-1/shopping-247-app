@@ -105,7 +105,7 @@ fun HelpSupportScreen(
         listOf(
             FaqEntry(
                 "How do I pay and confirm my order?",
-                "At Checkout, choose Online Prepaid (Paystack One-Time Account, Debit/Credit Card, USSD, or OPay) or Payment on Delivery / Pickup Station. Clicking 'Pay Now' generates a unified Paystack one-time account number and copies it with your exact Naira total to paste seamlessly into your merchant/bank portal, attaching your receipt to Send Order & Payment Receipt. Once Paystack and Supabase confirm credit, you receive 'ORDER & PAYMENT CONFIRMED'. Unconfirmed transfers remain 'Failed or Declined' unless recovered by network within 1 hour."
+                "Shoppapp is 100% cashless with zero manual receipt uploads. At Checkout, choose Mode A: Pay Now (Paystack 30-min One-Time Virtual Account, Instant Card/USSD, Saved Card, or Wallet) or Mode B: Pay on Arrival (eligible ₦2,000–₦200,000 zones settled at the doorstep via Paystack One-Time Virtual Account or QR/SMS Link). Paystack Webhooks verify every payment automatically and issue your 4-digit Delivery OTP."
             ),
             FaqEntry(
                 "How do I track, modify, or cancel my order?",
@@ -113,7 +113,7 @@ fun HelpSupportScreen(
             ),
             FaqEntry(
                 "What is the Return & Refund policy?",
-                "All confirmed payments (Online Prepaid, Home Delivery POD, and Shoppapp Pickup Station) are protected in Shoppapp Escrow for 24 hours after confirmation/delivery before release to Shoppapp's main account, while eligible items may also be submitted for return/refund within 24 hours of delivery. Open Orders -> Request Return/Refund, select your reason, and attach photo proof via the Android Photo Picker."
+                "After your 4-digit Delivery OTP confirms handover, funds stay locked in Escrow for a 1-hour inspection window (59:59 → 00:00). You can confirm satisfaction early to release split payouts, or tap 'Issue Found — Request Return & Refund' with fault category + photo evidence while the 1-hour countdown runs to freeze escrow for a Paystack refund."
             ),
             FaqEntry(
                 "How do Loyalty Points & Referral Credits work?",

@@ -79,6 +79,7 @@ data class PartnerOrganization(
     val totalAutoPartnerNetDeposited: Double = 0.0,
     val totalAccruedOfflinePenalty: Double = 0.0,
     val paystackSubaccountCode: String = "",
+    val paystackRecipientCode: String = "",
     val paystackBankCode: String = "",
     val paystackAccountNumber: String = "",
     val paystackAccountName: String = "",

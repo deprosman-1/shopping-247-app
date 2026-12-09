@@ -542,7 +542,7 @@ fun OrderPodPaystackAccountCard(
                     color = (if (order.isCreditAlertConfirmed) SuccessGreen else AccentGold).copy(alpha = 0.18f)
                 ) {
                     Text(
-                        text = if (order.isCreditAlertConfirmed) "RIDER CONFIRMED ✓" else "AWAITING RIDER CONFIRMATION",
+                        text = if (order.isCreditAlertConfirmed) "WEBHOOK PAID ✓" else "AWAITING DOORSTEP PAYSTACK PAYMENT",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Black,
                         color = if (order.isCreditAlertConfirmed) SuccessGreen else Color(0xFFB45309),
@@ -589,7 +589,7 @@ fun OrderPodPaystackAccountCard(
                                         accountNumber = cleanAcct,
                                         plainAmount = String.format(Locale.US, "%.2f", order.totalAmount)
                                     )
-                                    Toast.makeText(context, "Copied $cleanAcct ($resolvedBank — select 'To Bank' in OPay)", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "Copied $cleanAcct ($resolvedBank — select 'To Bank' in your bank app)", Toast.LENGTH_SHORT).show()
                                 } else {
                                     Toast.makeText(context, "Tap Generate Paystack 1-Time Acct first for a valid 10-digit account.", Toast.LENGTH_SHORT).show()
                                 }
@@ -609,12 +609,12 @@ fun OrderPodPaystackAccountCard(
                 Text(
                     text = if (order.isCreditAlertConfirmed) {
                         if (order.escrowStatus == EscrowStatus.HELD && inspectionRemainingMs > 0L) {
-                            "24-Hr POD Escrow Active ($inspectionFormatted left) — inspect & test at home and confirm delivery or file return before release to Shoppapp main account."
+                            "1-Hour Inspection Escrow Active ($inspectionFormatted left) — inspect & test at home and confirm or dispute before automatic split release."
                         } else {
-                            "Dispatch rider confirmed Paystack one-time transfer payment. 24-hour POD inspection Escrow protection applied."
+                            "Paystack webhook settled doorstep payment. Enter your 4-digit Delivery OTP with the rider to start the 1-hour product inspection hold."
                         }
                     } else {
-                        "Transfer exact total to the Paystack one-time account sent to your App Inbox. Once the rider confirms payment, funds stay in 24-hour Shoppapp Escrow before release."
+                        "100% Cashless Doorstep Payment: Transfer exact total to this 1-Time Paystack Account or scan the Doorstep QR / SMS link. Paystack webhook unlocks rider handover."
                     },
                     fontSize = 10.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -639,7 +639,7 @@ fun OrderPodPaystackAccountCard(
                             Icon(Icons.Default.Schedule, contentDescription = null, tint = Color(0xFFB45309), modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "24-Hr POD Escrow Hold",
+                                text = "1-Hour Inspection Escrow",
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Black,
                                 color = Color(0xFFB45309)

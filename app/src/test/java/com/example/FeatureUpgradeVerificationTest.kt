@@ -1121,23 +1121,12 @@ class FeatureUpgradeVerificationTest {
     }
 
     @Test
-    fun uiSmoke_checkoutAutoPastesMerchantReceiptIntoUploadBoxAndShowsReadyState() {
+    fun uiSmoke_checkoutDisplaysCashlessSummaryCardWithoutManualReceiptUploadBoxes() {
         runBlocking {
             val sampleProduct = viewModel.allProducts.value.first()
             viewModel.addToCart(sampleProduct) { _, _ -> }
+            viewModel.saveCustomerDeliveryInfo("Amina Yusuf", "08011223344", "10 Ikeja GRA, Lagos")
             pumpLooper(4)
-            viewModel.handleIncomingSharedReceipt(
-                context = app,
-                streamUris = emptyList(),
-                mimeTypeHint = "text/plain",
-                sharedText = "Moniepoint Transfer Successful\nAmount: ₦25,000\nPaid By: Amina Yusuf\nSession ID: MONIE-44556677",
-                sharedSubject = "Moniepoint Receipt"
-            ) {}
-            repeat(15) {
-                if (viewModel.pendingSharedReceipt.value != null) return@repeat
-                pumpLooper(4)
-            }
-            assertNotNull(viewModel.pendingSharedReceipt.value)
         }
 
         composeRule.setContent {
@@ -1147,17 +1136,19 @@ class FeatureUpgradeVerificationTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("checkout_upload_receipt_box")
+        composeRule.onNodeWithText("Proceed with Delivery", substring = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("checkout_cashless_summary_card")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("Merchant Payment Receipt Automatically Pasted", substring = true)
+        composeRule.onNodeWithText("NO MANUAL RECEIPT UPLOAD REQUIRED", substring = true)
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("receipt_sender_name_input")
-            .performScrollTo()
-            .assertTextContains("Amina Yusuf", substring = true)
-        composeRule.onNodeWithTag("receipt_reference_input")
-            .performScrollTo()
-            .assertTextContains("MONIE-44556677", substring = true)
+        composeRule.onNodeWithTag("checkout_upload_receipt_box").assertDoesNotExist()
+        composeRule.onNodeWithTag("receipt_sender_name_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("receipt_reference_input").assertDoesNotExist()
         composeRule.onNodeWithTag("send_orders_and_receipt_button")
             .performScrollTo()
             .assertIsDisplayed()
@@ -1358,41 +1349,21 @@ class FeatureUpgradeVerificationTest {
             .performClick()
         composeRule.waitForIdle()
 
-        // Verify clipboard hint message & single-click dual copy on BankTransferDetailsBox
-        composeRule.onNodeWithTag("bank_box_clipboard_paste_hint")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .assertTextContains("Tap to paste shoppapp account number and total amount", substring = true)
+        composeRule.onNodeWithTag("checkout_mode_a_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_a_virtual_account").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_a_card_ussd").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_b_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_cashless_summary_card").performScrollTo().assertIsDisplayed()
 
-        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        val recordedClips = mutableListOf<String>()
-        val clipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
-            cm.primaryClip?.getItemAt(0)?.text?.toString()?.let { recordedClips.add(it) }
-        }
-        cm.addPrimaryClipChangedListener(clipListener)
-        composeRule.onNodeWithTag("bank_box_clipboard_paste_hint").performClick()
-        composeRule.waitForIdle()
-        cm.removePrimaryClipChangedListener(clipListener)
+        // Zero manual transfer receipt upload controls
+        composeRule.onNodeWithTag("upload_receipt_picker_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("upload_receipt_pdf_button").assertDoesNotExist()
 
-        assertTrue(recordedClips.size >= 2)
-        assertTrue(recordedClips.any { it.contains(".") })
-        assertEquals("9630123456", cm.primaryClip?.getItemAt(0)?.text?.toString())
-
-        // Select POS Terminal Transfer -> optional receipt badge displayed, gallery & inbox options available, submits without blocking dialog
-        composeRule.onNodeWithText("POS Terminal Transfer", substring = true)
+        // Select Mode B Doorstep One-Time Virtual Account (Tunde Ade is in Lagos & cart qualifies)
+        composeRule.onNodeWithTag("checkout_mode_b_virtual_account")
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("pos_optional_receipt_badge")
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeRule.onNodeWithTag("upload_receipt_picker_button")
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeRule.onNodeWithTag("upload_receipt_pdf_button")
-            .performScrollTo()
-            .assertIsDisplayed()
 
         composeRule.onNodeWithTag("send_orders_and_receipt_button")
             .performScrollTo()
@@ -1401,7 +1372,11 @@ class FeatureUpgradeVerificationTest {
         runBlocking { pumpLooper(8) }
 
         composeRule.onNodeWithText("ORDER DECLINED").assertDoesNotExist()
-        assertTrue(viewModel.allOrders.value.any { it.paymentMethod == PaymentMethod.POS_TRANSFER && it.customerName == "Tunde Ade" })
+        assertTrue(viewModel.allOrders.value.any {
+            it.paymentMethod == PaymentMethod.CASH_ON_DELIVERY &&
+                it.cashlessPaymentMode == com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT &&
+                it.customerName == "Tunde Ade"
+        })
     }
 
     @Test
@@ -1719,7 +1694,7 @@ class FeatureUpgradeVerificationTest {
     }
 
     @Test
-    fun merchantPortal_sendReceiptAsPdfAndWordButtons_autoUploadToCheckoutReceiptBox() {
+    fun cashlessCheckout_modeSwitchingAndEligibilityBannerWorkWithZeroReceiptDialogs() {
         runBlocking {
             val sampleProduct = viewModel.allProducts.value.first()
             viewModel.addToCart(sampleProduct) { _, _ -> }
@@ -1739,68 +1714,30 @@ class FeatureUpgradeVerificationTest {
             .performClick()
         composeRule.waitForIdle()
 
-        // Open OPay Merchant Portal and click "Send Receipt as PDF"
-        composeRule.onNodeWithTag("direct_portal_opay_button")
-            .performScrollTo()
-            .performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("direct_portal_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("merchant_portal_send_pdf_receipt_button")
-            .performScrollTo()
-            .performClick()
-        composeRule.waitForIdle()
-
-        runBlocking {
-            repeat(35) {
-                if (viewModel.pendingSharedReceipt.value?.sourceAppLabel == "${PaymentMethod.OPAY.title} (PDF)") return@repeat
-                pumpLooper(4)
-            }
-        }
-        composeRule.waitForIdle()
-
-        val latestToast = org.robolectric.shadows.ShadowToast.getTextOfLatestToast()
-        assertEquals(
-            "Expected ${PaymentMethod.OPAY.title} (PDF) pending receipt (latestToast=$latestToast)",
-            "${PaymentMethod.OPAY.title} (PDF)",
-            viewModel.pendingSharedReceipt.value?.sourceAppLabel
-        )
-        assertTrue(viewModel.pendingSharedReceipt.value?.receiptUri?.startsWith("file://") == true)
         composeRule.onNodeWithTag("direct_portal_dialog").assertDoesNotExist()
-        composeRule.onNodeWithTag("checkout_upload_receipt_box")
+        composeRule.onNodeWithTag("checkout_upload_receipt_box").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("checkout_mode_a_card_ussd")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("paystack_save_card_switch")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("Merchant Payment Receipt Automatically Pasted", substring = true)
-            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
 
-        // Re-open OPay Merchant Portal and click "Send Receipt as Word"
-        composeRule.onNodeWithTag("direct_portal_opay_button")
+        composeRule.onNodeWithTag("pay_on_arrival_eligibility_banner")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_b_qr_link")
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("direct_portal_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("merchant_portal_send_word_receipt_button")
+        composeRule.onNodeWithTag("send_orders_and_receipt_button")
             .performScrollTo()
-            .performClick()
-
-        runBlocking {
-            repeat(25) {
-                if (viewModel.pendingSharedReceipt.value?.sourceAppLabel == "${PaymentMethod.OPAY.title} (WORD)") return@repeat
-                pumpLooper(4)
-            }
-        }
-        composeRule.waitForIdle()
-        Shadows.shadowOf(Looper.getMainLooper()).idle()
-
-        assertEquals(
-            "${PaymentMethod.OPAY.title} (WORD)",
-            viewModel.pendingSharedReceipt.value?.sourceAppLabel
-        )
-        assertTrue(viewModel.pendingSharedReceipt.value?.receiptUri?.startsWith("file://") == true)
-        composeRule.onNodeWithTag("direct_portal_dialog").assertDoesNotExist()
-        composeRule.onNodeWithText("Merchant Payment Receipt Automatically Pasted", substring = true)
-            .assertIsDisplayed()
+            .assertTextContains("Doorstep QR / Link", substring = true)
     }
 
     @Test
@@ -1967,16 +1904,21 @@ class FeatureUpgradeVerificationTest {
             .assertIsDisplayed()
         composeRule.onNodeWithText("PAYSTACK ONE-TIME ACCOUNT & COMPATIBLE CHANNELS", substring = true)
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("checkout_paystack_card")
+        composeRule.onNodeWithTag("checkout_mode_a_virtual_account")
             .performScrollTo()
-            .performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("paystack_channel_chip_card_only")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_a_card_ussd")
             .performScrollTo()
             .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Pay by Card via Paystack", substring = true)
+        composeRule.onNodeWithTag("paystack_save_card_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_b_virtual_account")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_b_qr_link")
             .performScrollTo()
             .assertIsDisplayed()
     }

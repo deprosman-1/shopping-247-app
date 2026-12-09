@@ -231,7 +231,7 @@ class MerchantAppLauncherTest {
     }
 
     @Test
-    fun checkoutScreen_displaysMerchantInstructionAndOpensPortalDialogWithoutGooglePlayRedirect() {
+    fun checkoutScreen_displaysCashlessModeAAndModeB_withZeroReceiptUploadsAndZeroGooglePlayRedirect() {
         runBlocking {
             dao.insertProduct(
                 ProductEntity(
@@ -272,28 +272,21 @@ class MerchantAppLauncherTest {
         composeRule.onNodeWithText("Proceed with Delivery", substring = true).performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("checkout_merchant_instruction_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("direct_portal_opay_button").performScrollTo().performClick()
-        composeRule.waitForIdle()
-
-        // Confirm NO Google Play intent was auto-fired and embedded ODIYA checkout dialog opened instead
+        // Confirm NO Google Play intent was auto-fired and 100% cashless channels render with zero receipt upload boxes
         assertNull(Shadows.shadowOf(app).nextStartedActivity)
-        composeRule.onNodeWithTag("direct_portal_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("direct_portal_app_redirect_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("direct_portal_copy_both_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("direct_portal_copy_amount_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("direct_portal_receipt_upload_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("direct_portal_return_to_app_button").assertExists()
-        composeRule.onNodeWithTag("direct_portal_bottom_return_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_a_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_a_virtual_account").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_a_card_ussd").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_b_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_cashless_summary_card").performScrollTo().assertIsDisplayed()
 
-        // Return to Complete Payment cleanly closes dialog back to CheckoutScreen with submit order + receipt button
-        composeRule.onNodeWithTag("direct_portal_bottom_return_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("checkout_merchant_instruction_card").assertExists()
+        composeRule.onNodeWithTag("direct_portal_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("upload_receipt_picker_button").assertDoesNotExist()
+
         composeRule.onNodeWithTag("send_orders_and_receipt_button")
             .performScrollTo()
             .assertIsDisplayed()
-            .assertTextContains("Submit Order and Payment Receipt", substring = true)
+            .assertTextContains("Get 1-Time Paystack Account", substring = true)
     }
 
     @Test
@@ -365,47 +358,35 @@ class MerchantAppLauncherTest {
     }
 
     @Test
-    fun directPortalCheckoutDialog_blocksPlaceholderCopyAndShowsToBankRoutingHint() {
-        runBlocking {
-            val sampleProduct = viewModel.allProducts.value.first()
-            viewModel.addToCart(sampleProduct) { _, _ -> }
-            viewModel.saveCustomerDeliveryInfo("Chidi Okafor", "08011223344", "22 Allen Avenue, Ikeja")
-            pumpLooper(5)
-        }
-
+    fun customerOneTimeVirtualAccountCard_blocksPlaceholderCopyAndCopiesCleanTenDigitNuban() {
         val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(android.content.ClipData.newPlainText("seed", "initial_seed"))
 
         composeRule.setContent {
             MyApplicationTheme {
-                CheckoutScreen(viewModel = viewModel)
+                androidx.compose.foundation.layout.Column {
+                    com.example.ui.components.CustomerOneTimeVirtualAccountCard(
+                        bankName = "Paystack-Titan",
+                        accountNumber = "9630123456",
+                        accountName = "Shoppapp / Chidi Okafor",
+                        amountNaira = 25_000.0,
+                        expiresAtMs = System.currentTimeMillis() + 30 * 60_000L,
+                        reference = "PSK-1TIME-9988",
+                        isPaymentConfirmed = false
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Proceed with Delivery", substring = true)
-            .performScrollTo()
-            .performClick()
+        composeRule.onNodeWithTag("one_time_virtual_account_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("virtual_account_number_text").assertTextContains("9630123456")
+        composeRule.onNodeWithTag("virtual_account_live_status").assertTextContains("Waiting for transfer", substring = true)
+        composeRule.onNodeWithTag("copy_virtual_account_button").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("direct_portal_opay_button")
-            .performScrollTo()
-            .performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("direct_portal_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("direct_portal_bank_routing_hint")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .assertTextContains("To Bank", substring = true)
-
-        // Tapping Copy Both before a 10-digit NUBAN is available must NOT write placeholder text to clipboard
-        composeRule.onNodeWithTag("direct_portal_copy_both_button")
-            .performScrollTo()
-            .performClick()
-        composeRule.waitForIdle()
-        val currentClip = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-        assertFalse(currentClip.contains("Generating", ignoreCase = true))
-        assertFalse(currentClip.contains("Generated via", ignoreCase = true))
+        val copied = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+        assertEquals("9630123456", copied)
+        assertFalse(copied.contains("Generating", ignoreCase = true))
     }
 }

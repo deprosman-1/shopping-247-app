@@ -27,6 +27,11 @@ data class PaystackOneTimeAccountResult(
     val accountName: String = "",
     val reference: String = "",
     val expiresAt: String = "",
+    val expiresAtMs: Long = 0L,
+    val authorizationUrl: String = "",
+    val doorstepQrPayload: String = "",
+    val adminSplitKobo: Long = 0L,
+    val partnerSplitKobo: Long = 0L,
     val message: String = ""
 )
 
@@ -1046,26 +1051,326 @@ class PaystackGatewayService {
         }
     }
 
+    suspend fun createCashlessPaystackPayment(
+        supabaseUrl: String,
+        supabaseAnonKey: String,
+        overrideEdgeBaseUrl: String,
+        orderId: String,
+        customerId: String,
+        customerName: String,
+        customerPhone: String,
+        customerEmail: String,
+        paymentMode: com.example.data.model.CashlessPaymentMode,
+        amountNaira: Double,
+        deliveryZone: String = "",
+        partnerId: String = "",
+        partnerName: String = "",
+        subaccountCode: String = "",
+        partnerSplitNaira: Double = 0.0,
+        referenceOverride: String = "",
+        callbackUrl: String = "depros://paystack-callback"
+    ): PaystackOneTimeAccountResult = withContext(Dispatchers.IO) {
+        if (amountNaira <= 0.0) {
+            return@withContext PaystackOneTimeAccountResult(false, message = "Order amount must be greater than ₦0.")
+        }
+        val edgeBase = resolveEdgeBaseUrl(supabaseUrl, overrideEdgeBaseUrl)
+        val ref = referenceOverride.ifBlank { generatePaystackReference(orderId) }
+        val amountKobo = Math.round(amountNaira * 100.0).coerceAtLeast(100L)
+        val partnerSplitKobo = Math.round(partnerSplitNaira * 100.0).coerceIn(0L, amountKobo)
+        val adminSplitKobo = (amountKobo - partnerSplitKobo).coerceAtLeast(0L)
+        val expiresMs = System.currentTimeMillis() + (30L * 60L * 1000L)
+
+        if (edgeBase.isBlank() || supabaseAnonKey.isBlank()) {
+            return@withContext PaystackOneTimeAccountResult(
+                success = false,
+                reference = ref,
+                expiresAtMs = expiresMs,
+                adminSplitKobo = adminSplitKobo,
+                partnerSplitKobo = partnerSplitKobo,
+                message = "Connect Supabase Cloud to generate live Paystack ${paymentMode.title}."
+            )
+        }
+
+        val endpoint = "$edgeBase/create-paystack-payment"
+        if (!AppDefenseManager.isTrustedHttpsUrl(endpoint)) {
+            return@withContext PaystackOneTimeAccountResult(false, reference = ref, message = "Endpoint must use HTTPS.")
+        }
+
+        val payload = JSONObject().apply {
+            put("order_id", orderId)
+            put("customer_id", customerId)
+            put("customer_name", AppDefenseManager.sanitizeTextInput(customerName, 80))
+            put("customer_phone", AppDefenseManager.sanitizeTextInput(customerPhone, 32))
+            put("customer_email", customerEmail.takeIf { it.contains("@") } ?: buildCustomerReceiptEmail(customerPhone, "", ref))
+            put("payment_mode", paymentMode.name)
+            put("amount_kobo", amountKobo)
+            put("amount_naira", amountNaira)
+            put("delivery_zone", deliveryZone)
+            put("partner_id", partnerId)
+            put("partner_name", partnerName)
+            put("subaccount_code", subaccountCode)
+            put("partner_split_kobo", partnerSplitKobo)
+            put("reference", ref)
+            put("callback_url", sanitizeAndroidCallbackUrl(callbackUrl))
+        }
+
+        try {
+            val req = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
+                .header("apikey", supabaseAnonKey.trim())
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.code == 404) {
+                    // Graceful fallback to existing paystack-init when new Edge Function is pending deployment
+                    return@withContext if (paymentMode == com.example.data.model.CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT ||
+                        paymentMode == com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
+                    ) {
+                        generateOneTimePickupAccount(
+                            supabaseUrl = supabaseUrl,
+                            supabaseAnonKey = supabaseAnonKey,
+                            overrideEdgeBaseUrl = overrideEdgeBaseUrl,
+                            parentOrderId = orderId,
+                            batchOrderId = orderId,
+                            amountNaira = amountNaira,
+                            customerName = customerName,
+                            customerPhone = customerPhone,
+                            supportEmail = customerEmail,
+                            purpose = paymentMode.name
+                        ).copy(
+                            expiresAtMs = expiresMs,
+                            adminSplitKobo = adminSplitKobo,
+                            partnerSplitKobo = partnerSplitKobo
+                        )
+                    } else {
+                        val initRes = initializeTransaction(
+                            supabaseUrl = supabaseUrl,
+                            supabaseAnonKey = supabaseAnonKey,
+                            overrideEdgeBaseUrl = overrideEdgeBaseUrl,
+                            orderId = orderId,
+                            amountNaira = amountNaira,
+                            customerName = customerName,
+                            customerPhone = customerPhone,
+                            supportEmail = customerEmail,
+                            callbackUrl = callbackUrl,
+                            referenceOverride = ref
+                        )
+                        PaystackOneTimeAccountResult(
+                            success = initRes.success,
+                            reference = initRes.reference,
+                            authorizationUrl = initRes.authorizationUrl,
+                            doorstepQrPayload = initRes.authorizationUrl,
+                            expiresAtMs = expiresMs,
+                            adminSplitKobo = adminSplitKobo,
+                            partnerSplitKobo = partnerSplitKobo,
+                            message = initRes.message
+                        )
+                    }
+                }
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                val ok = resp.isSuccessful && json.optBoolean("status", false)
+                val acctNum = com.example.util.MerchantAppLauncher.sanitizeAccountNumberForClipboard(json.optString("account_number"))
+                val bankName = json.optString("bank_name")
+                val acctName = json.optString("account_name")
+                val authUrl = json.optString("authorization_url")
+                val qrPayload = json.optString("doorstep_qr_payload").ifBlank { authUrl }
+                val retRef = json.optString("reference", ref).ifBlank { ref }
+                if (!ok) {
+                    return@withContext PaystackOneTimeAccountResult(
+                        success = false,
+                        reference = retRef,
+                        message = json.optString("message").ifBlank { "Paystack HTTP ${resp.code}" }
+                    )
+                }
+                PaystackOneTimeAccountResult(
+                    success = true,
+                    accountNumber = acctNum,
+                    bankName = bankName,
+                    accountName = acctName,
+                    reference = retRef,
+                    expiresAt = json.optString("expires_at_iso"),
+                    expiresAtMs = expiresMs,
+                    authorizationUrl = authUrl,
+                    doorstepQrPayload = qrPayload,
+                    adminSplitKobo = json.optLong("admin_split_kobo", adminSplitKobo),
+                    partnerSplitKobo = json.optLong("partner_split_kobo", partnerSplitKobo),
+                    message = if (acctNum.isNotBlank()) {
+                        "30-min One-Time Account Ready: $acctNum ($bankName)"
+                    } else {
+                        "Paystack Checkout Ready (${paymentMode.title})"
+                    }
+                )
+            }
+        } catch (e: Exception) {
+            PaystackOneTimeAccountResult(
+                success = false,
+                reference = ref,
+                message = e.message ?: "Network error contacting create-paystack-payment"
+            )
+        }
+    }
+
+    suspend fun verifyDeliveryOtp(
+        supabaseUrl: String,
+        supabaseAnonKey: String,
+        overrideEdgeBaseUrl: String,
+        orderId: String,
+        otp: String,
+        gpsCoords: String = "",
+        riderId: String = "dispatch_rider"
+    ): EscrowActionResult = withContext(Dispatchers.IO) {
+        val edgeBase = resolveEdgeBaseUrl(supabaseUrl, overrideEdgeBaseUrl)
+        if (edgeBase.isBlank() || supabaseAnonKey.isBlank()) {
+            return@withContext EscrowActionResult(false, message = "Offline — OTP verified locally.")
+        }
+        val endpoint = "$edgeBase/verify-delivery-otp"
+        if (!AppDefenseManager.isTrustedHttpsUrl(endpoint)) {
+            return@withContext EscrowActionResult(false, message = "HTTPS required.")
+        }
+        val payload = JSONObject().apply {
+            put("order_id", orderId)
+            put("otp", otp.filter { it.isDigit() }.take(4))
+            if (gpsCoords.isNotBlank()) put("gps_coords", gpsCoords)
+            put("rider_id", riderId)
+        }
+        try {
+            val req = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
+                .header("apikey", supabaseAnonKey.trim())
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                val ok = resp.isSuccessful && json.optBoolean("status", false)
+                EscrowActionResult(
+                    success = ok,
+                    message = json.optString("message").ifBlank { if (ok) "OTP Verified" else "HTTP ${resp.code}" },
+                    reference = orderId
+                )
+            }
+        } catch (e: Exception) {
+            EscrowActionResult(false, message = e.message ?: "Network error verifying OTP")
+        }
+    }
+
+    suspend fun processEscrowRelease(
+        supabaseUrl: String,
+        supabaseAnonKey: String,
+        overrideEdgeBaseUrl: String,
+        action: String, // "buyer_early_release" | "admin_force_release" | "cron_auto_release"
+        orderId: String = "",
+        adminPin: String = "",
+        actorId: String = "system"
+    ): EscrowActionResult = withContext(Dispatchers.IO) {
+        val edgeBase = resolveEdgeBaseUrl(supabaseUrl, overrideEdgeBaseUrl)
+        if (edgeBase.isBlank() || supabaseAnonKey.isBlank()) {
+            return@withContext EscrowActionResult(false, message = "Offline — escrow release synced locally.")
+        }
+        val endpoint = "$edgeBase/process-escrow-releases"
+        if (!AppDefenseManager.isTrustedHttpsUrl(endpoint)) {
+            return@withContext EscrowActionResult(false, message = "HTTPS required.")
+        }
+        val payload = JSONObject().apply {
+            put("action", action)
+            if (orderId.isNotBlank()) put("order_id", orderId)
+            if (adminPin.isNotBlank()) put("admin_pin", adminPin)
+            put("actor_id", actorId)
+        }
+        try {
+            val req = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
+                .header("apikey", supabaseAnonKey.trim())
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                val ok = resp.isSuccessful && json.optBoolean("status", false)
+                EscrowActionResult(
+                    success = ok,
+                    message = json.optString("message").ifBlank { if (ok) "Escrow split payout executed" else "HTTP ${resp.code}" },
+                    reference = orderId
+                )
+            }
+        } catch (e: Exception) {
+            EscrowActionResult(false, message = e.message ?: "Network error processing escrow release")
+        }
+    }
+
+    suspend fun initiateEscrowRefund(
+        supabaseUrl: String,
+        supabaseAnonKey: String,
+        overrideEdgeBaseUrl: String,
+        action: String, // "freeze_dispute" | "execute_refund"
+        orderId: String,
+        faultCategory: String = "",
+        reason: String = "",
+        photoUrl: String = "",
+        actorId: String = "customer"
+    ): EscrowActionResult = withContext(Dispatchers.IO) {
+        val edgeBase = resolveEdgeBaseUrl(supabaseUrl, overrideEdgeBaseUrl)
+        if (edgeBase.isBlank() || supabaseAnonKey.isBlank()) {
+            return@withContext EscrowActionResult(false, message = "Offline — dispute/refund saved locally.")
+        }
+        val endpoint = "$edgeBase/initiate-escrow-refund"
+        if (!AppDefenseManager.isTrustedHttpsUrl(endpoint)) {
+            return@withContext EscrowActionResult(false, message = "HTTPS required.")
+        }
+        val payload = JSONObject().apply {
+            put("action", action)
+            put("order_id", orderId)
+            if (faultCategory.isNotBlank()) put("fault_category", faultCategory)
+            if (reason.isNotBlank()) put("reason", reason)
+            if (photoUrl.isNotBlank()) put("photo_url", photoUrl)
+            put("actor_id", actorId)
+        }
+        try {
+            val req = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
+                .header("apikey", supabaseAnonKey.trim())
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                val ok = resp.isSuccessful && json.optBoolean("status", false)
+                EscrowActionResult(
+                    success = ok,
+                    message = json.optString("message").ifBlank { if (ok) "Escrow dispute/refund updated" else "HTTP ${resp.code}" },
+                    reference = json.optString("refund_reference", orderId)
+                )
+            }
+        } catch (e: Exception) {
+            EscrowActionResult(false, message = e.message ?: "Network error initiating escrow refund")
+        }
+    }
+
     fun buildEdgeFunctionSetupGuide(): String {
         return """
-            === SHOPPAPP PAYSTACK CARD, SPLIT & SUBACCOUNT EDGE FUNCTIONS ===
-            1. In Supabase Dashboard -> Edge Functions -> Secrets (or CLI):
+            === SHOPPAPP 100% CASHLESS PAYSTACK & 1-HR ESCROW EDGE FUNCTIONS ===
+            1. In Supabase Dashboard -> Edge Functions -> Secrets:
                supabase secrets set PAYSTACK_SECRET_KEY=sk_live_xxxxxxxxx
                (NEVER put sk_live_... inside GitHub or Android source code!)
 
-            2. Deploy the 4 Edge Functions (found in repo supabase/functions/):
-               supabase functions deploy paystack-init --no-verify-jwt
-               supabase functions deploy paystack-verify --no-verify-jwt
+            2. Deploy the 5 Cashless Escrow Edge Functions (in repo supabase/functions/):
+               supabase functions deploy create-paystack-payment --no-verify-jwt
                supabase functions deploy paystack-webhook --no-verify-jwt
-               supabase functions deploy paystack-subaccount --no-verify-jwt
+               supabase functions deploy verify-delivery-otp --no-verify-jwt
+               supabase functions deploy process-escrow-releases --no-verify-jwt
+               supabase functions deploy initiate-escrow-refund --no-verify-jwt
 
-            3. Card & Multi-Channel Support:
-               'paystack-init' enables Card payments ("card": Mastercard, Verve, Visa via 3D-Secure),
-               Bank Transfer, USSD, QR, and Mobile Money automatically via Paystack Hosted Checkout.
-               Set Webhook URL in Paystack Dashboard -> Settings -> API Keys & Webhooks:
+            3. Set Paystack Webhook URL:
                https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/paystack-webhook
-               ('paystack-init' routes Shoppapp % commissions + due Hosting Fees to Shoppapp's main account
-                and Partner's net share directly to Partner ACCT_... subaccounts automatically!)
         """.trimIndent()
     }
 }

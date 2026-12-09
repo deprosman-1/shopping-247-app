@@ -117,10 +117,14 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.automirrored.filled.Send
+import com.example.ui.components.AdminActionPinSecurityCard
 import com.example.ui.components.AdminEscrowLedgerSection
 import com.example.ui.components.AdminOrderPickupBatchControlsCard
 import com.example.ui.components.AdminPickupStationsManagementSection
+import com.example.ui.components.PayOnArrivalEligibilitySettingsCard
+import com.example.ui.components.RiderOtpHandoverModal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -190,6 +194,8 @@ import coil.compose.AsyncImage
 import com.example.AppScreen
 import com.example.MainViewModel
 import com.example.data.model.AdminBargainConfig
+import com.example.data.model.CashlessEscrowState
+import com.example.data.model.CashlessPaymentMode
 import com.example.data.model.CreditVerificationStatus
 import com.example.data.model.Customer
 import com.example.data.model.Order
@@ -231,6 +237,7 @@ import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.MoniepointBlue
 import com.example.ui.theme.OPayGreen
 import com.example.ui.theme.PalmPayPurple
+import com.example.ui.theme.PaystackNavy
 import com.example.ui.theme.PaystackTeal
 import com.example.ui.theme.PosPurple
 import com.example.ui.theme.SuccessGreen
@@ -6601,6 +6608,26 @@ private fun AdminOrderWorkflowActionsRow(
     onOpenFullOrderReceipt: (() -> Unit)? = null
 ) {
     val adminStoreProfile by viewModel.storeProfile.collectAsState()
+    var showRiderOtpDialog by remember { mutableStateOf(false) }
+
+    if (showRiderOtpDialog) {
+        RiderOtpHandoverModal(
+            orderId = order.orderId,
+            onDismiss = { showRiderOtpDialog = false },
+            onVerifyOtp = { otp, gps ->
+                viewModel.submitRiderDeliveryOtp(
+                    orderId = order.orderId,
+                    otpInput = otp,
+                    gpsCoords = gps,
+                    riderId = "admin_dispatch_rider"
+                ) { ok, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    if (ok) showRiderOtpDialog = false
+                }
+            }
+        )
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -6613,12 +6640,12 @@ private fun AdminOrderWorkflowActionsRow(
                 ) {
                     Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Full Order & Receipt", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Full Escrow Slip", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
-            if (order.status == OrderStatus.PENDING_VERIFICATION) {
-                if (order.paymentMethod == PaymentMethod.PAYSTACK) {
+            when {
+                order.cashlessState == CashlessEscrowState.UNPAID && !order.isCreditAlertConfirmed -> {
                     val isPaystackFailed = order.creditVerificationStatus == CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED
                     OutlinedButton(
                         onClick = {
@@ -6626,19 +6653,20 @@ private fun AdminOrderWorkflowActionsRow(
                                 viewModel.verifyPaystackPayment(
                                     reference = order.paymentReference,
                                     orderId = order.orderId
-                                ) { ok, msg ->
+                                ) { _, msg ->
                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
                             } else {
                                 Toast.makeText(
                                     context,
-                                    "Awaiting Paystack credit signal for ${order.orderId}.",
+                                    "Awaiting Paystack Webhook for ${order.orderId}.",
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
                         },
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .testTag("admin_recheck_paystack_${order.orderId}")
                     ) {
                         Text("Check Paystack", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
@@ -6652,6 +6680,7 @@ private fun AdminOrderWorkflowActionsRow(
                         ),
                         modifier = Modifier
                             .weight(1.2f)
+                            .heightIn(min = 48.dp)
                             .testTag("admin_payment_confirmation_button_${order.orderId}")
                     ) {
                         Icon(
@@ -6661,222 +6690,129 @@ private fun AdminOrderWorkflowActionsRow(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (isPaystackFailed) "Failed / Pending" else "Pending Credit",
+                            text = if (isPaystackFailed) "Payment Pending" else "Awaiting Webhook",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
-                } else {
-                    if (!order.isCreditAlertConfirmed) {
-                        OutlinedButton(
+                }
+                order.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY ||
+                    order.status == OrderStatus.CONFIRMED ||
+                    order.status == OrderStatus.VERIFIED ||
+                    order.status == OrderStatus.OUT_FOR_DELIVERY -> {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = SuccessGreen.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_payment_confirmed_badge_${order.orderId}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.Verified, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Webhook Escrow ✓", fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = SuccessGreen)
+                        }
+                    }
+                    if (order.status != OrderStatus.OUT_FOR_DELIVERY) {
+                        Button(
                             onClick = {
-                                viewModel.recordOrderCreditAlertReceived(order.orderId)
-                                Toast.makeText(context, "✅ Credit Alert Confirmed! Payment Confirmed ON & Customer notified.", Toast.LENGTH_SHORT).show()
+                                viewModel.updateOrderStatus(order.orderId, OrderStatus.OUT_FOR_DELIVERY, "Dispatched via Express Courier")
+                                Toast.makeText(context, "Dispatched for Delivery!", Toast.LENGTH_SHORT).show()
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("admin_confirm_credit_alert_${order.orderId}")
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_dispatch_button_${order.orderId}")
                         ) {
-                            Text("Verify Credit", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Dispatch", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     Button(
-                        enabled = order.isCreditAlertConfirmed,
-                        onClick = {
-                            viewModel.updateOrderStatus(order.orderId, OrderStatus.CONFIRMED, "Order confirmed & verified by Admin Cashier")
-                            Toast.makeText(context, "Order ${order.orderId} Confirmed! Ready for Dispatch.", Toast.LENGTH_SHORT).show()
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SuccessGreen,
-                            disabledContainerColor = AccentGold.copy(alpha = 0.16f),
-                            disabledContentColor = Color(0xFF92400E)
-                        ),
+                        onClick = { showRiderOtpDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = PaystackNavy),
                         modifier = Modifier
-                            .weight(1.2f)
-                            .testTag("admin_payment_confirmation_button_${order.orderId}")
+                            .weight(1.1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_rider_verify_otp_${order.orderId}")
                     ) {
-                        Icon(
-                            imageVector = if (order.isCreditAlertConfirmed) Icons.Default.Verified else Icons.Default.Schedule,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
+                        Text("Rider 4-Digit OTP", fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+                else -> {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = PaystackTeal.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.5f)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.Security, contentDescription = null, tint = PaystackTeal, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(order.cashlessState.label, fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = PaystackTeal)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (order.cashlessPaymentMode.isDoorstep &&
+            !order.isCreditAlertConfirmed &&
+            order.cashlessState == CashlessEscrowState.UNPAID &&
+            order.status != OrderStatus.CANCELLED
+        ) {
+            val podAccounts by viewModel.podGeneratedAccounts.collectAsState()
+            val podAccount = podAccounts[order.orderId]
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = PaystackTeal.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (podAccount != null) {
+                            "Doorstep 1-Time Acct: ${podAccount.bankName} • ${podAccount.accountNumber} (${podAccount.accountName})"
+                        } else {
+                            "Cashless Pay on Arrival — Generate Doorstep 1-Time Account / QR (Settled via Paystack Webhook Only)"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PaystackTeal
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val mode = if (order.cashlessPaymentMode.isDoorstep) {
+                                order.cashlessPaymentMode
+                            } else {
+                                CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
+                            }
+                            viewModel.generateDoorstepPaystackPayment(order.orderId, doorstepMode = mode) { _, _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_gen_doorstep_paystack_${order.orderId}")
+                    ) {
                         Text(
-                            text = if (order.isCreditAlertConfirmed) "Payment Confirmation ON" else "Pending (Uncredited)",
+                            text = if (podAccount == null) "Generate Doorstep Paystack 1-Time Acct / QR" else "Refresh Doorstep Paystack Acct / QR",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold
                         )
-                    }
-                }
-            } else if (order.status == OrderStatus.CONFIRMED || order.status == OrderStatus.VERIFIED) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = SuccessGreen.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("admin_payment_confirmed_badge_${order.orderId}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(Icons.Default.Verified, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Payment Confirmed: ON", fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = SuccessGreen)
-                    }
-                }
-                Button(
-                    onClick = {
-                        viewModel.updateOrderStatus(order.orderId, OrderStatus.OUT_FOR_DELIVERY, "Dispatched via Express Courier")
-                        Toast.makeText(context, "Dispatched for Delivery!", Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("admin_dispatch_button_${order.orderId}")
-                ) {
-                    Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Dispatched", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                }
-            } else if (order.status == OrderStatus.OUT_FOR_DELIVERY) {
-                Button(
-                    onClick = {
-                        viewModel.updateOrderStatus(order.orderId, OrderStatus.DELIVERED, "Delivered and Signed")
-                        Toast.makeText(context, "Marked as Delivered!", Toast.LENGTH_SHORT).show()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
-                    modifier = Modifier
-                        .weight(1.2f)
-                        .testTag("admin_delivered_button_${order.orderId}")
-                ) {
-                    Text("Delivered", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY &&
-            !order.isCreditAlertConfirmed &&
-            order.status != OrderStatus.CANCELLED
-        ) {
-            val podAccounts by viewModel.podGeneratedAccounts.collectAsState()
-            val podAccount = podAccounts[order.orderId]
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = PaystackTeal.copy(alpha = 0.08f),
-                border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = if (podAccount != null) {
-                            "POD Paystack 1-Time Acct: ${podAccount.bankName} • ${podAccount.accountNumber} (${podAccount.accountName})"
-                        } else {
-                            "Payment on Delivery — Paystack 1-Time Generated Account & Dispatch Verification"
-                        },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = PaystackTeal
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                viewModel.generatePaystackOneTimeAccountForOrder(order.orderId) { _, msg, _ ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("admin_gen_pod_paystack_${order.orderId}")
-                        ) {
-                            Text(
-                                text = if (podAccount == null) "Gen Paystack 1-Time Acct" else "Regen 1-Time Acct",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                viewModel.confirmPodPaymentByDispatchRider(order.orderId) { _, msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
-                            modifier = Modifier
-                                .weight(1.1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("admin_rider_confirm_pod_${order.orderId}")
-                        ) {
-                            Text("Rider Confirmed Paystack Paid", fontSize = 10.5.sp, fontWeight = FontWeight.Black)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY &&
-            !order.isCreditAlertConfirmed &&
-            order.status != OrderStatus.CANCELLED
-        ) {
-            val podAccounts by viewModel.podGeneratedAccounts.collectAsState()
-            val podAccount = podAccounts[order.orderId]
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = PaystackTeal.copy(alpha = 0.08f),
-                border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = if (podAccount != null) {
-                            "POD Paystack 1-Time Acct: ${podAccount.bankName} • ${podAccount.accountNumber} (${podAccount.accountName})"
-                        } else {
-                            "Payment on Delivery — Paystack 1-Time Generated Account & Dispatch Verification"
-                        },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = PaystackTeal
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                viewModel.generatePaystackOneTimeAccountForOrder(order.orderId) { _, msg, _ ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("admin_gen_pod_paystack_${order.orderId}")
-                        ) {
-                            Text(
-                                text = if (podAccount == null) "Gen Paystack 1-Time Acct" else "Regen 1-Time Acct",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                viewModel.confirmPodPaymentByDispatchRider(order.orderId) { _, msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
-                            modifier = Modifier
-                                .weight(1.1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("admin_rider_confirm_pod_${order.orderId}")
-                        ) {
-                            Text("Rider Confirmed Paystack Paid", fontSize = 10.5.sp, fontWeight = FontWeight.Black)
-                        }
                     }
                 }
             }
@@ -7132,20 +7068,34 @@ private fun AdminFullOrderAndReceiptBlock(
                 }
             }
 
-            // Official Receipt Section INSIDE the same folder/page with Customer Name on top
+            // Cashless Paystack Settlement & 1-Hour Escrow Record
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.2.dp, if (order.receiptImageUrl.isNotBlank()) SuccessGreen.copy(alpha = 0.55f) else CyberCyan.copy(alpha = 0.45f)),
+                border = BorderStroke(1.2.dp, if (order.isCreditAlertConfirmed) SuccessGreen.copy(alpha = 0.55f) else CyberCyan.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "🧾 OFFICIAL RECEIPT — ${customerFolderName.uppercase()} (${order.orderId})",
+                        text = "🔒 CASHLESS PAYSTACK & 1-HR ESCROW — ${customerFolderName.uppercase()} (${order.orderId})",
                         fontWeight = FontWeight.Black,
                         fontSize = 11.5.sp,
-                        color = if (order.receiptImageUrl.isNotBlank()) SuccessGreen else CyberCyan
+                        color = if (order.isCreditAlertConfirmed) SuccessGreen else CyberCyan
                     )
+                    Text(
+                        text = "Channel: ${order.cashlessPaymentMode.title} • State: ${order.cashlessState.label}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (order.otpVerifiedAtMs > 0L) {
+                        Text(
+                            text = "Delivery OTP Verified ✓ (${dateFormat.format(Date(order.otpVerifiedAtMs))}) • GPS: ${order.otpGpsCoords.ifBlank { "Recorded" }}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SuccessGreen
+                        )
+                    }
                     if (order.verificationNote.isNotBlank()) {
                         Text(
                             text = order.verificationNote,
@@ -7154,46 +7104,32 @@ private fun AdminFullOrderAndReceiptBlock(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    if (order.receiptImageUrl.isNotBlank()) {
+                    val evidenceUrl = order.disputePhotoUri.ifBlank { order.receiptImageUrl }
+                    if (evidenceUrl.isNotBlank()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(220.dp)
+                                .height(200.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color.Black.copy(alpha = 0.06f))
-                                .clickable { onZoomReceipt(order.receiptImageUrl) }
+                                .clickable { onZoomReceipt(evidenceUrl) }
                         ) {
                             AsyncImage(
                                 model = ProductImageHelper.buildImageRequest(
                                     context = context,
-                                    imageUrl = order.receiptImageUrl,
-                                    title = "Receipt ${order.orderId}",
+                                    imageUrl = evidenceUrl,
+                                    title = "Evidence ${order.orderId}",
                                     highRes = true
                                 ),
-                                contentDescription = "Uploaded Payment Receipt Photo",
+                                contentDescription = "Dispute / Settlement Evidence Photo",
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Fit,
                                 filterQuality = FilterQuality.High
                             )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Color.Black.copy(alpha = 0.65f),
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(8.dp)
-                            ) {
-                                Text(
-                                    text = "Tap to Pinch-Zoom Full Receipt",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
                         }
                     } else {
                         Text(
-                            text = "Transfer / Gateway Receipt Ref: ${order.paymentReference.ifBlank { "Recorded on ${order.paymentMethod.title}" }}",
+                            text = "Paystack Ref: ${order.paymentReference.ifBlank { "Recorded" }}",
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -13093,7 +13029,7 @@ private fun AdminSecuritySettingsTab(
 
                     HorizontalDivider()
                     Text(
-                        text = "ALL PAYMENT ACCOUNT NUMBERS (SHOWN AT CHECKOUT)",
+                        text = "SETTLEMENT REFERENCE ACCOUNTS (CASHLESS PAYSTACK WEBHOOK CHECKOUT)",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Black,
                         color = SuccessGreen
@@ -14209,6 +14145,14 @@ private fun AdminSecuritySettingsTab(
                     }
                 }
             }
+        }
+
+        item {
+            AdminActionPinSecurityCard(viewModel = viewModel)
+        }
+
+        item {
+            PayOnArrivalEligibilitySettingsCard(storeProfile = storeProfile, viewModel = viewModel)
         }
 
         // ACTIVE FORTRESS DEFENSE SHIELD & GOOGLE PLAY LAUNCH DIAGNOSTICS

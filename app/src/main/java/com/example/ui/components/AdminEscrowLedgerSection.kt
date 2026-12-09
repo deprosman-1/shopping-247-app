@@ -1,18 +1,16 @@
 package com.example.ui.components
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,14 +19,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,28 +50,33 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.MainViewModel
+import com.example.data.model.CashlessEscrowState
 import com.example.data.model.EscrowLedgerEntry
 import com.example.data.model.EscrowStatus
 import com.example.data.model.Order
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
+import com.example.ui.theme.PaystackNavy
 import com.example.ui.theme.PaystackTeal
 import com.example.ui.theme.SuccessGreen
+import kotlinx.coroutines.delay
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -79,10 +84,12 @@ import java.util.Locale
 
 private enum class AdminEscrowFilter(val label: String) {
     ALL("All"),
-    HELD("Held"),
+    AWAITING_OTP("Awaiting Delivery OTP"),
+    INSPECTION_1HR("1-Hr Inspection"),
     RELEASED("Released"),
+    DISPUTED("Disputed Hold"),
     REFUNDED("Refunded"),
-    DISPUTED("Disputed")
+    PAYOUTS_LOGS("Splits & Rules")
 }
 
 @Composable
@@ -94,16 +101,29 @@ fun AdminEscrowLedgerSection(
 ) {
     val context = LocalContext.current
     val ledgerEntries by viewModel.escrowLedger.collectAsState()
+    val escrowPayouts by viewModel.escrowPayouts.collectAsState()
+    val escrowAuditLogs by viewModel.escrowAuditLogs.collectAsState()
+    val storeProfile by viewModel.storeProfile.collectAsState()
+
     var isSyncing by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(AdminEscrowFilter.ALL) }
     var releaseTarget by remember { mutableStateOf<EscrowLedgerEntry?>(null) }
     var refundTarget by remember { mutableStateOf<EscrowLedgerEntry?>(null) }
+    var otpTargetOrderId by remember { mutableStateOf<String?>(null) }
+    var liveNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(Unit) {
         isSyncing = true
-        viewModel.refreshEscrowLedgerFromCloud { _, _ ->
+        viewModel.syncCashlessEscrowDashboardFromCloud { _, _ ->
             isSyncing = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000L)
+            liveNowMs = System.currentTimeMillis()
         }
     }
 
@@ -114,48 +134,112 @@ fun AdminEscrowLedgerSection(
     }
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
 
+    val ordersById = remember(orders) { orders.associateBy { it.orderId } }
     val combinedEntries = remember(ledgerEntries, orders) {
         val byOrderId = ledgerEntries.associateBy { it.orderId }.toMutableMap()
-        orders.filter { it.escrowStatus != EscrowStatus.NONE && it.orderId !in byOrderId }.forEach { ord ->
+        orders.filter {
+            it.cashlessState != CashlessEscrowState.UNPAID || it.escrowStatus != EscrowStatus.NONE
+        }.forEach { ord ->
+            val existing = byOrderId[ord.orderId]
             val amt = ord.escrowAmount.takeIf { it > 0.0 } ?: ord.totalAmount
-            byOrderId[ord.orderId] = EscrowLedgerEntry(
+            val partnerSplit = if (ord.partnerId.isNotBlank()) ord.partnerNetPayout.coerceAtLeast(0.0) else 0.0
+            val adminSplit = (amt - partnerSplit).coerceAtLeast(0.0)
+            byOrderId[ord.orderId] = (existing ?: EscrowLedgerEntry(
                 id = "ESC-${ord.orderId}",
                 orderId = ord.orderId,
                 customerId = ord.customerId.ifBlank { "guest" },
                 customerPhone = ord.customerPhone,
+                partnerId = ord.partnerId,
+                partnerName = ord.partnerName,
                 grossAmount = amt,
-                platformFeeAmount = amt,
-                vendorPayoutAmount = amt,
+                platformFeeAmount = adminSplit,
+                vendorPayoutAmount = partnerSplit,
                 paymentReference = ord.paymentReference,
+                paymentMode = ord.cashlessPaymentMode.title,
+                cashlessState = ord.cashlessState,
                 status = ord.escrowStatus,
                 heldAt = ord.createdAt,
-                releaseAfterAt = ord.escrowReleaseAt,
-                note = ord.verificationNote.ifBlank { "Tracked via order escrow status" }
+                deliveredAt = ord.deliveredAtMs,
+                otpVerifiedAt = ord.otpVerifiedAtMs,
+                otpGpsCoords = ord.otpGpsCoords,
+                releaseAfterAt = ord.escrowExpiresAtMs.takeIf { it > 0L } ?: ord.escrowReleaseAt,
+                disputeFlag = ord.disputeFlag,
+                disputeCategory = ord.disputeCategory,
+                disputePhotoUri = ord.disputePhotoUri,
+                note = ord.verificationNote.ifBlank { ord.cashlessState.label }
+            )).copy(
+                cashlessState = ord.cashlessState,
+                status = ord.escrowStatus,
+                deliveredAt = ord.deliveredAtMs.takeIf { it > 0L } ?: existing?.deliveredAt ?: 0L,
+                otpVerifiedAt = ord.otpVerifiedAtMs.takeIf { it > 0L } ?: existing?.otpVerifiedAt ?: 0L,
+                otpGpsCoords = ord.otpGpsCoords.ifBlank { existing?.otpGpsCoords.orEmpty() },
+                releaseAfterAt = ord.escrowExpiresAtMs.takeIf { it > 0L }
+                    ?: ord.escrowReleaseAt.takeIf { it > 0L }
+                    ?: existing?.releaseAfterAt
+                    ?: 0L,
+                disputeFlag = ord.disputeFlag || existing?.disputeFlag == true
             )
         }
         byOrderId.values.sortedByDescending { it.heldAt }
     }
 
-    val ordersById = remember(orders) { orders.associateBy { it.orderId } }
-
-    val heldEntries = remember(combinedEntries) {
-        combinedEntries.filter { it.status == EscrowStatus.HELD || it.status == EscrowStatus.DELIVERY_CONFIRMED }
+    val awaitingOtpEntries = remember(combinedEntries) {
+        combinedEntries.filter { it.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY }
+    }
+    val inspectionEntries = remember(combinedEntries) {
+        combinedEntries.filter { it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION }
     }
     val releasedEntries = remember(combinedEntries) {
-        combinedEntries.filter { it.status == EscrowStatus.RELEASED }
-    }
-    val refundedEntries = remember(combinedEntries) {
-        combinedEntries.filter { it.status == EscrowStatus.REFUNDED }
+        combinedEntries.filter { it.cashlessState == CashlessEscrowState.RELEASED || it.status == EscrowStatus.RELEASED }
     }
     val disputedEntries = remember(combinedEntries) {
-        combinedEntries.filter { it.status == EscrowStatus.DISPUTED }
+        combinedEntries.filter { it.cashlessState == CashlessEscrowState.DISPUTED_HOLD || it.disputeFlag }
+    }
+    val refundedEntries = remember(combinedEntries) {
+        combinedEntries.filter { it.cashlessState == CashlessEscrowState.REFUNDED || it.status == EscrowStatus.REFUNDED }
     }
 
-    val heldTotal = remember(heldEntries) { heldEntries.sumOf { it.grossAmount } }
-    val releasedTotal = remember(releasedEntries) { releasedEntries.sumOf { it.grossAmount } }
-    val refundedTotal = remember(refundedEntries) { refundedEntries.sumOf { it.grossAmount } }
-    val platformTotal = remember(combinedEntries) {
-        combinedEntries.filter { it.status != EscrowStatus.REFUNDED }.sumOf { it.platformFeeAmount }
+    val metrics = remember(combinedEntries, escrowPayouts, liveNowMs) {
+        val oneDayAgo = liveNowMs - 24L * 60L * 60L * 1000L
+        val lockedList = combinedEntries.filter {
+            it.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY ||
+                it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+        }
+        val inspList = combinedEntries.filter { it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION }
+        val releasedTodayList = combinedEntries.filter {
+            (it.cashlessState == CashlessEscrowState.RELEASED || it.status == EscrowStatus.RELEASED) &&
+                (it.releasedAt == 0L || it.releasedAt >= oneDayAgo)
+        }
+        val disputeList = combinedEntries.filter {
+            it.cashlessState == CashlessEscrowState.DISPUTED_HOLD || it.status == EscrowStatus.DISPUTED
+        }
+        val partnerDisbursed = escrowPayouts
+            .filter { it.recipientType == "PARTNER" && it.status == "success" }
+            .sumOf { it.amountNaira }
+            .takeIf { it > 0.0 }
+            ?: combinedEntries
+                .filter { it.cashlessState == CashlessEscrowState.RELEASED || it.status == EscrowStatus.RELEASED }
+                .sumOf { it.vendorPayoutAmount }
+        val adminEarned = escrowPayouts
+            .filter { it.recipientType == "ADMIN" && it.status == "success" }
+            .sumOf { it.amountNaira }
+            .takeIf { it > 0.0 }
+            ?: combinedEntries
+                .filter { it.cashlessState != CashlessEscrowState.REFUNDED && it.status != EscrowStatus.REFUNDED }
+                .sumOf { it.platformFeeAmount }
+
+        AdminRealTimeEscrowMetrics(
+            lockedInEscrowNaira = lockedList.sumOf { it.grossAmount },
+            lockedCount = lockedList.size,
+            oneHourInspectionNaira = inspList.sumOf { it.grossAmount },
+            inspectionCount = inspList.size,
+            autoReleasedTodayNaira = releasedTodayList.sumOf { it.grossAmount },
+            releasedCount = releasedTodayList.size,
+            adminNetSplitEarnedNaira = adminEarned,
+            partnerSplitsDisbursedNaira = partnerDisbursed,
+            activeDisputesNaira = disputeList.sumOf { it.grossAmount },
+            disputesCount = disputeList.size
+        )
     }
 
     val filteredEntries = remember(combinedEntries, selectedFilter, searchQuery, ordersById) {
@@ -163,10 +247,12 @@ fun AdminEscrowLedgerSection(
         combinedEntries.filter { entry ->
             val matchesFilter = when (selectedFilter) {
                 AdminEscrowFilter.ALL -> true
-                AdminEscrowFilter.HELD -> entry.status == EscrowStatus.HELD || entry.status == EscrowStatus.DELIVERY_CONFIRMED
-                AdminEscrowFilter.RELEASED -> entry.status == EscrowStatus.RELEASED
-                AdminEscrowFilter.REFUNDED -> entry.status == EscrowStatus.REFUNDED
-                AdminEscrowFilter.DISPUTED -> entry.status == EscrowStatus.DISPUTED
+                AdminEscrowFilter.AWAITING_OTP -> entry.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY
+                AdminEscrowFilter.INSPECTION_1HR -> entry.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+                AdminEscrowFilter.RELEASED -> entry.cashlessState == CashlessEscrowState.RELEASED || entry.status == EscrowStatus.RELEASED
+                AdminEscrowFilter.DISPUTED -> entry.cashlessState == CashlessEscrowState.DISPUTED_HOLD || entry.disputeFlag
+                AdminEscrowFilter.REFUNDED -> entry.cashlessState == CashlessEscrowState.REFUNDED || entry.status == EscrowStatus.REFUNDED
+                AdminEscrowFilter.PAYOUTS_LOGS -> false
             }
             val ord = ordersById[entry.orderId]
             val matchesSearch = q.isBlank() ||
@@ -194,138 +280,53 @@ fun AdminEscrowLedgerSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Shoppapp Escrow Ledger",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Black,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "Monitor all confirmed Paystack & Wallet transactions held in 24-hour Escrow before release to Shoppapp main account (failed/declined orders excluded unless cured within 1 hour)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            OutlinedButton(
-                enabled = !isSyncing,
-                onClick = {
-                    isSyncing = true
-                    viewModel.refreshEscrowLedgerFromCloud { _, msg ->
-                        isSyncing = false
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    }
-                },
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.2.dp, CyberCyan.copy(alpha = 0.7f)),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("admin_sync_escrow_ledger_button")
-            ) {
-                if (isSyncing) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = CyberCyan)
-                } else {
-                    Icon(Icons.Default.CloudSync, contentDescription = "Sync Escrow Ledger", tint = CyberCyan, modifier = Modifier.size(18.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Cashless Escrow & Split Dashboard",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Black,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "100% Paystack Webhook verified. 4-digit OTP starts 1-Hour Product Inspection Escrow before auto-splitting to Admin & Partners.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Sync Escrow", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = CyberCyan)
-            }
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(
+                    enabled = !isSyncing,
+                    onClick = {
+                        isSyncing = true
+                        viewModel.syncCashlessEscrowDashboardFromCloud { _, msg ->
+                            isSyncing = false
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.2.dp, CyberCyan.copy(alpha = 0.7f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_sync_escrow_ledger_button")
+                ) {
+                    if (isSyncing) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = CyberCyan)
+                    } else {
+                        Icon(Icons.Default.CloudSync, contentDescription = "Sync Escrow Ledger", tint = CyberCyan, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Sync Live", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = CyberCyan)
+                }
             }
         }
 
-        // Hero Financial Summary Card
-        item(key = "escrow_summary") {
-            Card(
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.2.dp, PaystackTeal.copy(alpha = 0.55f)),
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("admin_escrow_summary_card")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFF062E22),
-                                Color(0xFF0B3B36),
-                                Color(0xFF0E293D)
-                            )
-                        )
-                    )
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Security, contentDescription = null, tint = AccentGold, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "BUYER-PROTECTION ESCROW OVERVIEW",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Black,
-                            color = AccentGold
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = SuccessGreen.copy(alpha = 0.18f)
-                    ) {
-                        Text(
-                            text = "${combinedEntries.size} Record(s)",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SuccessGreen,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    EscrowMetricTile(
-                        title = "Held (${heldEntries.size})",
-                        amount = nairaFormat.format(heldTotal),
-                        accent = AccentGold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    EscrowMetricTile(
-                        title = "Released (${releasedEntries.size})",
-                        amount = nairaFormat.format(releasedTotal),
-                        accent = SuccessGreen,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    EscrowMetricTile(
-                        title = "Refunded (${refundedEntries.size})",
-                        amount = nairaFormat.format(refundedTotal),
-                        accent = CyberCyan,
-                        modifier = Modifier.weight(1f)
-                    )
-                    EscrowMetricTile(
-                        title = "Shoppapp Share Total",
-                        amount = nairaFormat.format(platformTotal),
-                        accent = Color(0xFFA7F3D0),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
+        item(key = "escrow_metrics_grid") {
+            AdminEscrowMetricsGrid(
+                metrics = metrics,
+                totalRecords = combinedEntries.size,
+                nairaFormat = nairaFormat
+            )
         }
 
         item(key = "escrow_search") {
@@ -359,10 +360,12 @@ fun AdminEscrowLedgerSection(
                 AdminEscrowFilter.entries.forEach { filter ->
                     val count = when (filter) {
                         AdminEscrowFilter.ALL -> combinedEntries.size
-                        AdminEscrowFilter.HELD -> heldEntries.size
+                        AdminEscrowFilter.AWAITING_OTP -> awaitingOtpEntries.size
+                        AdminEscrowFilter.INSPECTION_1HR -> inspectionEntries.size
                         AdminEscrowFilter.RELEASED -> releasedEntries.size
-                        AdminEscrowFilter.REFUNDED -> refundedEntries.size
                         AdminEscrowFilter.DISPUTED -> disputedEntries.size
+                        AdminEscrowFilter.REFUNDED -> refundedEntries.size
+                        AdminEscrowFilter.PAYOUTS_LOGS -> escrowPayouts.size
                     }
                     val isSelected = selectedFilter == filter
                     FilterChip(
@@ -390,229 +393,262 @@ fun AdminEscrowLedgerSection(
             }
         }
 
-        if (filteredEntries.isEmpty()) {
+        if (selectedFilter == AdminEscrowFilter.PAYOUTS_LOGS) {
+            item(key = "poa_eligibility_editor") {
+                PayOnArrivalEligibilitySettingsCard(storeProfile = storeProfile, viewModel = viewModel)
+            }
+            item(key = "admin_pin_updater") {
+                AdminActionPinSecurityCard(viewModel = viewModel)
+            }
+            item(key = "payouts_ledger_card") {
+                AdminSplitPayoutsLedgerCard(
+                    payouts = escrowPayouts,
+                    nairaFormat = nairaFormat,
+                    dateFormat = dateFormat
+                )
+            }
+            item(key = "audit_logs_card") {
+                AdminEscrowAuditLogsCard(auditLogs = escrowAuditLogs, dateFormat = dateFormat)
+            }
+        } else if (filteredEntries.isEmpty()) {
             item(key = "escrow_empty") {
                 Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("admin_escrow_empty_state")
-            ) {
-                Column(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 36.dp, horizontal = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .testTag("admin_escrow_empty_state")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.AccountBalanceWallet,
-                        contentDescription = null,
-                        tint = CyberCyan,
-                        modifier = Modifier.size(40.dp)
-                    )
-                    Text(
-                        text = if (combinedEntries.isEmpty()) "No Escrow Records Yet" else "No Matching Escrow Records",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Black
-                    )
-                    Text(
-                        text = if (combinedEntries.isEmpty()) {
-                            "Verified Paystack & Wallet-protected orders appear here automatically. Tap Sync Escrow to pull latest Supabase ledger rows."
-                        } else {
-                            "Try clearing your search filter or switching status tabs."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp, horizontal = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AccountBalanceWallet,
+                            contentDescription = null,
+                            tint = CyberCyan,
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Text(
+                            text = if (combinedEntries.isEmpty()) "No Cashless Escrow Records Yet" else "No Matching Escrow Records",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text(
+                            text = if (combinedEntries.isEmpty()) {
+                                "Webhook-verified Paystack Virtual Account, Card/USSD & Doorstep transactions appear here automatically."
+                            } else {
+                                "Try clearing your search filter or switching status chips."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-            }
             }
         } else {
             items(filteredEntries, key = { it.orderId }) { entry ->
-                    val matchingOrder = ordersById[entry.orderId]
-                    val statusColor = when (entry.status) {
-                        EscrowStatus.HELD, EscrowStatus.DELIVERY_CONFIRMED -> AccentGold
-                        EscrowStatus.RELEASED -> SuccessGreen
-                        EscrowStatus.REFUNDED -> CyberCyan
-                        EscrowStatus.DISPUTED -> Color(0xFFEF4444)
-                        EscrowStatus.NONE -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    val canTakeAction = entry.status == EscrowStatus.HELD ||
-                        entry.status == EscrowStatus.DELIVERY_CONFIRMED ||
-                        entry.status == EscrowStatus.DISPUTED
+                val matchingOrder = ordersById[entry.orderId]
+                val statusColor = when (entry.cashlessState) {
+                    CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY -> AccentGold
+                    CashlessEscrowState.IN_ESCROW_1HR_INSPECTION -> PaystackTeal
+                    CashlessEscrowState.RELEASED -> SuccessGreen
+                    CashlessEscrowState.REFUNDED -> CyberCyan
+                    CashlessEscrowState.DISPUTED_HOLD -> Color(0xFFEF4444)
+                    CashlessEscrowState.UNPAID -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                val remMs = matchingOrder?.let { MainViewModel.remainingOneHourInspectionMs(it, liveNowMs) }
+                    ?: if (entry.releaseAfterAt > liveNowMs) entry.releaseAfterAt - liveNowMs else 0L
+                val remMin = (remMs / 1000L) / 60L
+                val remSec = (remMs / 1000L) % 60L
 
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.55f)),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_escrow_entry_card_${entry.orderId}")
+                val canForceRelease = !entry.disputeFlag &&
+                    entry.cashlessState != CashlessEscrowState.RELEASED &&
+                    entry.cashlessState != CashlessEscrowState.REFUNDED &&
+                    entry.cashlessState != CashlessEscrowState.DISPUTED_HOLD &&
+                    entry.cashlessState != CashlessEscrowState.UNPAID
+
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.2.dp, statusColor.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_escrow_entry_card_${entry.orderId}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.orderId,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                val custLabel = listOfNotNull(
+                                    matchingOrder?.customerName?.takeIf { it.isNotBlank() },
+                                    entry.customerPhone.ifBlank { matchingOrder?.customerPhone.orEmpty() }.takeIf { it.isNotBlank() }
+                                ).joinToString(" • ").ifBlank { "Customer" }
+                                Text(
+                                    text = custLabel,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(shape = RoundedCornerShape(8.dp), color = statusColor.copy(alpha = 0.16f)) {
+                                Text(
+                                    text = entry.cashlessState.dbValue.uppercase(),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = statusColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = PaystackTeal.copy(alpha = 0.14f)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = entry.orderId,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    val custLabel = listOfNotNull(
-                                        matchingOrder?.customerName?.takeIf { it.isNotBlank() },
-                                        entry.customerPhone.ifBlank { matchingOrder?.customerPhone.orEmpty() }.takeIf { it.isNotBlank() },
-                                        entry.customerId.takeIf { it.isNotBlank() && it != "guest" }
-                                    ).joinToString(" • ").ifBlank { "Guest / Unlinked Customer" }
-                                    Text(
-                                        text = custLabel,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = entry.paymentMode.ifBlank { matchingOrder?.cashlessPaymentMode?.title ?: "Paystack" },
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PaystackTeal,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (entry.otpVerifiedAt > 0L) SuccessGreen.copy(alpha = 0.16f) else AccentGold.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = if (entry.otpVerifiedAt > 0L) "OTP VERIFIED ✓" else "OTP PENDING",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (entry.otpVerifiedAt > 0L) SuccessGreen else AccentGold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                            if (entry.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION) {
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = statusColor.copy(alpha = 0.16f)
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = CyberCyan.copy(alpha = 0.16f)
                                 ) {
                                     Text(
-                                        text = entry.status.name,
+                                        text = String.format(Locale.US, "1-HR: %02d:%02d", remMin, remSec),
                                         fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Black,
-                                        color = statusColor,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        color = CyberCyan,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                     )
                                 }
                             }
+                        }
 
-                            Text(
-                                text = entry.status.label,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = statusColor
-                            )
-
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Total Order Amount", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(nairaFormat.format(entry.grossAmount), fontSize = 13.sp, fontWeight = FontWeight.Black)
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Admin Split Share", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(nairaFormat.format(entry.platformFeeAmount), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
+                                }
+                                if (entry.partnerId.isNotBlank() || entry.vendorPayoutAmount > 0.0) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Gross Escrow Amount", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(nairaFormat.format(entry.grossAmount), fontSize = 13.sp, fontWeight = FontWeight.Black)
-                                    }
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Shoppapp Platform Share", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(nairaFormat.format(entry.platformFeeAmount), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
-                                    }
-                                    if (entry.partnerName.isNotBlank() || entry.partnerId.isNotBlank()) {
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(
-                                                "Partner (${entry.partnerName.ifBlank { entry.partnerId }})",
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                nairaFormat.format(entry.vendorPayoutAmount),
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = CyberCyan
-                                            )
-                                        }
-                                    }
-                                    if (entry.paymentReference.isNotBlank()) {
                                         Text(
-                                            text = "Ref: ${entry.paymentReference}",
-                                            fontSize = 10.5.sp,
-                                            fontFamily = FontFamily.Monospace,
+                                            "Partner Split (${entry.partnerName.ifBlank { entry.partnerId }})",
+                                            fontSize = 11.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        Text(nairaFormat.format(entry.vendorPayoutAmount), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
                                     }
                                 }
-                            }
-
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                if (entry.heldAt > 0L) {
+                                if (entry.paymentReference.isNotBlank()) {
                                     Text(
-                                        text = "Held Since: ${dateFormat.format(Date(entry.heldAt))}",
-                                        fontSize = 10.5.sp,
+                                        text = "Paystack Ref: ${entry.paymentReference}",
+                                        fontSize = 10.sp,
+                                        fontFamily = FontFamily.Monospace,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (entry.status == EscrowStatus.HELD && entry.releaseAfterAt > 0L) {
-                                    val isDue = System.currentTimeMillis() >= entry.releaseAfterAt
+                                if (entry.otpGpsCoords.isNotBlank()) {
                                     Text(
-                                        text = if (isDue) {
-                                            "Auto-Release Due Since: ${dateFormat.format(Date(entry.releaseAfterAt))}"
-                                        } else {
-                                            "Auto-Release Window: ${dateFormat.format(Date(entry.releaseAfterAt))}"
-                                        },
-                                        fontSize = 10.5.sp,
-                                        fontWeight = if (isDue) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isDue) AccentGold else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (entry.releasedAt > 0L) {
-                                    Text(
-                                        text = "Released At: ${dateFormat.format(Date(entry.releasedAt))}",
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        text = "Handover GPS: ${entry.otpGpsCoords}",
+                                        fontSize = 10.sp,
                                         color = SuccessGreen
                                     )
                                 }
-                                if (entry.refundedAt > 0L) {
-                                    Text(
-                                        text = "Refunded At: ${dateFormat.format(Date(entry.refundedAt))}",
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = CyberCyan
-                                    )
-                                }
-                                if (entry.note.isNotBlank()) {
-                                    Text(
-                                        text = entry.note,
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
                             }
+                        }
 
-                            if (canTakeAction) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Button(
-                                        onClick = { releaseTarget = entry },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = SuccessGreen,
-                                            contentColor = Color(0xFF052E16)
-                                        ),
+                        if (entry.note.isNotBlank()) {
+                            Text(entry.note, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
+
+                        if (entry.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY || canForceRelease || entry.cashlessState == CashlessEscrowState.DISPUTED_HOLD) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (entry.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY) {
+                                    OutlinedButton(
+                                        onClick = { otpTargetOrderId = entry.orderId },
+                                        border = BorderStroke(1.2.dp, CyberCyan),
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier
                                             .weight(1f)
                                             .heightIn(min = 48.dp)
+                                            .testTag("admin_escrow_verify_otp_${entry.orderId}")
+                                    ) {
+                                        Icon(Icons.Default.Pin, contentDescription = null, tint = CyberCyan, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Rider OTP", fontSize = 11.sp, fontWeight = FontWeight.Black, color = CyberCyan)
+                                    }
+                                }
+                                if (canForceRelease) {
+                                    Button(
+                                        onClick = { releaseTarget = entry },
+                                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PaystackNavy),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1.2f)
+                                            .heightIn(min = 48.dp)
                                             .testTag("admin_release_escrow_button_${entry.orderId}")
                                     ) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Release Escrow", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Release Escrow Now", fontSize = 11.sp, fontWeight = FontWeight.Black)
                                     }
+                                }
+                                if (entry.cashlessState == CashlessEscrowState.DISPUTED_HOLD || entry.status == EscrowStatus.DISPUTED) {
                                     OutlinedButton(
                                         onClick = { refundTarget = entry },
                                         border = BorderStroke(1.2.dp, Color(0xFFEF4444).copy(alpha = 0.7f)),
@@ -622,9 +658,9 @@ fun AdminEscrowLedgerSection(
                                             .heightIn(min = 48.dp)
                                             .testTag("admin_refund_escrow_button_${entry.orderId}")
                                     ) {
-                                        Icon(Icons.Default.Replay, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Refund Wallet", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
+                                        Icon(Icons.Default.Replay, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Paystack Refund", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
                                     }
                                 }
                             }
@@ -633,69 +669,101 @@ fun AdminEscrowLedgerSection(
                 }
             }
         }
+    }
+
+    otpTargetOrderId?.let { oid ->
+        RiderOtpHandoverModal(
+            orderId = oid,
+            onDismiss = { otpTargetOrderId = null },
+            onVerifyOtp = { otp, gps ->
+                viewModel.submitRiderDeliveryOtp(oid, otp, gps, riderId = "admin_rider_portal") { ok, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    if (ok) otpTargetOrderId = null
+                }
+            }
+        )
+    }
 
     releaseTarget?.let { target ->
+        var pinInput by remember(target.orderId) { mutableStateOf("") }
         var noteInput by remember(target.orderId) {
-            mutableStateOf("Admin verified delivery — Escrow released to merchant")
+            mutableStateOf("Admin verified delivery — PIN Force Release Escrow")
         }
+        BackHandler { releaseTarget = null }
         AlertDialog(
             onDismissRequest = { releaseTarget = null },
-            title = { Text("Release Escrow (${target.orderId})", fontWeight = FontWeight.Black) },
+            title = { Text("PIN-Protected Force Release (${target.orderId})", fontWeight = FontWeight.Black) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Release ${nairaFormat.format(target.grossAmount)} from Buyer-Protection Escrow and mark Order ${target.orderId} as Delivered?",
-                        style = MaterialTheme.typography.bodyMedium
+                        text = "Enter your Admin Confirmation PIN to manually release ${nairaFormat.format(target.grossAmount)} (Admin ${nairaFormat.format(target.platformFeeAmount)} + Partner ${nairaFormat.format(target.vendorPayoutAmount)}).",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { pinInput = it.filter { c -> c.isDigit() }.take(8) },
+                        label = { Text("Admin Confirmation PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_force_release_pin_input")
                     )
                     OutlinedTextField(
                         value = noteInput,
                         onValueChange = { noteInput = it },
-                        label = { Text("Release Note") },
+                        label = { Text("Audit Reason") },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
                 Button(
+                    enabled = pinInput.length >= 4,
                     onClick = {
                         val oid = target.orderId
+                        val pin = pinInput
                         val reason = noteInput
-                        releaseTarget = null
-                        viewModel.adminReleaseEscrowForOrder(oid, reason) { _, msg ->
+                        viewModel.adminForceReleaseEscrowWithPin(oid, pin, reason) { ok, msg ->
                             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            if (ok) releaseTarget = null
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color(0xFF052E16)),
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PaystackNavy),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_force_release_pin_button")
                 ) {
-                    Text("Confirm Release", fontWeight = FontWeight.Black)
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Verify PIN & Release", fontWeight = FontWeight.Black)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { releaseTarget = null }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { releaseTarget = null }) { Text("Cancel") }
             }
         )
     }
 
     refundTarget?.let { target ->
         var refundReasonInput by remember(target.orderId) {
-            mutableStateOf("Admin approved Escrow refund to customer Shoppapp Wallet")
+            mutableStateOf("Return pickup verified within 1-hr inspection — Paystack Refund")
         }
+        BackHandler { refundTarget = null }
         AlertDialog(
             onDismissRequest = { refundTarget = null },
-            title = { Text("Refund Escrow to Wallet (${target.orderId})", fontWeight = FontWeight.Black) },
+            title = { Text("Execute Paystack Escrow Refund (${target.orderId})", fontWeight = FontWeight.Black) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Credit ${nairaFormat.format(target.grossAmount)} to the customer's Shoppapp Wallet and mark this escrow entry REFUNDED?",
-                        style = MaterialTheme.typography.bodyMedium
+                        text = "Refund ${nairaFormat.format(target.grossAmount)} to the customer via Paystack / Wallet and mark ${target.orderId} REFUNDED?",
+                        style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
                         value = refundReasonInput,
                         onValueChange = { refundReasonInput = it },
-                        label = { Text("Refund Reason") },
+                        label = { Text("Verified Return Note") },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -706,56 +774,21 @@ fun AdminEscrowLedgerSection(
                         val oid = target.orderId
                         val reason = refundReasonInput
                         refundTarget = null
-                        viewModel.adminRefundEscrowToWallet(oid, reason) { _, msg ->
+                        viewModel.executeVerifiedReturnPaystackRefund(oid, reason) { _, msg ->
                             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_execute_refund_button")
                 ) {
-                    Text("Confirm Refund", fontWeight = FontWeight.Black)
+                    Text("Execute Refund", fontWeight = FontWeight.Black)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { refundTarget = null }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { refundTarget = null }) { Text("Cancel") }
             }
         )
-    }
-}
-
-@Composable
-private fun EscrowMetricTile(
-    title: String,
-    amount: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = Color.White.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
-        modifier = modifier
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-            Text(
-                text = title,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White.copy(alpha = 0.78f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = amount,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Black,
-                color = accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
     }
 }

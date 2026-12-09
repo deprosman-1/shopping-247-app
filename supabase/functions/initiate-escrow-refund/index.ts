@@ -1,0 +1,209 @@
+// Supabase Edge Function: initiate-escrow-refund
+// Deploy: supabase functions deploy initiate-escrow-refund --no-verify-jwt
+// Required Secrets: PAYSTACK_SECRET_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+function jsonResp(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return jsonResp({ status: false, message: "Method not allowed" }, 405);
+
+  const paystackSecret = Deno.env.get("PAYSTACK_SECRET_KEY")?.trim();
+  const supabaseUrl = Deno.env.get("SUPABASE_URL")?.trim();
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
+
+  if (!paystackSecret || !supabaseUrl || !serviceRoleKey) {
+    return jsonResp({ status: false, message: "Missing Paystack or Supabase service configuration." }, 500);
+  }
+
+  const supabase = createClient(supabaseUrl, serviceRoleKey);
+
+  try {
+    const body = await req.json();
+    const action = String(body.action ?? "freeze_dispute").trim().toLowerCase();
+    const orderId = String(body.order_id ?? "").trim();
+    const faultCategory = String(body.fault_category ?? "").trim();
+    const reason = String(body.reason ?? "").trim();
+    const photoUrl = String(body.photo_url ?? "").trim();
+    const actorId = String(body.actor_id ?? "customer").trim();
+
+    if (!orderId) return jsonResp({ status: false, message: "order_id is required." }, 400);
+
+    const { data: tx } = await supabase
+      .from("escrow_transactions")
+      .select("*")
+      .eq("order_id", orderId)
+      .maybeSingle();
+
+    if (!tx) return jsonResp({ status: false, message: `Escrow record not found for order ${orderId}.` }, 404);
+
+    if (action === "freeze_dispute") {
+      if (tx.escrow_status !== "in_escrow_1hr_inspection") {
+        return jsonResp(
+          { status: false, message: `Dispute freeze is only permitted during in_escrow_1hr_inspection (current: ${tx.escrow_status}).` },
+          409,
+        );
+      }
+
+      if (tx.escrow_expires_at && new Date(tx.escrow_expires_at).getTime() <= Date.now()) {
+        return jsonResp(
+          { status: false, message: "The 1-hour inspection window has already expired; escrow cannot be frozen." },
+          409,
+        );
+      }
+
+      if (!faultCategory || !photoUrl) {
+        return jsonResp(
+          { status: false, message: "Both fault_category and unboxing photo_url are required to freeze escrow." },
+          400,
+        );
+      }
+
+      const freezeNote = `DISPUTED HOLD (${faultCategory}) — Frozen during 1-hr inspection${reason ? `: ${reason}` : ""}`;
+      await supabase
+        .from("escrow_transactions")
+        .update({
+          escrow_status: "disputed_hold",
+          dispute_flag: true,
+          dispute_category: faultCategory,
+          dispute_photo_url: photoUrl,
+          note: freezeNote,
+        })
+        .eq("order_id", orderId);
+
+      await supabase
+        .from("escrow_ledger")
+        .update({ status: "DISPUTED", note: freezeNote })
+        .eq("order_id", orderId);
+
+      await supabase
+        .from("orders")
+        .update({
+          cashless_state: "disputed_hold",
+          escrow_status: "DISPUTED",
+          dispute_flag: true,
+          verification_note: freezeNote,
+        })
+        .eq("order_id", orderId);
+
+      await supabase.from("audit_logs").insert({
+        id: `AUD-DISP-${Date.now()}`,
+        order_id: orderId,
+        actor_role: "CUSTOMER",
+        actor_id: actorId,
+        action: "DISPUTE_FREEZE_1HR_ESCROW",
+        details_json: { fault_category: faultCategory, reason, photo_url: photoUrl },
+      });
+
+      return jsonResp({
+        status: true,
+        order_id: orderId,
+        escrow_status: "disputed_hold",
+        message: "Dispute registered — 1-hour escrow countdown frozen and split payouts blocked.",
+      });
+    }
+
+    if (action === "execute_refund") {
+      if (tx.escrow_status === "refunded") {
+        return jsonResp({ status: true, order_id: orderId, message: "Order already refunded." });
+      }
+      if (tx.escrow_status === "released") {
+        return jsonResp({ status: false, message: "Cannot refund: escrow split payout has already been released." }, 409);
+      }
+
+      const paystackRef = String(tx.paystack_reference ?? "").trim();
+      const amountKobo = Math.max(0, Math.round(Number(tx.amount_kobo ?? 0)));
+      if (!paystackRef || amountKobo < 100) {
+        return jsonResp({ status: false, message: "Missing verified Paystack transaction reference for refund." }, 400);
+      }
+
+      const refundRes = await fetch("https://api.paystack.co/refund", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${paystackSecret}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          transaction: paystackRef,
+          amount: amountKobo,
+          currency: "NGN",
+          customer_note: reason || `Refund after return pickup (${orderId})`,
+          merchant_note: `Disputed 1-hr escrow refund (${faultCategory || tx.dispute_category || "dispute"})`,
+        }),
+      });
+      const refundJson = await refundRes.json();
+      if (!refundRes.ok || !refundJson?.status) {
+        return jsonResp(
+          { status: false, message: refundJson?.message || "Paystack Refund API rejected request." },
+          refundRes.ok ? 422 : refundRes.status,
+        );
+      }
+
+      const refundRef = String(refundJson?.data?.id ?? refundJson?.data?.transaction?.reference ?? `RF-${paystackRef}`);
+      const nowIso = new Date().toISOString();
+      const nowMs = Date.now();
+      const refundNote = `Paystack Cashless Refund Issued (${refundRef}) • ₦${Math.round(amountKobo / 100).toLocaleString("en-NG")}`;
+
+      await supabase
+        .from("escrow_transactions")
+        .update({
+          escrow_status: "refunded",
+          refunded_at: nowIso,
+          note: refundNote,
+        })
+        .eq("order_id", orderId);
+
+      await supabase
+        .from("escrow_ledger")
+        .update({ status: "REFUNDED", refunded_at: nowMs, note: refundNote })
+        .eq("order_id", orderId);
+
+      await supabase
+        .from("orders")
+        .update({
+          status: "CANCELLED",
+          payment_status: "refunded",
+          cashless_state: "refunded",
+          escrow_status: "REFUNDED",
+          verification_note: refundNote,
+        })
+        .eq("order_id", orderId);
+
+      await supabase.from("audit_logs").insert({
+        id: `AUD-REF-${Date.now()}`,
+        order_id: orderId,
+        actor_role: "ADMIN",
+        actor_id: actorId,
+        action: "PAYSTACK_CASHLESS_REFUND_EXECUTED",
+        details_json: { paystack_reference: paystackRef, refund_reference: refundRef, amount_kobo: amountKobo },
+      });
+
+      return jsonResp({
+        status: true,
+        order_id: orderId,
+        refund_reference: refundRef,
+        message: refundNote,
+      });
+    }
+
+    return jsonResp({ status: false, message: `Unsupported refund action: ${action}` }, 400);
+  } catch (err) {
+    return jsonResp(
+      { status: false, message: err instanceof Error ? err.message : "Escrow dispute/refund failed" },
+      500,
+    );
+  }
+});

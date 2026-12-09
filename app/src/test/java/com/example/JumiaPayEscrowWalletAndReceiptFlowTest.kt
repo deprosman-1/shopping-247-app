@@ -454,8 +454,8 @@ class JumiaPayEscrowWalletAndReceiptFlowTest {
     }
 
     @Test
-    fun escrowAutoRelease_reducesWindowTo24Hours_staysHeldOnDeliveredAndAutoReleasesAfterOneDay() = runBlocking {
-        val prod = seedTestProduct("prod-24h-escrow", 24000.0)
+    fun escrowAutoRelease_holdsForOneHourInspectionWindow_andAutoReleasesAtExpiry() = runBlocking {
+        val prod = seedTestProduct("prod-1h-escrow", 24000.0)
         viewModel.addToCart(prod, "ODIYA", "42", ProductColor("Black", "#111827"))
 
         val beforeOrderMs = System.currentTimeMillis()
@@ -467,7 +467,7 @@ class JumiaPayEscrowWalletAndReceiptFlowTest {
             deliveryAddress = "Victoria Island, Lagos",
             paymentMethod = PaymentMethod.PAYSTACK,
             paymentAccountOrTerminal = "Paystack",
-            paymentReference = "PSK-24H-9001",
+            paymentReference = "PSK-1H-9001",
             senderName = "Kemi Lawal",
             deliveryConditionTitle = "Express",
             deliveryFeeAmount = 0.0,
@@ -478,18 +478,17 @@ class JumiaPayEscrowWalletAndReceiptFlowTest {
         )
         pumpLooper(16)
 
-        val oneDayMs = 24L * 60L * 60L * 1000L
-        val twoDaysMs = 2L * oneDayMs
+        val oneHourMs = MainViewModel.ONE_HOUR_INSPECTION_ESCROW_MS
         val placedOrder = viewModel.allOrders.value.first { it.orderId == orderId }
         val ledgerEntry = viewModel.escrowLedger.value.first { it.orderId == orderId }
         assertEquals(EscrowStatus.HELD, placedOrder.escrowStatus)
         assertTrue(
-            "Escrow deadline must be within ~24h (not 7 days)",
-            placedOrder.escrowReleaseAt in (beforeOrderMs + oneDayMs - 10_000L)..(System.currentTimeMillis() + twoDaysMs)
+            "Escrow deadline must be 1 hour",
+            placedOrder.escrowReleaseAt in (beforeOrderMs + oneHourMs - 10_000L)..(System.currentTimeMillis() + oneHourMs + 10_000L)
         )
-        assertTrue(ledgerEntry.releaseAfterAt <= System.currentTimeMillis() + oneDayMs + 10_000L)
+        assertTrue(ledgerEntry.releaseAfterAt <= System.currentTimeMillis() + oneHourMs + 10_000L)
 
-        // Marking Order DELIVERED by Admin must NOT auto-release Escrow immediately; it stays HELD with 24h cap
+        // Marking Order DELIVERED by Admin keeps Escrow HELD until inspection passes
         viewModel.updateOrderStatus(orderId, OrderStatus.DELIVERED, "Delivered by courier")
         pumpLooper(16)
         val deliveredOrder = viewModel.allOrders.value.first { it.orderId == orderId }
@@ -499,18 +498,18 @@ class JumiaPayEscrowWalletAndReceiptFlowTest {
         assertEquals(EscrowStatus.HELD, heldAfterDelivered.status)
         assertEquals(24000.0, viewModel.userWallet.value.lockedEscrowNaira, 0.01)
 
-        // At +23 hours (before 24h expires), funds must remain HELD
+        // At +59 mins (before 1 hour expires), funds must remain HELD
         viewModel.processExpiredEscrowReleasesLocalAndCloud(nowMillis = heldAfterDelivered.releaseAfterAt - 60_000L)
         pumpLooper(8)
         assertEquals(EscrowStatus.HELD, viewModel.escrowLedger.value.first { it.orderId == orderId }.status)
 
-        // Once 24 hours pass (now >= releaseAfterAt), Escrow automatically releases
+        // Once 1 hour passes (now >= releaseAfterAt), Escrow automatically releases
         viewModel.processExpiredEscrowReleasesLocalAndCloud(nowMillis = heldAfterDelivered.releaseAfterAt + 1_000L)
         pumpLooper(12)
         val releasedEntry = viewModel.escrowLedger.value.first { it.orderId == orderId }
         assertEquals(EscrowStatus.RELEASED, releasedEntry.status)
         assertEquals(EscrowStatus.RELEASED, viewModel.allOrders.value.first { it.orderId == orderId }.escrowStatus)
-        assertTrue(releasedEntry.note.contains("24-hour"))
+        assertTrue(releasedEntry.note.contains("1-hour", ignoreCase = true))
         assertEquals(0.0, viewModel.userWallet.value.lockedEscrowNaira, 0.01)
     }
 }
