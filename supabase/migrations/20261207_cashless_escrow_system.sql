@@ -305,47 +305,53 @@ DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.escrow_payouts;
 DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.audit_logs; EXCEPTION WHEN OTHERS THEN NULL; END $$;
 
 -- 10. PG_CRON 1-MINUTE ESCROW RELEASE WORKER
--- Replace <YOUR_PROJECT_REF> and set `cron_secret` in Supabase Vault (or `ALTER DATABASE postgres SET app.settings.cron_secret = '...'`) before enabling.
+-- Preserves an already-configured live cron job; replaces <YOUR_PROJECT_REF> in CI when PROJECT_REF is known.
 DO $$
 DECLARE
     v_existing_job_id BIGINT;
+    v_target_url TEXT := COALESCE(
+        NULLIF(current_setting('app.settings.supabase_url', true), ''),
+        'https://<YOUR_PROJECT_REF>.supabase.co'
+    );
 BEGIN
     SELECT jobid INTO v_existing_job_id
     FROM cron.job
     WHERE jobname = 'cashless_escrow_1min_auto_release'
     LIMIT 1;
 
+    -- Preserve an already-configured live cron job (which already carries the live x-cron-secret)
     IF v_existing_job_id IS NOT NULL THEN
-        PERFORM cron.unschedule(v_existing_job_id);
+        RETURN;
     END IF;
 
-    PERFORM cron.schedule(
-        'cashless_escrow_1min_auto_release',
-        '* * * * *',
-        $cron$
-        SELECT net.http_post(
-            url := COALESCE(
-                NULLIF(current_setting('app.settings.supabase_url', true), ''),
-                'https://<YOUR_PROJECT_REF>.supabase.co'
-            ) || '/functions/v1/process-escrow-releases',
-            headers := jsonb_build_object(
-                'Content-Type', 'application/json',
-                'x-cron-secret', COALESCE(current_setting('app.settings.cron_secret', true), '')
-            ),
-            body := '{"action":"cron_auto_release","actor_id":"pg_cron_1min"}'::jsonb
-        )
-        WHERE EXISTS (
-            SELECT 1
-            FROM public.escrow_transactions
-            WHERE escrow_status = 'in_escrow_1hr_inspection'
-              AND dispute_flag = FALSE
-              AND escrow_expires_at IS NOT NULL
-              AND escrow_expires_at <= NOW()
+    IF v_target_url NOT LIKE '%<YOUR_PROJECT_REF>%' THEN
+        PERFORM cron.schedule(
+            'cashless_escrow_1min_auto_release',
+            '* * * * *',
+            $cron$
+            SELECT net.http_post(
+                url := COALESCE(
+                    NULLIF(current_setting('app.settings.supabase_url', true), ''),
+                    'https://<YOUR_PROJECT_REF>.supabase.co'
+                ) || '/functions/v1/process-escrow-releases',
+                headers := jsonb_build_object(
+                    'Content-Type', 'application/json',
+                    'x-cron-secret', COALESCE(current_setting('app.settings.cron_secret', true), '')
+                ),
+                body := '{"action":"cron_auto_release","actor_id":"pg_cron_1min"}'::jsonb
+            )
+            WHERE EXISTS (
+                SELECT 1
+                FROM public.escrow_transactions
+                WHERE escrow_status = 'in_escrow_1hr_inspection'
+                  AND dispute_flag = FALSE
+                  AND escrow_expires_at IS NOT NULL
+                  AND escrow_expires_at <= NOW()
+            );
+            $cron$
         );
-        $cron$
-    );
+    END IF;
 EXCEPTION WHEN OTHERS THEN
-    -- Non-fatal if pg_cron requires Dashboard Vault setup first
     NULL;
 END $$;
 

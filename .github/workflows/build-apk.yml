@@ -50,6 +50,7 @@ jobs:
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           SECRET_SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.SUPABASE_URL_KEY || vars.SUPABASE_URL }}
           SECRET_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY }}
+          SECRET_PAYSTACK_PUBLIC_KEY: ${{ secrets.PAYSTACK_PUBLIC_KEY || vars.PAYSTACK_PUBLIC_KEY }}
         run: |
           STORE_PASS="${SECRET_STORE_PASSWORD:-DeprosMall247Release}"
           KEY_PASS="${SECRET_KEY_PASSWORD:-$STORE_PASS}"
@@ -72,12 +73,16 @@ jobs:
           keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASS"
           CLEAN_SB_URL="$(printf '%s' "$SECRET_SUPABASE_URL" | tr -d '\r\n"'\'' ')"
           CLEAN_SB_KEY="$(printf '%s' "$SECRET_SUPABASE_ANON_KEY" | tr -d '\r\n"'\'' ')"
+          CLEAN_PS_PUB="$(printf '%s' "$SECRET_PAYSTACK_PUBLIC_KEY" | tr -d '\r\n"'\'' ')"
           : > .env
           if [ -n "$CLEAN_SB_URL" ]; then
             printf "SUPABASE_URL=%s\n" "$CLEAN_SB_URL" >> .env
           fi
           if [ -n "$CLEAN_SB_KEY" ]; then
             printf "SUPABASE_ANON_KEY=%s\n" "$CLEAN_SB_KEY" >> .env
+          fi
+          if [ -n "$CLEAN_PS_PUB" ]; then
+            printf "PAYSTACK_PUBLIC_KEY=%s\n" "$CLEAN_PS_PUB" >> .env
           fi
           if [ -n "$CLEAN_SB_URL" ] && [ -n "$CLEAN_SB_KEY" ]; then
             echo "::notice::Supabase secrets detected — customer APKs will auto-connect to Store Cloud."
