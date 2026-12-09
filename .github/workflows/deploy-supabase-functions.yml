@@ -23,7 +23,7 @@ jobs:
           SB_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
           SB_URL: ${{ secrets.SUPABASE_URL || secrets.SUPABASE_URL_KEY || vars.SUPABASE_URL }}
         run: |
-          TOKEN_MATCH="$(printf '%s' "$SB_ACCESS_TOKEN" | grep -oE '[Ss]bp_[A-Za-z0-9]+' | head -n1 | sed 's/^Sbp_/sbp_/' || true)"
+          TOKEN_MATCH="$(printf '%s' "$SB_ACCESS_TOKEN" | grep -oE '[Ss]bp_[A-Za-z0-9_-]+' | head -n1 | sed 's/^Sbp_/sbp_/' || true)"
           if [ -n "$TOKEN_MATCH" ]; then
             TOKEN="$TOKEN_MATCH"
           else
@@ -40,10 +40,14 @@ jobs:
           if [ -z "$TOKEN" ] || [ -z "$REF" ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Missing SUPABASE_ACCESS_TOKEN or valid SUPABASE_URL/SUPABASE_PROJECT_REF in GitHub Secrets. Skipping automated Supabase deployment."
+          elif printf '%s' "$TOKEN" | grep -qE '^eyJ'; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::error::SUPABASE_ACCESS_TOKEN in GitHub Secrets looks like a JWT key (eyJ...), not a Supabase Personal Access Token (sbp_...). Create one at https://supabase.com/dashboard/account/tokens"
+            exit 1
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
             echo "project_ref=$REF" >> "$GITHUB_OUTPUT"
-            echo "Validated Project Ref: $REF (token prefix: ${TOKEN:0:7}...)"
+            echo "Validated Project Ref: $REF (token prefix: ${TOKEN:0:7}..., length: ${#TOKEN})"
           fi
 
       - name: Setup Supabase CLI
@@ -60,7 +64,7 @@ jobs:
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          TOKEN_MATCH="$(printf '%s' "$RAW_ACCESS_TOKEN" | grep -oE '[Ss]bp_[A-Za-z0-9]+' | head -n1 | sed 's/^Sbp_/sbp_/' || true)"
+          TOKEN_MATCH="$(printf '%s' "$RAW_ACCESS_TOKEN" | grep -oE '[Ss]bp_[A-Za-z0-9_-]+' | head -n1 | sed 's/^Sbp_/sbp_/' || true)"
           if [ -n "$TOKEN_MATCH" ]; then
             export SUPABASE_ACCESS_TOKEN="$TOKEN_MATCH"
           else
@@ -170,7 +174,7 @@ jobs:
           TERMII_API_KEY: ${{ secrets.TERMII_API_KEY }}
           TERMII_SENDER_ID: ${{ secrets.TERMII_SENDER_ID }}
         run: |
-          TOKEN_MATCH="$(printf '%s' "$RAW_ACCESS_TOKEN" | grep -oE '[Ss]bp_[A-Za-z0-9]+' | head -n1 | sed 's/^Sbp_/sbp_/' || true)"
+          TOKEN_MATCH="$(printf '%s' "$RAW_ACCESS_TOKEN" | grep -oE '[Ss]bp_[A-Za-z0-9_-]+' | head -n1 | sed 's/^Sbp_/sbp_/' || true)"
           if [ -n "$TOKEN_MATCH" ]; then
             export SUPABASE_ACCESS_TOKEN="$TOKEN_MATCH"
           else
