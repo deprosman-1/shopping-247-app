@@ -599,6 +599,15 @@ fun OrderPodPaystackAccountCard(
                         }
                     }
                 }
+                if (!order.isCreditAlertConfirmed) {
+                    DirectBankPortalLauncherSection(
+                        recipientBankName = resolvedBank,
+                        accountNumber = resolvedAcctNum,
+                        accountName = resolvedAcctName,
+                        storeName = "Shoppapp",
+                        amountNaira = order.totalAmount
+                    )
+                }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))

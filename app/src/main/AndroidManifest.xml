@@ -52,6 +52,26 @@
         <package android:name="com.moniepoint.business" />
         <package android:name="com.transsnet.palmpay" />
         <package android:name="com.palmpay.business" />
+        <package android:name="com.kudabank.app" />
+        <package android:name="com.gtbank.gtworldv1" />
+        <package android:name="com.gtbank.gtmobile" />
+        <package android:name="com.accessbank.accessmore" />
+        <package android:name="com.accessbank.nextgen" />
+        <package android:name="com.zenithBank.eazymoney" />
+        <package android:name="com.firstbank.firstmobile" />
+        <package android:name="com.uba.vericash" />
+        <package android:name="com.ubagroup.mobilebanking" />
+        <package android:name="com.wemabank.alat.prod" />
+        <package android:name="com.fidelitybank.mobile" />
+        <package android:name="com.stanbicibtc.mobile" />
+        <package android:name="com.fcmb.mobile" />
+        <package android:name="com.polarisbanklimited.vulte" />
+        <package android:name="com.sterling.onebank" />
+        <package android:name="ng.com.sterling.onebank" />
+        <package android:name="com.unionbank.ecommerce" />
+        <package android:name="com.ecobank.mobileapp" />
+        <package android:name="ng.com.fairmoney.fairmoney" />
+        <package android:name="com.paylater.ng" />
     </queries>
 
     <application

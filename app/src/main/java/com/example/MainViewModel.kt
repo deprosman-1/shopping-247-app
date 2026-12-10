@@ -13539,6 +13539,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                         if (psResult.accountNumber.isNotBlank()) {
                             _checkoutOneTimeAccount.value = psResult
+                            val cleanAcct = com.example.util.MerchantAppLauncher.sanitizeAccountNumberForClipboard(psResult.accountNumber)
+                            if (cleanAcct.isNotBlank()) {
+                                val appCtx = getApplication<Application>()
+                                val plainAmt = String.format(Locale.US, "%.2f", remainder)
+                                val formattedAmt = "₦${String.format(Locale.US, "%,.0f", remainder)}"
+                                com.example.util.MerchantAppLauncher.copyAccountToClipboard(appCtx, cleanAcct, plainAmt)
+                                com.example.util.MerchantPaymentOverlayManager.startOverlaySession(
+                                    overlay = com.example.util.ActiveMerchantPaymentOverlay(
+                                        merchantTitle = psResult.bankName.ifBlank { "Paystack-Titan" },
+                                        packageName = null,
+                                        accountNumber = cleanAcct,
+                                        accountName = psResult.accountName.ifBlank { profile.storeName },
+                                        storeName = profile.storeName.ifBlank { "Shoppapp" },
+                                        payableAmount = remainder,
+                                        formattedAmount = formattedAmt,
+                                        plainAmount = plainAmt
+                                    ),
+                                    requestAutoPip = false
+                                )
+                                com.example.util.ShopNotificationHelper.notifyActiveMerchantPaymentDetails(
+                                    context = appCtx,
+                                    merchantTitle = psResult.bankName.ifBlank { "Paystack-Titan" },
+                                    accountNumber = cleanAcct,
+                                    accountName = psResult.accountName.ifBlank { profile.storeName },
+                                    formattedAmount = formattedAmt,
+                                    plainAmount = plainAmt
+                                )
+                            }
                         }
                         if (psResult.authorizationUrl.isNotBlank()) {
                             _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState(
@@ -13622,6 +13650,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val map = _podGeneratedAccounts.value.toMutableMap().apply { put(orderId, res) }
                 _podGeneratedAccounts.value = map
                 persistPodGeneratedAccounts(map)
+                val cleanAcct = com.example.util.MerchantAppLauncher.sanitizeAccountNumberForClipboard(res.accountNumber)
+                if (cleanAcct.isNotBlank()) {
+                    val appCtx = getApplication<Application>()
+                    val plainAmt = String.format(Locale.US, "%.2f", ord.totalAmount)
+                    val formattedAmt = "₦${String.format(Locale.US, "%,.0f", ord.totalAmount)}"
+                    com.example.util.MerchantAppLauncher.copyAccountToClipboard(appCtx, cleanAcct, plainAmt)
+                    com.example.util.MerchantPaymentOverlayManager.startOverlaySession(
+                        overlay = com.example.util.ActiveMerchantPaymentOverlay(
+                            merchantTitle = res.bankName.ifBlank { "Paystack-Titan" },
+                            packageName = null,
+                            accountNumber = cleanAcct,
+                            accountName = res.accountName.ifBlank { profile.storeName },
+                            storeName = profile.storeName.ifBlank { "Shoppapp" },
+                            payableAmount = ord.totalAmount,
+                            formattedAmount = formattedAmt,
+                            plainAmount = plainAmt
+                        ),
+                        requestAutoPip = false
+                    )
+                    com.example.util.ShopNotificationHelper.notifyActiveMerchantPaymentDetails(
+                        context = appCtx,
+                        merchantTitle = res.bankName.ifBlank { "Paystack-Titan" },
+                        accountNumber = cleanAcct,
+                        accountName = res.accountName.ifBlank { profile.storeName },
+                        formattedAmount = formattedAmt,
+                        plainAmount = plainAmt
+                    )
+                }
             }
             recordEscrowAuditLog(
                 orderId = orderId,

@@ -69,6 +69,15 @@ object MerchantPaymentOverlayManager {
     }
 }
 
+data class NigerianBankPortal(
+    val id: String,
+    val displayName: String,
+    val shortLabel: String,
+    val packageNames: List<String>,
+    val playStoreUrl: String,
+    val brandAccentHex: Long
+)
+
 data class MerchantLaunchResult(
     val launchedInstalledApp: Boolean,
     val installedPackageName: String?,
@@ -82,8 +91,163 @@ data class MerchantLaunchResult(
 
 object MerchantAppLauncher {
 
+    val supportedBankPortals: List<NigerianBankPortal> = listOf(
+        NigerianBankPortal(
+            id = "opay",
+            displayName = "OPay",
+            shortLabel = "OPay",
+            packageNames = listOf("team.opay.pay", "team.opay.pay.merchant", "com.opay.pay"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=team.opay.pay",
+            brandAccentHex = 0xFF00C48C
+        ),
+        NigerianBankPortal(
+            id = "moniepoint",
+            displayName = "Moniepoint",
+            shortLabel = "Moniepoint",
+            packageNames = listOf("com.moniepoint.personal", "com.moniepoint.business"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.moniepoint.personal",
+            brandAccentHex = 0xFF1D4ED8
+        ),
+        NigerianBankPortal(
+            id = "palmpay",
+            displayName = "PalmPay",
+            shortLabel = "PalmPay",
+            packageNames = listOf("com.transsnet.palmpay", "com.palmpay.business"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.transsnet.palmpay",
+            brandAccentHex = 0xFF7C3AED
+        ),
+        NigerianBankPortal(
+            id = "kuda",
+            displayName = "Kuda Bank",
+            shortLabel = "Kuda",
+            packageNames = listOf("com.kudabank.app"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.kudabank.app",
+            brandAccentHex = 0xFF40196D
+        ),
+        NigerianBankPortal(
+            id = "gtbank",
+            displayName = "GTWorld (GTBank)",
+            shortLabel = "GTWorld",
+            packageNames = listOf("com.gtbank.gtworldv1", "com.gtbank.gtmobile"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.gtbank.gtworldv1",
+            brandAccentHex = 0xFFDD4F05
+        ),
+        NigerianBankPortal(
+            id = "access",
+            displayName = "Access More",
+            shortLabel = "Access",
+            packageNames = listOf("com.accessbank.accessmore", "com.accessbank.nextgen"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.accessbank.accessmore",
+            brandAccentHex = 0xFFEA580C
+        ),
+        NigerianBankPortal(
+            id = "zenith",
+            displayName = "Zenith Bank",
+            shortLabel = "Zenith",
+            packageNames = listOf("com.zenithBank.eazymoney"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.zenithBank.eazymoney",
+            brandAccentHex = 0xFFDC2626
+        ),
+        NigerianBankPortal(
+            id = "firstbank",
+            displayName = "FirstMobile",
+            shortLabel = "FirstBank",
+            packageNames = listOf("com.firstbank.firstmobile"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.firstbank.firstmobile",
+            brandAccentHex = 0xFF003B6F
+        ),
+        NigerianBankPortal(
+            id = "uba",
+            displayName = "UBA Mobile",
+            shortLabel = "UBA",
+            packageNames = listOf("com.uba.vericash", "com.ubagroup.mobilebanking"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.uba.vericash",
+            brandAccentHex = 0xFFD92D20
+        ),
+        NigerianBankPortal(
+            id = "alat",
+            displayName = "ALAT by Wema",
+            shortLabel = "ALAT",
+            packageNames = listOf("com.wemabank.alat.prod"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.wemabank.alat.prod",
+            brandAccentHex = 0xFF9E1B32
+        ),
+        NigerianBankPortal(
+            id = "fidelity",
+            displayName = "Fidelity Mobile",
+            shortLabel = "Fidelity",
+            packageNames = listOf("com.fidelitybank.mobile"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.fidelitybank.mobile",
+            brandAccentHex = 0xFF0B6E4F
+        ),
+        NigerianBankPortal(
+            id = "stanbic",
+            displayName = "Stanbic IBTC",
+            shortLabel = "Stanbic",
+            packageNames = listOf("com.stanbicibtc.mobile"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.stanbicibtc.mobile",
+            brandAccentHex = 0xFF0033A1
+        ),
+        NigerianBankPortal(
+            id = "fcmb",
+            displayName = "FCMB Mobile",
+            shortLabel = "FCMB",
+            packageNames = listOf("com.fcmb.mobile"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.fcmb.mobile",
+            brandAccentHex = 0xFF5C1D68
+        ),
+        NigerianBankPortal(
+            id = "polaris",
+            displayName = "Polaris VULTe",
+            shortLabel = "VULTe",
+            packageNames = listOf("com.polarisbanklimited.vulte"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.polarisbanklimited.vulte",
+            brandAccentHex = 0xFF4F46E5
+        ),
+        NigerianBankPortal(
+            id = "sterling",
+            displayName = "Sterling OneBank",
+            shortLabel = "OneBank",
+            packageNames = listOf("com.sterling.onebank", "ng.com.sterling.onebank"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=ng.com.sterling.onebank",
+            brandAccentHex = 0xFFB91C1C
+        ),
+        NigerianBankPortal(
+            id = "union",
+            displayName = "UnionMobile",
+            shortLabel = "Union",
+            packageNames = listOf("com.unionbank.ecommerce"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.unionbank.ecommerce",
+            brandAccentHex = 0xFF0284C7
+        ),
+        NigerianBankPortal(
+            id = "ecobank",
+            displayName = "Ecobank Mobile",
+            shortLabel = "Ecobank",
+            packageNames = listOf("com.ecobank.mobileapp"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.ecobank.mobileapp",
+            brandAccentHex = 0xFF0369A1
+        ),
+        NigerianBankPortal(
+            id = "fairmoney",
+            displayName = "FairMoney",
+            shortLabel = "FairMoney",
+            packageNames = listOf("ng.com.fairmoney.fairmoney"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=ng.com.fairmoney.fairmoney",
+            brandAccentHex = 0xFF16A34A
+        ),
+        NigerianBankPortal(
+            id = "carbon",
+            displayName = "Carbon",
+            shortLabel = "Carbon",
+            packageNames = listOf("com.paylater.ng"),
+            playStoreUrl = "https://play.google.com/store/apps/details?id=com.paylater.ng",
+            brandAccentHex = 0xFF7C3AED
+        )
+    )
+
     fun candidatePackages(method: PaymentMethod): List<String> = when (method) {
-        PaymentMethod.OPAY -> listOf("team.opay.pay", "team.opay.pay.merchant")
+        PaymentMethod.OPAY -> listOf("team.opay.pay", "team.opay.pay.merchant", "com.opay.pay")
         PaymentMethod.MONIEPOINT -> listOf("com.moniepoint.personal", "com.moniepoint.business")
         PaymentMethod.PALMPAY -> listOf("com.transsnet.palmpay", "com.palmpay.business")
         else -> emptyList()
@@ -375,6 +539,148 @@ object MerchantAppLauncher {
             embeddedPlainAmount = plainAmt,
             pipEntered = false
         )
+    }
+
+    fun findInstalledPortalPackage(context: Context, portal: NigerianBankPortal): String? {
+        val pm = context.packageManager ?: return null
+        for (pkg in portal.packageNames) {
+            val launchIntent = runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull()
+            if (launchIntent != null) return pkg
+            val hasPkg = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull() != null
+            if (hasPkg) return pkg
+        }
+        return null
+    }
+
+    fun detectInstalledBankPortals(context: Context): List<Pair<NigerianBankPortal, String>> {
+        return supportedBankPortals.mapNotNull { portal ->
+            val pkg = findInstalledPortalPackage(context, portal)
+            if (pkg != null) portal to pkg else null
+        }
+    }
+
+    fun launchBankPortalForOneTimeAccount(
+        context: Context,
+        portal: NigerianBankPortal,
+        recipientBankName: String,
+        accountNumber: String,
+        accountName: String,
+        storeName: String,
+        payableAmount: Double
+    ): MerchantLaunchResult {
+        val cleanAccount = sanitizeAccountNumberForClipboard(accountNumber)
+        val installedPkg = findInstalledPortalPackage(context, portal)
+        if (cleanAccount.isBlank()) {
+            return MerchantLaunchResult(
+                launchedInstalledApp = false,
+                installedPackageName = installedPkg,
+                playStoreUrl = portal.playStoreUrl,
+                clipboardSet = false
+            )
+        }
+        val naira = NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
+            maximumFractionDigits = 2
+        }
+        val formattedAmt = naira.format(payableAmount)
+        val plainAmt = String.format(Locale.US, "%.2f", payableAmount)
+        val clipboardOk = copyAccountToClipboard(context, cleanAccount, plainAmt)
+        val bankDisplay = recipientBankName.ifBlank { "Paystack-Titan" }
+
+        val overlay = ActiveMerchantPaymentOverlay(
+            merchantTitle = "$bankDisplay via ${portal.displayName}",
+            packageName = installedPkg,
+            accountNumber = cleanAccount,
+            accountName = "$bankDisplay • ${accountName.ifBlank { storeName }}",
+            storeName = storeName.ifBlank { "Shoppapp" },
+            payableAmount = payableAmount,
+            formattedAmount = formattedAmt,
+            plainAmount = plainAmt
+        )
+        MerchantPaymentOverlayManager.startOverlaySession(
+            overlay = overlay,
+            requestAutoPip = installedPkg != null
+        )
+
+        ShopNotificationHelper.notifyActiveMerchantPaymentDetails(
+            context = context,
+            merchantTitle = "$bankDisplay (${portal.displayName})",
+            accountNumber = cleanAccount,
+            accountName = accountName.ifBlank { storeName },
+            formattedAmount = formattedAmt,
+            plainAmount = plainAmt
+        )
+
+        if (installedPkg != null) {
+            val intent = runCatching {
+                context.packageManager?.getLaunchIntentForPackage(installedPkg)
+            }.getOrNull()?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra("odiya_account_number", cleanAccount)
+                putExtra("odiya_account_name", accountName)
+                putExtra("odiya_store_name", storeName)
+                putExtra("odiya_payable_amount", plainAmt)
+                putExtra("odiya_formatted_amount", formattedAmt)
+                putExtra("account_number", cleanAccount)
+                putExtra("accountNumber", cleanAccount)
+                putExtra("bank_name", bankDisplay)
+                putExtra("amount", plainAmt)
+                putExtra("AMOUNT", plainAmt)
+                putExtra("formatted_amount", formattedAmt)
+                putExtra(Intent.EXTRA_TEXT, "$cleanAccount | $bankDisplay | $formattedAmt | $accountName")
+            }
+
+            val pipEntered = if (intent != null) tryEnterPaymentPipMode(context, overlay) else false
+            val started = if (intent != null) {
+                runCatching {
+                    context.startActivity(intent)
+                    true
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+            return MerchantLaunchResult(
+                launchedInstalledApp = started,
+                installedPackageName = installedPkg,
+                playStoreUrl = portal.playStoreUrl,
+                clipboardSet = clipboardOk,
+                embeddedAccountNumber = cleanAccount,
+                embeddedFormattedAmount = formattedAmt,
+                embeddedPlainAmount = plainAmt,
+                pipEntered = pipEntered
+            )
+        }
+
+        return MerchantLaunchResult(
+            launchedInstalledApp = false,
+            installedPackageName = null,
+            playStoreUrl = portal.playStoreUrl,
+            clipboardSet = clipboardOk,
+            embeddedAccountNumber = cleanAccount,
+            embeddedFormattedAmount = formattedAmt,
+            embeddedPlainAmount = plainAmt,
+            pipEntered = false
+        )
+    }
+
+    fun openGooglePlayForBankPortal(context: Context, portal: NigerianBankPortal): Boolean {
+        val pkg = portal.packageNames.firstOrNull().orEmpty()
+        if (pkg.isNotBlank()) {
+            val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val marketOk = runCatching {
+                context.startActivity(marketIntent)
+                true
+            }.getOrDefault(false)
+            if (marketOk) return true
+        }
+        val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(portal.playStoreUrl)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(webIntent)
+            true
+        }.getOrDefault(false)
     }
 
     fun openGooglePlayForNewCustomer(context: Context, method: PaymentMethod): Boolean {

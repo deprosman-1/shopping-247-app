@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,12 +26,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Schedule
@@ -80,6 +84,8 @@ import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.PaystackNavy
 import com.example.ui.theme.PaystackTeal
 import com.example.ui.theme.SuccessGreen
+import com.example.util.MerchantAppLauncher
+import com.example.util.NigerianBankPortal
 import kotlinx.coroutines.delay
 import java.text.NumberFormat
 import java.util.Locale
@@ -95,6 +101,7 @@ fun CustomerOneTimeVirtualAccountCard(
     isPaymentConfirmed: Boolean,
     isCheckingStatus: Boolean = false,
     onCheckStatus: () -> Unit = {},
+    storeName: String = "Shoppapp",
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -197,9 +204,19 @@ fun CustomerOneTimeVirtualAccountCard(
                     Button(
                         enabled = accountNumber.isNotBlank(),
                         onClick = {
-                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cb.setPrimaryClip(ClipData.newPlainText("Paystack Account", accountNumber))
-                            Toast.makeText(context, "Copied 10-digit account $accountNumber ($bankName)", Toast.LENGTH_SHORT).show()
+                            val cleanAcct = MerchantAppLauncher.sanitizeAccountNumberForClipboard(accountNumber)
+                                .ifBlank { accountNumber.trim() }
+                            val plainAmt = String.format(Locale.US, "%.2f", amountNaira)
+                            val copiedBoth = MerchantAppLauncher.copyAccountToClipboard(context, cleanAcct, plainAmt)
+                            if (!copiedBoth) {
+                                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cb.setPrimaryClip(ClipData.newPlainText("Paystack Account", cleanAcct))
+                            }
+                            Toast.makeText(
+                                context,
+                                "Copied $cleanAcct ($bankName) & exact amount ${nairaFmt.format(amountNaira)} — paste inside your bank app",
+                                Toast.LENGTH_LONG
+                            ).show()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
                         shape = RoundedCornerShape(10.dp),
@@ -213,6 +230,16 @@ fun CustomerOneTimeVirtualAccountCard(
                         Text("Copy", fontWeight = FontWeight.Black, fontSize = 12.sp)
                     }
                 }
+            }
+
+            if (!isPaymentConfirmed && accountNumber.isNotBlank()) {
+                DirectBankPortalLauncherSection(
+                    recipientBankName = bankName.ifBlank { "Paystack-Titan" },
+                    accountNumber = accountNumber,
+                    accountName = accountName.ifBlank { storeName },
+                    storeName = storeName,
+                    amountNaira = amountNaira
+                )
             }
 
             if (!isPaymentConfirmed) {
@@ -235,6 +262,331 @@ fun CustomerOneTimeVirtualAccountCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+fun DirectBankPortalLauncherSection(
+    recipientBankName: String,
+    accountNumber: String,
+    accountName: String,
+    storeName: String,
+    amountNaira: Double,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val nairaFmt = remember {
+        NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
+    }
+    val installedPortals = remember(context) {
+        MerchantAppLauncher.detectInstalledBankPortals(context)
+    }
+    val installedIds = remember(installedPortals) {
+        installedPortals.map { it.first.id }.toSet()
+    }
+    var showAllBanksDialog by remember { mutableStateOf(false) }
+    var missingPortalPrompt by remember { mutableStateOf<NigerianBankPortal?>(null) }
+
+    val quickPortals = remember(installedIds) {
+        val defaultTopIds = listOf("opay", "moniepoint", "palmpay")
+        val installedFirst = installedPortals.map { it.first }
+        val defaults = MerchantAppLauncher.supportedBankPortals.filter { it.id in defaultTopIds }
+        (installedFirst + defaults).distinctBy { it.id }
+    }
+
+    fun openPortal(portal: NigerianBankPortal) {
+        val result = MerchantAppLauncher.launchBankPortalForOneTimeAccount(
+            context = context,
+            portal = portal,
+            recipientBankName = recipientBankName,
+            accountNumber = accountNumber,
+            accountName = accountName,
+            storeName = storeName,
+            payableAmount = amountNaira
+        )
+        if (result.launchedInstalledApp) {
+            Toast.makeText(
+                context,
+                "Opening ${portal.displayName} • Copied ${result.embeddedAccountNumber} ($recipientBankName) & ${result.embeddedFormattedAmount}",
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            missingPortalPrompt = portal
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = CyberCyan.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.45f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("direct_bank_portal_launcher_section")
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = Icons.Default.PhoneAndroid,
+                        contentDescription = "Open Customer Bank Portal",
+                        tint = CyberCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "OPEN BANK PORTAL & PASTE ACCOUNT",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = CyberCyan
+                    )
+                }
+                if (installedPortals.isNotEmpty()) {
+                    Text(
+                        text = "${installedPortals.size} installed",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SuccessGreen
+                    )
+                }
+            }
+
+            Text(
+                text = "Tap your bank app below — we auto-copy ${accountNumber} & ${nairaFmt.format(amountNaira)}, float it on screen, and open your app directly. Select '${recipientBankName.ifBlank { "Paystack-Titan" }}' then Paste.",
+                fontSize = 10.5.sp,
+                lineHeight = 14.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                quickPortals.forEach { portal ->
+                    val isInstalled = portal.id in installedIds
+                    val brandColor = Color(portal.brandAccentHex)
+                    Button(
+                        onClick = { openPortal(portal) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isInstalled) brandColor else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (isInstalled) Color.White else MaterialTheme.colorScheme.onSurface
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("open_bank_portal_${portal.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.OpenInNew,
+                            contentDescription = "Open ${portal.displayName}",
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (isInstalled) "Open ${portal.shortLabel}" else portal.shortLabel,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val otherInstalled = installedPortals.filter {
+                            it.first.id !in setOf("opay", "moniepoint", "palmpay")
+                        }
+                        if (otherInstalled.size == 1 && installedPortals.size == 1) {
+                            openPortal(otherInstalled.first().first)
+                        } else {
+                            showAllBanksDialog = true
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.2.dp, CyberCyan),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("open_bank_portal_all_banks")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AccountBalance,
+                        contentDescription = "Choose Bank App",
+                        tint = CyberCyan,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Other Bank App",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CyberCyan
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAllBanksDialog) {
+        val sortedPortals = remember(installedIds) {
+            MerchantAppLauncher.supportedBankPortals.sortedByDescending { it.id in installedIds }
+        }
+        AlertDialog(
+            onDismissRequest = { showAllBanksDialog = false },
+            title = {
+                Text(
+                    text = "Open Your Merchant / Bank App",
+                    fontWeight = FontWeight.Black,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Account ${accountNumber} (${recipientBankName}) & ${nairaFmt.format(amountNaira)} will auto-copy so you can paste straight into Transfer.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    sortedPortals.forEach { portal ->
+                        val installed = portal.id in installedIds
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (installed) Color(portal.brandAccentHex).copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (installed) Color(portal.brandAccentHex) else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = portal.displayName,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        text = if (installed) "Installed on phone • 1-tap open & paste" else "Not detected • Tap to install or copy",
+                                        fontSize = 10.5.sp,
+                                        color = if (installed) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        showAllBanksDialog = false
+                                        openPortal(portal)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (installed) Color(portal.brandAccentHex) else MaterialTheme.colorScheme.primary
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("bank_picker_launch_${portal.id}")
+                                ) {
+                                    Text(
+                                        text = if (installed) "Open" else "Install",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAllBanksDialog = false }) {
+                    Text("Close", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    missingPortalPrompt?.let { missingPortal ->
+        val otherInstalled = installedPortals.firstOrNull()?.first
+        AlertDialog(
+            onDismissRequest = { missingPortalPrompt = null },
+            title = {
+                Text(
+                    text = "${missingPortal.displayName} Not Detected",
+                    fontWeight = FontWeight.Black,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Your 1-Time Paystack Account ($accountNumber • $recipientBankName) & exact amount (${nairaFmt.format(amountNaira)}) are already copied to your clipboard and notification bar.",
+                        fontSize = 12.sp
+                    )
+                    if (otherInstalled != null) {
+                        Text(
+                            text = "We detected ${otherInstalled.displayName} installed on your phone — you can open it directly or choose another bank app.",
+                            fontSize = 12.sp,
+                            color = SuccessGreen,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (otherInstalled != null) {
+                    Button(
+                        onClick = {
+                            missingPortalPrompt = null
+                            openPortal(otherInstalled)
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Open ${otherInstalled.shortLabel}", fontWeight = FontWeight.Black)
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            missingPortalPrompt = null
+                            MerchantAppLauncher.openGooglePlayForBankPortal(context, missingPortal)
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Install ${missingPortal.shortLabel}", fontWeight = FontWeight.Black)
+                    }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            missingPortalPrompt = null
+                            showAllBanksDialog = true
+                        }
+                    ) {
+                        Text("All Banks")
+                    }
+                    TextButton(onClick = { missingPortalPrompt = null }) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        )
     }
 }
 

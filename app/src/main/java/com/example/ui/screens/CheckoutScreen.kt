@@ -1480,6 +1480,7 @@ private fun PaymentConfirmedStatusStep(
                             ?: (System.currentTimeMillis() + MainViewModel.ONE_TIME_VIRTUAL_ACCOUNT_MS),
                         reference = order.paymentReference,
                         isPaymentConfirmed = false,
+                        storeName = storeProfile.storeName,
                         onCheckStatus = {
                             if (order.paymentReference.isNotBlank()) {
                                 viewModel.verifyPaystackPayment(order.paymentReference, order.orderId) { _, msg ->
@@ -3224,6 +3225,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                             ?: (System.currentTimeMillis() + MainViewModel.ONE_TIME_VIRTUAL_ACCOUNT_MS),
                         reference = oneTime.reference,
                         isPaymentConfirmed = paystackUiState.isVerifiedPaid,
+                        storeName = storeProfile.storeName,
                         onCheckStatus = {
                             if (oneTime.reference.isNotBlank()) {
                                 viewModel.verifyPaystackPayment(oneTime.reference, activePendingOrder?.orderId) { _, msg ->

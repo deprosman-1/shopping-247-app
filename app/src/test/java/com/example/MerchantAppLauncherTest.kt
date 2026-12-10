@@ -389,4 +389,91 @@ class MerchantAppLauncherTest {
         assertEquals("9630123456", copied)
         assertFalse(copied.contains("Generating", ignoreCase = true))
     }
+
+    @Test
+    fun detectInstalledBankPortals_andLaunchBankPortalForOneTimeAccount_copiesDetailsAndEntersBankApp() {
+        val shadowPm = Shadows.shadowOf(app.packageManager)
+        installFakeMerchantApp(shadowPm, "com.kudabank.app", "com.kudabank.app.MainActivity")
+        installFakeMerchantApp(shadowPm, "com.gtbank.gtworldv1", "com.gtbank.gtworldv1.MainActivity")
+
+        val detected = MerchantAppLauncher.detectInstalledBankPortals(app)
+        val detectedIds = detected.map { it.first.id }
+        assertTrue(detectedIds.contains("kuda"))
+        assertTrue(detectedIds.contains("gtbank"))
+
+        val kudaPortal = detected.first { it.first.id == "kuda" }.first
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val recordedClips = mutableListOf<String>()
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            cm.primaryClip?.getItemAt(0)?.text?.toString()?.let { recordedClips.add(it) }
+        }
+        cm.addPrimaryClipChangedListener(listener)
+
+        val result = MerchantAppLauncher.launchBankPortalForOneTimeAccount(
+            context = app,
+            portal = kudaPortal,
+            recipientBankName = "Paystack-Titan",
+            accountNumber = "9630123456",
+            accountName = "Shoppapp / Chidi",
+            storeName = "Shoppapp",
+            payableAmount = 32_500.0
+        )
+        cm.removePrimaryClipChangedListener(listener)
+
+        assertTrue(result.launchedInstalledApp)
+        assertEquals("com.kudabank.app", result.installedPackageName)
+        assertTrue(result.clipboardSet)
+        assertEquals("9630123456", result.embeddedAccountNumber)
+        assertEquals("32500.00", result.embeddedPlainAmount)
+        assertTrue(recordedClips.contains("32500.00"))
+        assertEquals("9630123456", cm.primaryClip?.getItemAt(0)?.text?.toString())
+
+        val launchedIntent = Shadows.shadowOf(app).nextStartedActivity
+        assertNotNull(launchedIntent)
+        assertEquals("com.kudabank.app", launchedIntent.component?.packageName ?: launchedIntent.`package`)
+        assertEquals("9630123456", launchedIntent.getStringExtra("account_number"))
+        assertEquals("Paystack-Titan", launchedIntent.getStringExtra("bank_name"))
+    }
+
+    @Test
+    fun customerOneTimeVirtualAccountCard_rendersDirectBankPortalButtons_andLaunchesInstalledBankAppOnClick() {
+        val shadowPm = Shadows.shadowOf(app.packageManager)
+        installFakeMerchantApp(shadowPm, "com.kudabank.app", "com.kudabank.app.MainActivity")
+
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("seed", "initial_seed"))
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                androidx.compose.foundation.layout.Column {
+                    com.example.ui.components.CustomerOneTimeVirtualAccountCard(
+                        bankName = "Paystack-Titan",
+                        accountNumber = "9630123456",
+                        accountName = "Shoppapp / Chidi",
+                        amountNaira = 18_750.0,
+                        expiresAtMs = System.currentTimeMillis() + 30 * 60_000L,
+                        reference = "PSK-1TIME-5544",
+                        isPaymentConfirmed = false,
+                        storeName = "Shoppapp"
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("direct_bank_portal_launcher_section").assertIsDisplayed()
+        composeRule.onNodeWithTag("open_bank_portal_kuda").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("open_bank_portal_opay").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("open_bank_portal_moniepoint").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("open_bank_portal_palmpay").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("open_bank_portal_all_banks").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("open_bank_portal_kuda").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("9630123456", cm.primaryClip?.getItemAt(0)?.text?.toString())
+        val launchedIntent = Shadows.shadowOf(app).nextStartedActivity
+        assertNotNull(launchedIntent)
+        assertEquals("com.kudabank.app", launchedIntent.component?.packageName ?: launchedIntent.`package`)
+    }
 }
