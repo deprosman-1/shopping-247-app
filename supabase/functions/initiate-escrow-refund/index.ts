@@ -126,36 +126,63 @@ Deno.serve(async (req: Request) => {
 
       const paystackRef = String(tx.paystack_reference ?? "").trim();
       const amountKobo = Math.max(0, Math.round(Number(tx.amount_kobo ?? 0)));
-      if (!paystackRef || amountKobo < 100) {
+      const paymentMode = String(tx.payment_mode ?? "").trim().toUpperCase();
+      const isConventionalTransfer =
+        paymentMode === "ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT" ||
+        paystackRef.startsWith("CONV-");
+
+      if ((!paystackRef && !isConventionalTransfer) || amountKobo < 100) {
         return jsonResp({ status: false, message: "Missing verified Paystack transaction reference for refund." }, 400);
       }
 
-      const refundRes = await fetch("https://api.paystack.co/refund", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${paystackSecret}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          transaction: paystackRef,
-          amount: amountKobo,
-          currency: "NGN",
-          customer_note: reason || `Refund after return pickup (${orderId})`,
-          merchant_note: `Disputed 1-hr escrow refund (${faultCategory || tx.dispute_category || "dispute"})`,
-        }),
-      });
-      const refundJson = await refundRes.json();
-      if (!refundRes.ok || !refundJson?.status) {
-        return jsonResp(
-          { status: false, message: refundJson?.message || "Paystack Refund API rejected request." },
-          refundRes.ok ? 422 : refundRes.status,
-        );
+      let refundRef = "";
+      if (isConventionalTransfer) {
+        refundRef = `CONV-RF-${orderId}-${Date.now()}`;
+        const customerId = String(tx.customer_id ?? "").trim();
+        if (customerId && customerId !== "guest") {
+          try {
+            await supabase.rpc("credit_wallet_refund", {
+              p_customer_id: customerId,
+              p_order_id: orderId,
+              p_amount: amountKobo / 100,
+              p_ref: refundRef,
+              p_note: reason || `Conventional transfer dispute refund (${orderId})`,
+            });
+          } catch {
+            // Non-fatal wallet fallback if buyer chooses Admin manual bank reversal
+          }
+        }
+      } else {
+        const refundRes = await fetch("https://api.paystack.co/refund", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${paystackSecret}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            transaction: paystackRef,
+            amount: amountKobo,
+            currency: "NGN",
+            customer_note: reason || `Refund after return pickup (${orderId})`,
+            merchant_note: `Disputed 1-hr escrow refund (${faultCategory || tx.dispute_category || "dispute"})`,
+          }),
+        });
+        const refundJson = await refundRes.json();
+        if (!refundRes.ok || !refundJson?.status) {
+          return jsonResp(
+            { status: false, message: refundJson?.message || "Paystack Refund API rejected request." },
+            refundRes.ok ? 422 : refundRes.status,
+          );
+        }
+
+        refundRef = String(refundJson?.data?.id ?? refundJson?.data?.transaction?.reference ?? `RF-${paystackRef}`);
       }
 
-      const refundRef = String(refundJson?.data?.id ?? refundJson?.data?.transaction?.reference ?? `RF-${paystackRef}`);
       const nowIso = new Date().toISOString();
       const nowMs = Date.now();
-      const refundNote = `Paystack Cashless Refund Issued (${refundRef}) • ₦${Math.round(amountKobo / 100).toLocaleString("en-NG")}`;
+      const refundNote = isConventionalTransfer
+        ? `Admin Conventional / Wallet Refund Issued (${refundRef}) • ₦${Math.round(amountKobo / 100).toLocaleString("en-NG")}`
+        : `Paystack Cashless Refund Issued (${refundRef}) • ₦${Math.round(amountKobo / 100).toLocaleString("en-NG")}`;
 
       await supabase
         .from("escrow_transactions")

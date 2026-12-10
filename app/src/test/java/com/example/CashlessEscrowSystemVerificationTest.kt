@@ -158,6 +158,7 @@ class CashlessEscrowSystemVerificationTest {
 
         var ok = false
         var createdOrder: Order? = null
+        var done = false
         viewModel.startCashlessPaystackOrder(
             customerName = "Chinedu Obi",
             customerEmail = "chinedu@shoppapp.ng",
@@ -170,8 +171,11 @@ class CashlessEscrowSystemVerificationTest {
         ) { success, ord, _, _ ->
             ok = success
             createdOrder = ord
+            done = true
         }
-        pumpLooper(16)
+        repeat(60) {
+            if (!done) pumpLooper(2)
+        }
 
         assertNotNull(createdOrder)
         assertFalse("Must not fabricate a fake Paystack account when Supabase Edge Function is not connected", ok)
@@ -490,5 +494,101 @@ class CashlessEscrowSystemVerificationTest {
         assertEquals(CashlessEscrowState.RELEASED, released.cashlessState)
         assertEquals(EscrowStatus.RELEASED, released.escrowStatus)
         assertTrue(viewModel.escrowPayouts.value.any { it.orderId == orderId && it.triggerSource == "cron" })
+    }
+
+    @Test
+    fun opayMoniepointAdminConventionalAccount_confirmsWithPin_locksInEscrow_andReleasesAfterOneHour() = runBlocking {
+        viewModel.updateStoreProfile(
+            viewModel.storeProfile.value.copy(
+                extraBankName = "Zenith Bank",
+                extraBankAccountNumber = "1011223344",
+                extraBankAccountName = "Shoppapp",
+                opayAccountNumber = "8123456789",
+                opayAccountName = "Shoppapp OPay",
+                moniepointAccountNumber = "5566778899",
+                moniepointAccountName = "Shoppapp Moniepoint"
+            ),
+            syncToCloud = false
+        )
+        pumpLooper(4)
+
+        val prod = seedPartnerProduct(id = "prod-opay-conv-1", price = 60_000.0)
+        viewModel.addToCart(prod, "Shoppapp", "44mm", ProductColor("Midnight", "#111827"))
+        pumpLooper()
+
+        var startedOk = false
+        var convOrder: Order? = null
+        viewModel.startCashlessPaystackOrder(
+            customerName = "Bola Adesina",
+            customerEmail = "bola@shoppapp.ng",
+            customerPhone = "08060001122",
+            deliveryAddress = "14 Allen Avenue, Ikeja, Lagos",
+            deliveryZoneLabel = "Lagos",
+            cashlessMode = CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT,
+            deliveryConditionTitle = "Standard",
+            deliveryFeeAmount = 0.0
+        ) { ok, ord, _, _ ->
+            startedOk = ok
+            convOrder = ord
+        }
+        pumpLooper(14)
+
+        assertTrue(startedOk)
+        assertNotNull(convOrder)
+        val orderId = convOrder!!.orderId
+        assertEquals(CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT, convOrder!!.cashlessPaymentMode)
+        assertEquals("Zenith Bank", convOrder!!.virtualBankName)
+        assertEquals("1011223344", convOrder!!.virtualAccountNumber)
+        assertEquals(CashlessEscrowState.UNPAID, convOrder!!.cashlessState)
+
+        // Customer notifies Admin that OPay/Moniepoint transfer was sent
+        var notifiedOk = false
+        viewModel.notifyAdminConventionalTransferSent(orderId, "OPay") { ok, _ -> notifiedOk = ok }
+        pumpLooper(6)
+        assertTrue(notifiedOk)
+        assertTrue(viewModel.escrowAuditLogs.value.any { it.orderId == orderId && it.action == "CUSTOMER_SENT_CONVENTIONAL_TRANSFER_ALERT" })
+
+        // Wrong PIN rejected
+        var wrongPinOk = true
+        viewModel.confirmAdminConventionalTransferIntoEscrow(orderId, "OPay", "9999") { ok, _, _ -> wrongPinOk = ok }
+        pumpLooper(6)
+        assertFalse(wrongPinOk)
+        assertEquals(CashlessEscrowState.UNPAID, viewModel.allOrders.value.first { it.orderId == orderId }.cashlessState)
+
+        // Valid PIN 2468 locks into Escrow & issues 4-digit OTP
+        var confirmedOk = false
+        var issuedOtp = ""
+        viewModel.confirmAdminConventionalTransferIntoEscrow(orderId, "OPay -> Admin Conventional", "2468") { ok, otp, _ ->
+            confirmedOk = ok
+            issuedOtp = otp
+        }
+        pumpLooper(14)
+        assertTrue(confirmedOk)
+        assertEquals(4, issuedOtp.length)
+
+        val locked = viewModel.allOrders.value.first { it.orderId == orderId }
+        assertEquals(CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY, locked.cashlessState)
+        assertEquals(EscrowStatus.HELD, locked.escrowStatus)
+        assertTrue(locked.isCreditAlertConfirmed)
+
+        // Handover via 4-digit OTP starts 1-Hour Product Inspection Escrow
+        var otpOk = false
+        viewModel.submitRiderDeliveryOtp(orderId, issuedOtp, "6.6018, 3.3515") { ok, _ -> otpOk = ok }
+        pumpLooper(12)
+        assertTrue(otpOk)
+
+        val inspecting = viewModel.allOrders.value.first { it.orderId == orderId }
+        assertEquals(CashlessEscrowState.IN_ESCROW_1HR_INSPECTION, inspecting.cashlessState)
+
+        // Released after 1 hour with Admin & Partner splits
+        viewModel.processExpiredEscrowReleasesLocalAndCloud(nowMillis = inspecting.escrowExpiresAtMs + 1_000L)
+        pumpLooper(12)
+        val released = viewModel.allOrders.value.first { it.orderId == orderId }
+        assertEquals(CashlessEscrowState.RELEASED, released.cashlessState)
+        assertEquals(EscrowStatus.RELEASED, released.escrowStatus)
+        val payouts = viewModel.escrowPayouts.value.filter { it.orderId == orderId }
+        assertEquals(2, payouts.size)
+        assertTrue(payouts.any { it.recipientType == "ADMIN" && it.amountNaira == 9_000.0 })
+        assertTrue(payouts.any { it.recipientType == "PARTNER" && it.amountNaira == 51_000.0 })
     }
 }

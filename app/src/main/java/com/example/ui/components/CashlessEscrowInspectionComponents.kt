@@ -102,6 +102,13 @@ fun CustomerOneTimeVirtualAccountCard(
     isCheckingStatus: Boolean = false,
     onCheckStatus: () -> Unit = {},
     storeName: String = "Shoppapp",
+    adminConventionalBankName: String = "",
+    adminConventionalAccountNumber: String = "",
+    adminConventionalAccountName: String = "Shoppapp",
+    adminOpayNumber: String = "",
+    adminOpayName: String = "Shoppapp",
+    adminMoniepointNumber: String = "",
+    adminMoniepointName: String = "Shoppapp",
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -238,7 +245,14 @@ fun CustomerOneTimeVirtualAccountCard(
                     accountNumber = accountNumber,
                     accountName = accountName.ifBlank { storeName },
                     storeName = storeName,
-                    amountNaira = amountNaira
+                    amountNaira = amountNaira,
+                    adminConventionalBankName = adminConventionalBankName,
+                    adminConventionalAccountNumber = adminConventionalAccountNumber,
+                    adminConventionalAccountName = adminConventionalAccountName,
+                    adminOpayNumber = adminOpayNumber,
+                    adminOpayName = adminOpayName,
+                    adminMoniepointNumber = adminMoniepointNumber,
+                    adminMoniepointName = adminMoniepointName
                 )
             }
 
@@ -272,6 +286,13 @@ fun DirectBankPortalLauncherSection(
     accountName: String,
     storeName: String,
     amountNaira: Double,
+    adminConventionalBankName: String = "",
+    adminConventionalAccountNumber: String = "",
+    adminConventionalAccountName: String = "Shoppapp",
+    adminOpayNumber: String = "",
+    adminOpayName: String = "Shoppapp",
+    adminMoniepointNumber: String = "",
+    adminMoniepointName: String = "Shoppapp",
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -294,20 +315,46 @@ fun DirectBankPortalLauncherSection(
         (installedFirst + defaults).distinctBy { it.id }
     }
 
+    val hasAdminConvRouting = remember(
+        adminConventionalAccountNumber,
+        adminOpayNumber,
+        adminMoniepointNumber
+    ) {
+        MerchantAppLauncher.isValidTransferAccountNumber(adminConventionalAccountNumber) ||
+            MerchantAppLauncher.isValidTransferAccountNumber(adminOpayNumber) ||
+            MerchantAppLauncher.isValidTransferAccountNumber(adminMoniepointNumber)
+    }
+
+    fun resolveForPortal(portal: NigerianBankPortal) = MerchantAppLauncher.resolvePortalTransferDestination(
+        portalId = portal.id,
+        paystackOneTimeBankName = recipientBankName,
+        paystackOneTimeAccountNumber = accountNumber,
+        paystackOneTimeAccountName = accountName,
+        adminConventionalBankName = adminConventionalBankName,
+        adminConventionalAccountNumber = adminConventionalAccountNumber,
+        adminConventionalAccountName = adminConventionalAccountName,
+        adminOpayNumber = adminOpayNumber,
+        adminOpayName = adminOpayName,
+        adminMoniepointNumber = adminMoniepointNumber,
+        adminMoniepointName = adminMoniepointName,
+        storeName = storeName
+    )
+
     fun openPortal(portal: NigerianBankPortal) {
+        val dest = resolveForPortal(portal)
         val result = MerchantAppLauncher.launchBankPortalForOneTimeAccount(
             context = context,
             portal = portal,
-            recipientBankName = recipientBankName,
-            accountNumber = accountNumber,
-            accountName = accountName,
+            recipientBankName = dest.bankName,
+            accountNumber = dest.accountNumber,
+            accountName = dest.accountName,
             storeName = storeName,
             payableAmount = amountNaira
         )
         if (result.launchedInstalledApp) {
             Toast.makeText(
                 context,
-                "Opening ${portal.displayName} • Copied ${result.embeddedAccountNumber} ($recipientBankName) & ${result.embeddedFormattedAmount}",
+                "Opening ${portal.displayName} • Copied ${result.embeddedAccountNumber} (${dest.bankName}) & ${result.embeddedFormattedAmount}",
                 Toast.LENGTH_LONG
             ).show()
         } else {
@@ -355,7 +402,12 @@ fun DirectBankPortalLauncherSection(
             }
 
             Text(
-                text = "Tap your bank app below — we auto-copy ${accountNumber} & ${nairaFmt.format(amountNaira)}, float it on screen, and open your app directly. Select '${recipientBankName.ifBlank { "Paystack-Titan" }}' then Paste.",
+                text = if (hasAdminConvRouting) {
+                    "• OPay & Moniepoint auto-copy Admin Conventional Account (${adminConventionalBankName.ifBlank { storeName }}: ${adminConventionalAccountNumber.ifBlank { adminOpayNumber.ifBlank { adminMoniepointNumber } }}) so merchants never reject Paystack-Titan.\n" +
+                        "• Paystack-Titan, Wema & Linked Banks (Kuda, GTBank, Access, Zenith, PalmPay) copy $accountNumber (${recipientBankName.ifBlank { "Paystack-Titan" }})."
+                } else {
+                    "Tap your bank app below — we auto-copy ${accountNumber} & ${nairaFmt.format(amountNaira)}, float it on screen, and open your app directly. Select '${recipientBankName.ifBlank { "Paystack-Titan" }}' then Paste."
+                },
                 fontSize = 10.5.sp,
                 lineHeight = 14.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -523,6 +575,7 @@ fun DirectBankPortalLauncherSection(
 
     missingPortalPrompt?.let { missingPortal ->
         val otherInstalled = installedPortals.firstOrNull()?.first
+        val missingDest = resolveForPortal(missingPortal)
         AlertDialog(
             onDismissRequest = { missingPortalPrompt = null },
             title = {
@@ -535,7 +588,7 @@ fun DirectBankPortalLauncherSection(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Your 1-Time Paystack Account ($accountNumber • $recipientBankName) & exact amount (${nairaFmt.format(amountNaira)}) are already copied to your clipboard and notification bar.",
+                        text = "Account ${missingDest.accountNumber} (${missingDest.bankName}) & exact amount (${nairaFmt.format(amountNaira)}) are already copied to your clipboard and notification bar.",
                         fontSize = 12.sp
                     )
                     if (otherInstalled != null) {
@@ -591,11 +644,322 @@ fun DirectBankPortalLauncherSection(
 }
 
 @Composable
+fun AdminConventionalAccountTransferCard(
+    bankName: String,
+    accountNumber: String,
+    accountName: String,
+    amountNaira: Double,
+    storeName: String = "Shoppapp",
+    adminOpayNumber: String = "",
+    adminOpayName: String = "Shoppapp",
+    adminMoniepointNumber: String = "",
+    adminMoniepointName: String = "Shoppapp",
+    reference: String = "",
+    isEscrowLocked: Boolean = false,
+    onNotifyAdminPaid: (() -> Unit)? = null,
+    onCheckEscrowStatus: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val nairaFmt = remember {
+        NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
+    }
+    val cleanConvAcct = MerchantAppLauncher.sanitizeAccountNumberForClipboard(accountNumber)
+    val cleanOpay = MerchantAppLauncher.sanitizeAccountNumberForClipboard(adminOpayNumber)
+    val cleanMonie = MerchantAppLauncher.sanitizeAccountNumberForClipboard(adminMoniepointNumber)
+    val primaryAcct = cleanConvAcct.ifBlank { cleanOpay }.ifBlank { cleanMonie }
+    val primaryBank = when {
+        cleanConvAcct.isNotBlank() -> bankName.ifBlank { "$storeName Conventional Bank" }
+        cleanOpay.isNotBlank() -> "OPay"
+        cleanMonie.isNotBlank() -> "Moniepoint MFB"
+        else -> bankName.ifBlank { "$storeName Conventional Bank" }
+    }
+    val primaryHolder = when {
+        cleanConvAcct.isNotBlank() -> accountName.ifBlank { storeName }
+        cleanOpay.isNotBlank() -> adminOpayName.ifBlank { storeName }
+        else -> adminMoniepointName.ifBlank { storeName }
+    }
+    var missingAppPrompt by remember { mutableStateOf<NigerianBankPortal?>(null) }
+
+    fun launchOpayOrMoniepoint(portalId: String) {
+        val portal = MerchantAppLauncher.supportedBankPortals.firstOrNull { it.id == portalId } ?: return
+        val dest = MerchantAppLauncher.resolvePortalTransferDestination(
+            portalId = portal.id,
+            paystackOneTimeBankName = primaryBank,
+            paystackOneTimeAccountNumber = primaryAcct,
+            paystackOneTimeAccountName = primaryHolder,
+            adminConventionalBankName = bankName,
+            adminConventionalAccountNumber = accountNumber,
+            adminConventionalAccountName = accountName,
+            adminOpayNumber = adminOpayNumber,
+            adminOpayName = adminOpayName,
+            adminMoniepointNumber = adminMoniepointNumber,
+            adminMoniepointName = adminMoniepointName,
+            storeName = storeName
+        )
+        if (dest.accountNumber.isBlank()) {
+            Toast.makeText(
+                context,
+                "Admin has not entered a Shoppapp Conventional Bank / OPay / Moniepoint number yet.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val res = MerchantAppLauncher.launchBankPortalForOneTimeAccount(
+            context = context,
+            portal = portal,
+            recipientBankName = dest.bankName,
+            accountNumber = dest.accountNumber,
+            accountName = dest.accountName,
+            storeName = storeName,
+            payableAmount = amountNaira
+        )
+        if (res.launchedInstalledApp) {
+            Toast.makeText(
+                context,
+                "Opening ${portal.displayName} • Copied ${res.embeddedAccountNumber} (${dest.bankName}) & ${res.embeddedFormattedAmount}",
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            missingAppPrompt = portal
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isEscrowLocked) SuccessGreen.copy(alpha = 0.10f) else AccentGold.copy(alpha = 0.09f),
+        border = BorderStroke(1.3.dp, if (isEscrowLocked) SuccessGreen else AccentGold.copy(alpha = 0.7f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("admin_conventional_transfer_card")
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = if (isEscrowLocked) Icons.Default.Verified else Icons.Default.AccountBalance,
+                        contentDescription = "Admin Conventional Bank Account",
+                        tint = if (isEscrowLocked) SuccessGreen else Color(0xFFB45309),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "OPAY & MONIEPOINT • ADMIN ($storeName) CONVENTIONAL BANK",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (isEscrowLocked) SuccessGreen else Color(0xFFB45309)
+                    )
+                }
+            }
+
+            if (primaryAcct.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = primaryBank,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = PaystackTeal
+                            )
+                            Text(
+                                text = primaryAcct,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.testTag("admin_conventional_account_number_text")
+                            )
+                            Text(
+                                text = "Account Name: $primaryHolder",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Exact Amount: ${nairaFmt.format(amountNaira)}" +
+                                    if (reference.isNotBlank()) " • Ref: $reference" else "",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CyberCyan
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                val plainAmt = String.format(Locale.US, "%.2f", amountNaira)
+                                MerchantAppLauncher.copyAccountToClipboard(context, primaryAcct, plainAmt)
+                                Toast.makeText(
+                                    context,
+                                    "Copied $primaryAcct ($primaryBank • $primaryHolder) & ${nairaFmt.format(amountNaira)}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("copy_admin_conventional_account_button")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Conventional Account", modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Copy", fontWeight = FontWeight.Black, fontSize = 11.5.sp)
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Admin Conventional Bank Account not yet set in Store Settings. Admin can configure it under Store Phones, Address & Accounts.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            if (cleanOpay.isNotBlank() && cleanOpay != primaryAcct) {
+                Text(
+                    text = "Admin OPay Option: $cleanOpay (${adminOpayName.ifBlank { storeName }})",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (cleanMonie.isNotBlank() && cleanMonie != primaryAcct) {
+                Text(
+                    text = "Admin Moniepoint Option: $cleanMonie (${adminMoniepointName.ifBlank { storeName }})",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Text(
+                text = "OPay & Moniepoint merchants/users: send to the Admin ($storeName) Conventional Account above. Once confirmed, funds lock in Escrow with your 4-digit Delivery OTP and release 1 hour after delivery.",
+                fontSize = 10.5.sp,
+                lineHeight = 14.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (!isEscrowLocked && primaryAcct.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { launchOpayOrMoniepoint("opay") },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00C48C), contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("open_conv_opay_portal_button")
+                    ) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = "Open OPay", modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Open OPay", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                    }
+                    Button(
+                        onClick = { launchOpayOrMoniepoint("moniepoint") },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8), contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("open_conv_moniepoint_portal_button")
+                    ) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = "Open Moniepoint", modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Open Moniepoint", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+            }
+
+            if (!isEscrowLocked && onNotifyAdminPaid != null) {
+                OutlinedButton(
+                    onClick = onNotifyAdminPaid,
+                    border = BorderStroke(1.2.dp, SuccessGreen),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("notify_admin_conventional_paid_button")
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = "Alert Admin Paid", tint = SuccessGreen, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("I Sent Transfer — Alert Admin to Lock 1-Hr Escrow", fontSize = 11.5.sp, fontWeight = FontWeight.Black, color = SuccessGreen)
+                }
+            }
+
+            if (!isEscrowLocked && onCheckEscrowStatus != null) {
+                TextButton(
+                    onClick = onCheckEscrowStatus,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("check_conventional_escrow_status_button")
+                ) {
+                    Icon(Icons.Default.Sync, contentDescription = "Check Escrow Status", modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Refresh Escrow & Delivery OTP Status", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    missingAppPrompt?.let { portal ->
+        AlertDialog(
+            onDismissRequest = { missingAppPrompt = null },
+            title = { Text("${portal.displayName} Not Detected", fontWeight = FontWeight.Black, fontSize = 16.sp) },
+            text = {
+                Text(
+                    text = "Copied $primaryAcct ($primaryBank • $primaryHolder) and ${nairaFmt.format(amountNaira)}. Paste it into ${portal.displayName} or give it to any ${portal.displayName} POS merchant.",
+                    fontSize = 12.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        missingAppPrompt = null
+                        MerchantAppLauncher.openGooglePlayForBankPortal(context, portal)
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Install ${portal.shortLabel}", fontWeight = FontWeight.Black)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { missingAppPrompt = null }) { Text("Close") }
+            }
+        )
+    }
+}
+
+@Composable
 fun DoorstepCashlessPaymentSheet(
     order: Order,
     onGenerateDoorstepChannel: (CashlessPaymentMode) -> Unit,
     onCheckPaymentStatus: () -> Unit,
     onOpenPaystackUrl: (String, String) -> Unit = { _, _ -> },
+    storeProfile: com.example.data.model.StoreProfileConfig = com.example.data.model.StoreProfileConfig(),
     modifier: Modifier = Modifier
 ) {
     if (order.paymentMethod != PaymentMethod.CASH_ON_DELIVERY || order.status == OrderStatus.CANCELLED) return
@@ -676,7 +1040,15 @@ fun DoorstepCashlessPaymentSheet(
                                 ?: (System.currentTimeMillis() + MainViewModel.ONE_TIME_VIRTUAL_ACCOUNT_MS),
                             reference = order.paymentReference,
                             isPaymentConfirmed = false,
-                            onCheckStatus = onCheckPaymentStatus
+                            onCheckStatus = onCheckPaymentStatus,
+                            storeName = storeProfile.storeName,
+                            adminConventionalBankName = storeProfile.extraBankName,
+                            adminConventionalAccountNumber = storeProfile.extraBankAccountNumber,
+                            adminConventionalAccountName = storeProfile.extraBankAccountName.ifBlank { storeProfile.storeName },
+                            adminOpayNumber = storeProfile.opayAccountNumber,
+                            adminOpayName = storeProfile.opayAccountName.ifBlank { storeProfile.storeName },
+                            adminMoniepointNumber = storeProfile.moniepointAccountNumber,
+                            adminMoniepointName = storeProfile.moniepointAccountName.ifBlank { storeProfile.storeName }
                         )
                     } else {
                         Button(

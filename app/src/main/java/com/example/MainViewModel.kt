@@ -13401,12 +13401,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val mappedPaymentMethod = when (cashlessMode) {
-                CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT -> PaymentMethod.PAYSTACK
+                CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT,
+                CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT -> PaymentMethod.PAYSTACK
                 CashlessPaymentMode.ONLINE_CARD_USSD -> PaymentMethod.SAVED_CARD
                 CashlessPaymentMode.SAVED_CARD -> PaymentMethod.SAVED_CARD
                 CashlessPaymentMode.WALLET -> PaymentMethod.WALLET
                 CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
                 CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK -> PaymentMethod.CASH_ON_DELIVERY
+            }
+
+            val profileSnapshot = _storeProfile.value
+            val convAcctClean = com.example.util.MerchantAppLauncher.sanitizeAccountNumberForClipboard(
+                profileSnapshot.extraBankAccountNumber
+            )
+            val convOpayClean = com.example.util.MerchantAppLauncher.sanitizeAccountNumberForClipboard(
+                profileSnapshot.opayAccountNumber
+            )
+            val convMonieClean = com.example.util.MerchantAppLauncher.sanitizeAccountNumberForClipboard(
+                profileSnapshot.moniepointAccountNumber
+            )
+            val resolvedConvAcct = convAcctClean.ifBlank { convOpayClean }.ifBlank { convMonieClean }
+            val resolvedConvBank = when {
+                convAcctClean.isNotBlank() -> profileSnapshot.extraBankName.ifBlank { "${profileSnapshot.storeName} Bank" }
+                convOpayClean.isNotBlank() -> "OPay"
+                convMonieClean.isNotBlank() -> "Moniepoint MFB"
+                else -> profileSnapshot.storeName.ifBlank { "Shoppapp" }
+            }
+            val resolvedConvHolder = when {
+                convAcctClean.isNotBlank() -> profileSnapshot.extraBankAccountName.ifBlank { profileSnapshot.storeName }
+                convOpayClean.isNotBlank() -> profileSnapshot.opayAccountName.ifBlank { profileSnapshot.storeName }
+                else -> profileSnapshot.moniepointAccountName.ifBlank { profileSnapshot.storeName }
             }
 
             val ref = paystackGateway.generatePaystackReference("CSH")
@@ -13416,13 +13440,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else 0.0
             val walletCoversFull = effectiveWalletAmt >= expectedTotal - 0.5 && expectedTotal > 0.0
 
+            val acctDisplayLabel = when {
+                walletCoversFull -> "Shoppapp In-App Wallet"
+                cashlessMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT && resolvedConvAcct.isNotBlank() ->
+                    "$resolvedConvBank: $resolvedConvAcct ($resolvedConvHolder)"
+                else -> cashlessMode.title
+            }
+
             placeOrder(
                 customerName = customerName,
                 customerEmail = customerEmail,
                 customerPhone = customerPhone,
                 deliveryAddress = deliveryAddress,
                 paymentMethod = if (walletCoversFull) PaymentMethod.WALLET else mappedPaymentMethod,
-                paymentAccountOrTerminal = if (walletCoversFull) "Shoppapp In-App Wallet" else cashlessMode.title,
+                paymentAccountOrTerminal = acctDisplayLabel,
                 paymentReference = ref,
                 senderName = customerName,
                 deliveryConditionTitle = deliveryConditionTitle,
@@ -13486,13 +13517,107 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             action = "PAY_ON_ARRIVAL_ORDER_PLACED",
                             summary = "Placed as awaiting_arrival_payment (${cashlessMode.title}) for ₦${createdOrder.totalAmount.toInt()}."
                         )
-                        val updatedOrd = allOrders.value.find { it.orderId == createdOrder.orderId } ?: createdOrder
+                        val updatedOrd = allOrders.value.find { it.orderId == createdOrder.orderId }
+                            ?: enrichOrderWithCreditState(createdOrder)
                         onResult(
                             true,
                             updatedOrd,
                             null,
                             "Pay-on-Arrival order ${createdOrder.orderId} placed! Complete cashless settlement at your doorstep via 1-Time Account or QR/SMS Link."
                         )
+                        return@placeOrder
+                    }
+
+                    if (cashlessMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT) {
+                        val remainder = (createdOrder.totalAmount - effectiveWalletAmt).coerceAtLeast(1.0)
+                        val prevMeta = _orderEscrowMetaMap.value[createdOrder.orderId] ?: OrderEscrowMeta()
+                        setOrderEscrowMeta(
+                            createdOrder.orderId,
+                            prevMeta.copy(
+                                cashlessState = CashlessEscrowState.UNPAID,
+                                cashlessPaymentMode = cashlessMode,
+                                escrowStatus = EscrowStatus.NONE,
+                                virtualAccountNumber = resolvedConvAcct,
+                                virtualBankName = resolvedConvBank,
+                                virtualAccountName = resolvedConvHolder
+                            )
+                        )
+                        if (resolvedConvAcct.isNotBlank()) {
+                            val appCtx = getApplication<Application>()
+                            val plainAmt = String.format(Locale.US, "%.2f", remainder)
+                            val formattedAmt = "₦${String.format(Locale.US, "%,.0f", remainder)}"
+                            com.example.util.MerchantAppLauncher.copyAccountToClipboard(appCtx, resolvedConvAcct, plainAmt)
+                            com.example.util.MerchantPaymentOverlayManager.startOverlaySession(
+                                overlay = com.example.util.ActiveMerchantPaymentOverlay(
+                                    merchantTitle = "$resolvedConvBank (${profileSnapshot.storeName})",
+                                    packageName = null,
+                                    accountNumber = resolvedConvAcct,
+                                    accountName = resolvedConvHolder,
+                                    storeName = profileSnapshot.storeName.ifBlank { "Shoppapp" },
+                                    payableAmount = remainder,
+                                    formattedAmount = formattedAmt,
+                                    plainAmount = plainAmt
+                                ),
+                                requestAutoPip = false
+                            )
+                            com.example.util.ShopNotificationHelper.notifyActiveMerchantPaymentDetails(
+                                context = appCtx,
+                                merchantTitle = "$resolvedConvBank (OPay / Moniepoint)",
+                                accountNumber = resolvedConvAcct,
+                                accountName = resolvedConvHolder,
+                                formattedAmount = formattedAmt,
+                                plainAmount = plainAmt
+                            )
+                        }
+                        recordEscrowAuditLog(
+                            orderId = createdOrder.orderId,
+                            actorRole = "CUSTOMER",
+                            actorId = createdOrder.customerId,
+                            action = "ADMIN_CONVENTIONAL_TRANSFER_SESSION_CREATED",
+                            summary = "OPay/Moniepoint customer selected Admin Conventional Account ($resolvedConvBank • ${resolvedConvAcct.ifBlank { "Pending Config" }}) for ₦${remainder.toInt()}."
+                        )
+                        dispatchSupabasePushNotification(
+                            title = "OPay/Moniepoint Transfer Order (${createdOrder.orderId})",
+                            body = "${createdOrder.customerName} placed ${createdOrder.orderId} (₦${remainder.toInt()}) using Admin Conventional Account ($resolvedConvBank). Confirm credit alert to lock 1-Hr Escrow + issue 4-digit OTP.",
+                            category = "PAYMENT",
+                            referenceId = createdOrder.orderId,
+                            dedupKey = "conv_init_${createdOrder.orderId}",
+                            audience = "ADMIN"
+                        )
+                        if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                            viewModelScope.launch {
+                                val sbCfg = repository.supabaseSync.getConfig()
+                                val rule = _partnerSubaccountRules.value.find { it.partnerId == createdOrder.partnerId }
+                                val splitPartnerNaira = if (createdOrder.partnerNetPayout > 0.0) createdOrder.partnerNetPayout else 0.0
+                                paystackGateway.createCashlessPaystackPayment(
+                                    supabaseUrl = sbCfg.url,
+                                    supabaseAnonKey = sbCfg.anonKey,
+                                    overrideEdgeBaseUrl = profileSnapshot.paystackEdgeFunctionBaseUrl,
+                                    orderId = createdOrder.orderId,
+                                    customerId = createdOrder.customerId,
+                                    customerName = createdOrder.customerName,
+                                    customerPhone = createdOrder.customerPhone,
+                                    customerEmail = createdOrder.customerEmail,
+                                    paymentMode = cashlessMode,
+                                    amountNaira = remainder,
+                                    deliveryZone = deliveryZoneLabel,
+                                    partnerId = createdOrder.partnerId,
+                                    partnerName = createdOrder.partnerName,
+                                    subaccountCode = rule?.subaccountCode.orEmpty(),
+                                    partnerSplitNaira = splitPartnerNaira,
+                                    referenceOverride = "CONV-${createdOrder.orderId}",
+                                    callbackUrl = profileSnapshot.paystackCallbackUrl
+                                )
+                            }
+                        }
+                        val updatedOrd = allOrders.value.find { it.orderId == createdOrder.orderId }
+                            ?: enrichOrderWithCreditState(createdOrder)
+                        val statusMsg = if (resolvedConvAcct.isNotBlank()) {
+                            "Copied $resolvedConvAcct ($resolvedConvBank • $resolvedConvHolder). Pay from OPay/Moniepoint to lock 1-Hr Escrow!"
+                        } else {
+                            "Order ${createdOrder.orderId} placed! Ask Admin to configure the Shoppapp Conventional Bank Account or pay via Paystack Card/Portal."
+                        }
+                        onResult(true, updatedOrd, null, statusMsg)
                         return@placeOrder
                     }
 
@@ -13584,7 +13709,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             action = "PAYMENT_CHANNEL_INITIALIZED",
                             summary = "${cashlessMode.title} initialized (Ref: ${psResult.reference}, VirtualAcct: ${psResult.accountNumber.ifBlank { "CheckoutURL" }})."
                         )
-                        val updatedOrd = allOrders.value.find { it.orderId == createdOrder.orderId } ?: createdOrder
+                        val updatedOrd = allOrders.value.find { it.orderId == createdOrder.orderId }
+                            ?: enrichOrderWithCreditState(createdOrder)
                         onResult(psResult.success, updatedOrd, psResult, psResult.message)
                     }
                 },
@@ -13795,6 +13921,168 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 audience = "CUSTOMER"
             )
             onResult(true, otpPlain, "Payment Confirmed — Locked in Escrow! Delivery OTP: $otpPlain")
+        }
+    }
+
+    fun notifyAdminConventionalTransferSent(
+        orderId: String,
+        channelUsed: String = "OPay / Moniepoint",
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val ord = allOrders.value.find { it.orderId == orderId }
+        if (ord == null) {
+            onResult(false, "Order $orderId not found.")
+            return
+        }
+        val profile = _storeProfile.value
+        val targetLabel = profile.extraBankAccountNumber.takeIf { it.isNotBlank() }?.let {
+            "${profile.extraBankName.ifBlank { profile.storeName }} ($it)"
+        } ?: "${profile.storeName} Conventional Account"
+        recordEscrowAuditLog(
+            orderId = orderId,
+            actorRole = "CUSTOMER",
+            actorId = ord.customerId,
+            action = "CUSTOMER_SENT_CONVENTIONAL_TRANSFER_ALERT",
+            summary = "Customer reported $channelUsed transfer of ₦${ord.totalAmount.toInt()} sent to $targetLabel."
+        )
+        dispatchSupabasePushNotification(
+            title = "$channelUsed Alert Sent (${ord.orderId})",
+            body = "${ord.customerName} (${ord.customerPhone}) reports sending ₦${ord.totalAmount.toInt()} to $targetLabel. Verify alert & confirm into 1-Hr Escrow!",
+            category = "PAYMENT",
+            referenceId = orderId,
+            dedupKey = "conv_sent_${orderId}_${System.currentTimeMillis() / 10000L}",
+            audience = "ADMIN"
+        )
+        if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+            viewModelScope.launch {
+                val sbCfg = repository.supabaseSync.getConfig()
+                paystackGateway.callEscrowEndpoint(
+                    supabaseUrl = sbCfg.url,
+                    supabaseAnonKey = sbCfg.anonKey,
+                    overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                    action = "notify_admin_conventional_transfer",
+                    orderId = orderId,
+                    customerId = ord.customerId,
+                    reason = channelUsed
+                )
+            }
+        }
+        onResult(true, "Admin alerted! Once your transfer to $targetLabel is verified, your 4-digit Delivery OTP & 1-Hour Escrow will lock automatically.")
+    }
+
+    fun confirmAdminConventionalTransferIntoEscrow(
+        orderId: String,
+        channelLabel: String = "OPay / Moniepoint -> Shoppapp Conventional Bank",
+        adminPin: String,
+        onResult: (Boolean, String, String) -> Unit = { _, _, _ -> }
+    ) {
+        if (!verifyAdminActionPin(adminPin)) {
+            recordEscrowAuditLog(
+                orderId = orderId,
+                actorRole = "ADMIN",
+                actorId = "admin",
+                action = "ADMIN_CONVENTIONAL_PIN_REJECTED",
+                summary = "Rejected conventional transfer escrow lock due to invalid Admin PIN."
+            )
+            onResult(false, "", "Invalid Admin Confirmation PIN.")
+            return
+        }
+        viewModelScope.launch {
+            val ord = allOrders.value.find { it.orderId == orderId }
+            if (ord == null) {
+                onResult(false, "", "Order $orderId not found.")
+                return@launch
+            }
+            val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+            if (prevMeta.cashlessState != CashlessEscrowState.UNPAID && prevMeta.deliveryOtpHash.isNotBlank()) {
+                onResult(true, prevMeta.customerDeliveryOtpPlain, "Conventional transfer already locked in Escrow (OTP: ${prevMeta.customerDeliveryOtpPlain}).")
+                return@launch
+            }
+
+            val otpPlain = prevMeta.customerDeliveryOtpPlain.ifBlank { generateRandom4DigitOtp() }
+            val otpHash = sha256Hex("$orderId::$otpPlain")
+            val nowMs = System.currentTimeMillis()
+            val cleanRef = ord.paymentReference.ifBlank { "CONV-$orderId" }
+            val note = "Admin Verified Conventional Credit ($channelLabel) • Ref $cleanRef • Locked in 1-Hr Escrow & 4-Digit Delivery OTP Issued"
+
+            setOrderCreditState(orderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
+            setOrderEscrowMeta(
+                orderId,
+                prevMeta.copy(
+                    escrowStatus = EscrowStatus.HELD,
+                    escrowAmount = ord.totalAmount,
+                    cashlessState = CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
+                    deliveryOtpHash = otpHash,
+                    customerDeliveryOtpPlain = otpPlain
+                )
+            )
+            repository.updateOrderStatus(orderId, OrderStatus.CONFIRMED, note)
+
+            val partnerNet = if (ord.partnerId.isNotBlank()) ord.partnerNetPayout.coerceAtLeast(0.0) else 0.0
+            val adminNet = (ord.totalAmount - partnerNet).coerceAtLeast(0.0)
+            val entry = EscrowLedgerEntry(
+                id = "ESCTX-$orderId",
+                orderId = orderId,
+                customerId = ord.customerId,
+                customerPhone = ord.customerPhone,
+                partnerId = ord.partnerId,
+                partnerName = ord.partnerName.ifBlank { _storeProfile.value.storeName },
+                grossAmount = ord.totalAmount,
+                platformFeeAmount = adminNet,
+                vendorPayoutAmount = partnerNet,
+                paymentReference = cleanRef,
+                paymentMode = CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT.name,
+                cashlessState = CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
+                status = EscrowStatus.HELD,
+                heldAt = nowMs,
+                releaseAfterAt = 0L,
+                note = note
+            )
+            val nextLedger = listOf(entry) + _escrowLedger.value.filterNot { it.orderId == orderId }
+            _escrowLedger.value = nextLedger
+            persistEscrowLedger(nextLedger)
+
+            recordEscrowAuditLog(
+                orderId = orderId,
+                actorRole = "ADMIN",
+                actorId = "admin",
+                action = "ADMIN_CONVENTIONAL_ESCROW_LOCKED",
+                summary = "PIN-verified Admin confirmation of ₦${ord.totalAmount.toInt()} via $channelLabel (Ref: $cleanRef). Issued SHA-256 hashed Delivery OTP & locked 1-Hr post-delivery Escrow."
+            )
+
+            ShopNotificationHelper.notifyPaymentConfirmedReceipt(
+                context = getApplication(),
+                orderId = orderId,
+                portalTitle = channelLabel,
+                amountText = "₦${String.format(Locale.US, "%,.0f", ord.totalAmount)}"
+            )
+            dispatchSupabasePushNotification(
+                title = "Transfer Confirmed — 1-Hr Escrow Locked ($orderId)",
+                body = "Your OPay/Moniepoint payment to ${_storeProfile.value.storeName} is verified and locked in Escrow! Your 4-digit Delivery OTP is $otpPlain.",
+                category = "PAYMENT",
+                referenceId = orderId,
+                dedupKey = "conv_otp_issued_$orderId",
+                targetCustomerId = ord.customerId,
+                targetPhone = ord.customerPhone,
+                targetEmail = ord.customerEmail,
+                audience = "CUSTOMER"
+            )
+            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                val sbCfg = repository.supabaseSync.getConfig()
+                paystackGateway.callEscrowEndpoint(
+                    supabaseUrl = sbCfg.url,
+                    supabaseAnonKey = sbCfg.anonKey,
+                    overrideEdgeBaseUrl = _storeProfile.value.paystackEdgeFunctionBaseUrl,
+                    action = "confirm_admin_conventional_escrow",
+                    orderId = orderId,
+                    customerId = ord.customerId,
+                    amountNaira = ord.totalAmount,
+                    reason = channelLabel,
+                    adminPin = adminPin,
+                    deliveryOtpHash = otpHash
+                )
+            }
+            onResult(true, otpPlain, "Verified Conventional Credit — Locked in 1-Hr Escrow! Delivery OTP: $otpPlain")
         }
     }
 

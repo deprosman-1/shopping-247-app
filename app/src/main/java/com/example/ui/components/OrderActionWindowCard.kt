@@ -67,6 +67,7 @@ import com.example.data.model.Order
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
 import com.example.data.model.Product
+import com.example.data.model.StoreProfileConfig
 import com.example.data.remote.PaystackOneTimeAccountResult
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
@@ -470,6 +471,7 @@ fun OrderPodPaystackAccountCard(
     order: Order,
     generatedAccount: PaystackOneTimeAccountResult?,
     onGenerateOneTimeAccount: () -> Unit,
+    storeProfile: StoreProfileConfig = StoreProfileConfig(),
     modifier: Modifier = Modifier
 ) {
     if (order.paymentMethod != PaymentMethod.CASH_ON_DELIVERY) return
@@ -604,8 +606,15 @@ fun OrderPodPaystackAccountCard(
                         recipientBankName = resolvedBank,
                         accountNumber = resolvedAcctNum,
                         accountName = resolvedAcctName,
-                        storeName = "Shoppapp",
-                        amountNaira = order.totalAmount
+                        storeName = storeProfile.storeName.ifBlank { "Shoppapp" },
+                        amountNaira = order.totalAmount,
+                        adminConventionalBankName = storeProfile.extraBankName,
+                        adminConventionalAccountNumber = storeProfile.extraBankAccountNumber,
+                        adminConventionalAccountName = storeProfile.extraBankAccountName.ifBlank { storeProfile.storeName },
+                        adminOpayNumber = storeProfile.opayAccountNumber,
+                        adminOpayName = storeProfile.opayAccountName,
+                        adminMoniepointNumber = storeProfile.moniepointAccountNumber,
+                        adminMoniepointName = storeProfile.moniepointAccountName
                     )
                 }
             }

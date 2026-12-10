@@ -6,12 +6,17 @@ import java.util.UUID
 enum class CashlessPaymentMode(val title: String, val subtitle: String, val isDoorstep: Boolean) {
     ONLINE_ONE_TIME_ACCOUNT(
         title = "Paystack One-Time Virtual Account",
-        subtitle = "Instant single-use bank transfer (30:00 timer) • Auto-confirmed via webhook",
+        subtitle = "Instant single-use bank transfer (Paystack-Titan / Wema / Linked Banks) • 30:00 timer",
+        isDoorstep = false
+    ),
+    ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT(
+        title = "OPay / Moniepoint -> Admin Conventional Account (Shoppapp)",
+        subtitle = "For OPay & Moniepoint merchants/POS • Sent to Admin (Shoppapp) Bank -> 1-Hr Escrow",
         isDoorstep = false
     ),
     ONLINE_CARD_USSD(
-        title = "Paystack Instant Card / USSD",
-        subtitle = "Tokenized Paystack checkout with 2FA/OTP bank verification",
+        title = "Paystack Instant Card / USSD (Admin Shoppapp Escrow)",
+        subtitle = "Visa, Mastercard & Verve via Paystack • Held 1 hr post-delivery before releasing to Shoppapp",
         isDoorstep = false
     ),
     SAVED_CARD(

@@ -10,6 +10,25 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+function toHex(buffer: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buffer))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return toHex(digest);
+}
+
+function generateFourDigitOtp(): string {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  const code = 1000 + (buf[0] % 9000);
+  return String(code);
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -286,7 +305,12 @@ Deno.serve(async (req: Request) => {
           );
           if (txStatus === "success" && orderId) {
             const nowMs = Date.now();
-            const oneDayMs = 24 * 60 * 60 * 1000;
+            const otpPlain = generateFourDigitOtp();
+            const otpHash = await sha256Hex(`${orderId}::${otpPlain}`);
+            const amountNaira = amountKobo / 100;
+            const partnerSplitKobo = Math.max(0, Math.min(amountKobo, Math.round(Number(metadata.partner_split_kobo ?? 0))));
+            const adminSplitKobo = Math.max(0, amountKobo - partnerSplitKobo);
+
             await supabase
               .from("orders")
               .update({
@@ -295,12 +319,38 @@ Deno.serve(async (req: Request) => {
                 payment_tier: "paystack",
                 payment_provider: "paystack_saved_card",
                 payment_status: "paid",
+                cashless_state: "in_escrow_awaiting_delivery",
+                cashless_payment_mode: "ONLINE_CARD_USSD",
+                delivery_otp_hash: otpHash,
                 escrow_status: "HELD",
-                escrow_amount: amountKobo / 100,
-                escrow_release_at: nowMs + oneDayMs,
-                verification_note: `Paystack 1-Click Saved Card verified • Ref ${returnedRef} • Held in Escrow`,
+                escrow_amount: amountNaira,
+                escrow_release_at: 0,
+                verification_note: `Paystack 1-Click Saved Card verified • Ref ${returnedRef} • Locked in 1-Hr Post-Delivery Escrow (releases to Admin Shoppapp)`,
               })
               .eq("order_id", orderId);
+
+            await supabase.from("escrow_transactions").upsert(
+              {
+                id: `ESCTX-${orderId}`,
+                order_id: orderId,
+                customer_id: customerId || "guest",
+                customer_phone: String(metadata.customer_phone ?? body.customer_phone ?? ""),
+                partner_id: String(metadata.partner_id ?? ""),
+                partner_name: String(metadata.partner_name ?? ""),
+                subaccount_code: String(metadata.subaccount_code ?? ""),
+                paystack_reference: returnedRef,
+                payment_mode: "ONLINE_CARD_USSD",
+                amount_kobo: amountKobo,
+                admin_split_kobo: adminSplitKobo,
+                partner_split_kobo: partnerSplitKobo,
+                currency: "NGN",
+                escrow_status: "in_escrow_awaiting_delivery",
+                delivery_otp_hash: otpHash,
+                dispute_flag: false,
+                note: `1-Click Saved Card verified • Locked in 1-Hr Post-Delivery Escrow before release to Admin (Shoppapp)`,
+              },
+              { onConflict: "order_id" },
+            );
 
             await supabase.from("escrow_ledger").upsert(
               {
@@ -308,14 +358,14 @@ Deno.serve(async (req: Request) => {
                 order_id: orderId,
                 customer_id: customerId || "guest",
                 customer_phone: String(metadata.customer_phone ?? body.customer_phone ?? ""),
-                gross_amount: amountKobo / 100,
-                platform_fee_amount: 0,
-                vendor_payout_amount: amountKobo / 100,
+                gross_amount: amountNaira,
+                platform_fee_amount: adminSplitKobo / 100,
+                vendor_payout_amount: partnerSplitKobo / 100,
                 payment_reference: returnedRef,
                 status: "HELD",
                 held_at: nowMs,
-                release_after_at: nowMs + oneDayMs,
-                note: "Funds locked in Shoppapp Escrow via 1-Click Saved Card (auto-releases after 24h if unconfirmed)",
+                release_after_at: 0,
+                note: "Locked in Shoppapp Escrow via 1-Click Saved Card • 1-Hr Post-Delivery Hold before release to Admin (Shoppapp)",
               },
               { onConflict: "order_id" },
             );

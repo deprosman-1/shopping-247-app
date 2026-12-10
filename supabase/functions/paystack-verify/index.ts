@@ -10,6 +10,25 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+function toHex(buffer: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buffer))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return toHex(digest);
+}
+
+function generateFourDigitOtp(): string {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  const code = 1000 + (buf[0] % 9000);
+  return String(code);
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -130,16 +149,20 @@ Deno.serve(async (req: Request) => {
 
       if (txStatus === "success" && orderId && purpose !== "PARTNER_HOSTING_FEE") {
         const nowMs = Date.now();
-        const oneDayMs = 24 * 60 * 60 * 1000;
         const oneHourMs = 60 * 60 * 1000;
-        const releaseAt = nowMs + oneDayMs;
         const amountNaira = amountKobo / 100;
         const customerId = String(txData.metadata?.customer_id ?? "").trim();
         const customerPhone = String(txData.metadata?.customer_phone ?? txData.customer?.phone ?? "");
 
         const { data: existingOrder } = await supabase
           .from("orders")
-          .select("payment_status, created_at, verification_note")
+          .select("payment_status, created_at, verification_note, cashless_state, delivery_otp_hash, partner_id, partner_name, total_amount")
+          .eq("order_id", orderId)
+          .maybeSingle();
+
+        const { data: existingEscrow } = await supabase
+          .from("escrow_transactions")
+          .select("escrow_status, delivery_otp_hash, paystack_reference, admin_split_kobo, partner_split_kobo, partner_id, partner_name, subaccount_code")
           .eq("order_id", orderId)
           .maybeSingle();
 
@@ -168,137 +191,174 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const splitTag = partnerNetKobo > 0
-          ? ` • Split: Shoppapp ₦${Math.round(odiyaShareKobo / 100).toLocaleString("en-NG")} / Partner ₦${Math.round(partnerNetKobo / 100).toLocaleString("en-NG")}`
-          : "";
-        const verifyNote = `ORDER & PAYMENT CONFIRMED — Paystack verified (${channel}) • Ref ${reference}${splitTag} • Held in 24h Escrow`;
-        const { error: updateErr } = await supabase
-          .from("orders")
-          .update({
-            status: "CONFIRMED",
-            payment_reference: reference,
-            verification_note: verifyNote,
-            payment_tier: "paystack",
-            payment_provider: "paystack",
-            payment_status: "paid",
-            escrow_status: "HELD",
-            escrow_amount: amountNaira,
-            escrow_release_at: releaseAt,
-          })
-          .eq("order_id", orderId);
+        const existingEscrowState = String(existingEscrow?.escrow_status ?? existingOrder?.cashless_state ?? "").trim();
+        const alreadyAdvancedEscrow =
+          existingEscrowState === "in_escrow_1hr_inspection" ||
+          existingEscrowState === "released" ||
+          existingEscrowState === "disputed_hold" ||
+          existingEscrowState === "refunded";
 
-        if (updateErr) {
-          await supabase
+        if (!alreadyAdvancedEscrow) {
+          const existingOtpHash = String(existingEscrow?.delivery_otp_hash ?? existingOrder?.delivery_otp_hash ?? "").trim();
+          const newOtpPlain = existingOtpHash ? "" : generateFourDigitOtp();
+          const deliveryOtpHash = existingOtpHash || (await sha256Hex(`${orderId}::${newOtpPlain}`));
+          const resolvedPartnerNetKobo = Math.max(
+            0,
+            Math.min(
+              amountKobo,
+              Math.round(Number(existingEscrow?.partner_split_kobo ?? partnerNetKobo ?? 0)),
+            ),
+          );
+          const resolvedAdminSplitKobo = Math.max(0, amountKobo - resolvedPartnerNetKobo);
+
+          const splitTag = resolvedPartnerNetKobo > 0
+            ? ` • Split: Admin (Shoppapp) ₦${Math.round(resolvedAdminSplitKobo / 100).toLocaleString("en-NG")} / Partner ₦${Math.round(resolvedPartnerNetKobo / 100).toLocaleString("en-NG")}`
+            : ` • Releases to Admin (Shoppapp) after 1-Hr inspection`;
+          const verifyNote = `ORDER & PAYMENT CONFIRMED — Paystack verified (${channel}) • Ref ${reference}${splitTag} • Locked in 1-Hr Post-Delivery Escrow`;
+
+          const { error: updateErr } = await supabase
             .from("orders")
             .update({
               status: "CONFIRMED",
               payment_reference: reference,
               verification_note: verifyNote,
+              payment_tier: "paystack",
+              payment_provider: "paystack",
+              payment_status: "paid",
+              cashless_state: "in_escrow_awaiting_delivery",
+              delivery_otp_hash: deliveryOtpHash,
+              escrow_status: "HELD",
+              escrow_amount: amountNaira,
+              escrow_release_at: 0,
             })
             .eq("order_id", orderId);
-        }
 
-        // Save tokenized reusable card (NEVER stores raw card number or CVV)
-        const auth = txData.authorization;
-        const shouldSaveCard = txData.metadata?.save_card !== false;
-        if (shouldSaveCard && channel === "card" && auth?.reusable && auth?.authorization_code && auth?.last4) {
+          if (updateErr) {
+            await supabase
+              .from("orders")
+              .update({
+                status: "CONFIRMED",
+                payment_reference: reference,
+                verification_note: verifyNote,
+              })
+              .eq("order_id", orderId);
+          }
+
+          // Lock verified buyer funds in `escrow_transactions` (awaiting 4-digit OTP -> 1-Hour Post-Delivery Hold)
           try {
-            const sig = String(auth.signature ?? auth.authorization_code);
-            const cardId = `CARD-${sig.replace(/[^A-Za-z0-9]/g, "").slice(0, 14)}`;
-            await supabase.from("saved_payment_cards").upsert(
+            await supabase.from("escrow_transactions").upsert(
               {
-                id: cardId,
-                customer_id: customerId || customerPhone || txCustomerEmail,
-                customer_email: txCustomerEmail,
+                id: `ESCTX-${orderId}`,
+                order_id: orderId,
+                customer_id: customerId || customerPhone || "guest",
                 customer_phone: customerPhone,
-                authorization_code: String(auth.authorization_code),
-                card_brand: String(auth.brand ?? auth.card_type ?? "Card").trim(),
-                last4: String(auth.last4).slice(-4),
-                exp_month: String(auth.exp_month ?? ""),
-                exp_year: String(auth.exp_year ?? ""),
-                bank_name: String(auth.bank ?? ""),
-                signature: String(auth.signature ?? ""),
+                partner_id: String(existingEscrow?.partner_id ?? partnerId ?? existingOrder?.partner_id ?? ""),
+                partner_name: String(existingEscrow?.partner_name ?? partnerName ?? existingOrder?.partner_name ?? ""),
+                subaccount_code: String(existingEscrow?.subaccount_code ?? subaccountCode ?? ""),
+                paystack_reference: reference,
+                payment_mode: txPaymentMode,
+                amount_kobo: amountKobo,
+                admin_split_kobo: resolvedAdminSplitKobo,
+                partner_split_kobo: resolvedPartnerNetKobo,
+                currency: "NGN",
+                escrow_status: "in_escrow_awaiting_delivery",
+                delivery_otp_hash: deliveryOtpHash,
+                dispute_flag: false,
+                note: verifyNote,
+              },
+              { onConflict: "order_id" },
+            );
+          } catch (esctxErr) {
+            console.warn("Non-fatal escrow_transactions upsert error:", esctxErr);
+          }
+
+          // Save tokenized reusable card (NEVER stores raw card number or CVV)
+          const auth = txData.authorization;
+          const shouldSaveCard = txData.metadata?.save_card !== false;
+          if (shouldSaveCard && channel === "card" && auth?.reusable && auth?.authorization_code && auth?.last4) {
+            try {
+              const sig = String(auth.signature ?? auth.authorization_code);
+              const cardId = `CARD-${sig.replace(/[^A-Za-z0-9]/g, "").slice(0, 14)}`;
+              await supabase.from("saved_payment_cards").upsert(
+                {
+                  id: cardId,
+                  customer_id: customerId || customerPhone || txCustomerEmail,
+                  customer_email: txCustomerEmail,
+                  customer_phone: customerPhone,
+                  authorization_code: String(auth.authorization_code),
+                  card_brand: String(auth.brand ?? auth.card_type ?? "Card").trim(),
+                  last4: String(auth.last4).slice(-4),
+                  exp_month: String(auth.exp_month ?? ""),
+                  exp_year: String(auth.exp_year ?? ""),
+                  bank_name: String(auth.bank ?? ""),
+                  signature: String(auth.signature ?? ""),
+                  created_at: nowMs,
+                },
+                { onConflict: "id" },
+              );
+            } catch (cardErr) {
+              console.warn("Non-fatal saved_payment_cards upsert error:", cardErr);
+            }
+          }
+
+          // Hold verified buyer funds in Escrow Ledger until 4-digit OTP delivery + 1-hour inspection window expires
+          try {
+            await supabase.from("escrow_ledger").upsert(
+              {
+                id: `ESC-${orderId}`,
+                order_id: orderId,
+                customer_id: customerId || customerPhone || "guest",
+                customer_phone: customerPhone,
+                partner_id: partnerId,
+                partner_name: partnerName,
+                gross_amount: amountNaira,
+                platform_fee_amount: resolvedAdminSplitKobo / 100,
+                vendor_payout_amount: resolvedPartnerNetKobo > 0 ? resolvedPartnerNetKobo / 100 : amountNaira,
+                payment_reference: reference,
+                status: "HELD",
+                held_at: nowMs,
+                release_after_at: 0,
+                note: "Locked in Shoppapp Escrow upon Paystack verification • 1-Hr Post-Delivery Hold before release to Admin (Shoppapp)",
+              },
+              { onConflict: "order_id" },
+            );
+          } catch (escErr) {
+            console.warn("Non-fatal escrow_ledger upsert error:", escErr);
+          }
+
+          try {
+            await supabase.rpc("decrement_stock_for_paid_order", {
+              p_order_id: orderId,
+              p_reference: reference,
+            });
+          } catch (stockErr) {
+            console.warn("Non-fatal stock decrement RPC notice:", stockErr);
+          }
+
+          // Emit Supabase Realtime confirmed notification (with 4-digit OTP when generated here)
+          try {
+            const otpText = newOtpPlain
+              ? ` Your 4-digit Delivery OTP is ${newOtpPlain}. Share ONLY upon arrival to start your 1-hour inspection hold before release to Admin (Shoppapp).`
+              : " Funds protected in 1-Hour Post-Delivery Escrow before release to Admin (Shoppapp).";
+            await supabase.from("customer_notifications").upsert(
+              {
+                id: `pay_ok_${orderId}`,
+                target_customer_id: customerId,
+                target_phone: customerPhone,
+                target_email: txCustomerEmail,
+                audience: "CUSTOMER",
+                category: "PAYMENT",
+                title: `ORDER & PAYMENT CONFIRMED (${orderId})`,
+                body: `Shoppapp escrow locked ₦${Math.round(amountNaira).toLocaleString("en-NG")} via Paystack (${channel}).${otpText}`,
+                reference_id: orderId,
+                dedup_key: `pay_ok_${orderId}`,
                 created_at: nowMs,
               },
               { onConflict: "id" },
             );
-          } catch (cardErr) {
-            console.warn("Non-fatal saved_payment_cards upsert error:", cardErr);
+          } catch {
+            // Non-fatal notification insert
           }
-        }
-
-        // Hold verified buyer funds in Escrow Ledger until buyer confirms delivery or return window expires
-        try {
-          await supabase.from("escrow_ledger").upsert(
-            {
-              id: `ESC-${orderId}`,
-              order_id: orderId,
-              customer_id: customerId || customerPhone || "guest",
-              customer_phone: customerPhone,
-              partner_id: partnerId,
-              partner_name: partnerName,
-              gross_amount: amountNaira,
-              platform_fee_amount: odiyaShareKobo / 100,
-              vendor_payout_amount: partnerNetKobo > 0 ? partnerNetKobo / 100 : amountNaira,
-              payment_reference: reference,
-              status: "HELD",
-              held_at: nowMs,
-              release_after_at: releaseAt,
-              note: "Locked in Shoppapp Escrow upon Paystack verification for 24h protection",
-            },
-            { onConflict: "order_id" },
-          );
-          if (customerId) {
-            const { data: w } = await supabase
-              .from("user_wallets")
-              .select("locked_escrow_naira, balance_naira")
-              .eq("customer_id", customerId)
-              .maybeSingle();
-            await supabase.from("user_wallets").upsert(
-              {
-                customer_id: customerId,
-                customer_email: txCustomerEmail,
-                customer_phone: customerPhone,
-                balance_naira: Number(w?.balance_naira ?? 0),
-                locked_escrow_naira: Number(w?.locked_escrow_naira ?? 0) + amountNaira,
-                updated_at: nowMs,
-              },
-              { onConflict: "customer_id" },
-            );
-          }
-        } catch (escErr) {
-          console.warn("Non-fatal escrow_ledger upsert error:", escErr);
-        }
-
-        try {
-          await supabase.rpc("decrement_stock_for_paid_order", {
-            p_order_id: orderId,
-            p_reference: reference,
-          });
-        } catch (stockErr) {
-          console.warn("Non-fatal stock decrement RPC notice:", stockErr);
-        }
-
-        // Emit Supabase Realtime confirmed notification
-        try {
-          await supabase.from("customer_notifications").upsert(
-            {
-              id: `pay_ok_${orderId}`,
-              target_customer_id: customerId,
-              target_phone: customerPhone,
-              target_email: txCustomerEmail,
-              audience: "CUSTOMER",
-              category: "PAYMENT",
-              title: `ORDER & PAYMENT CONFIRMED (${orderId})`,
-              body: `Shoppapp account credited ₦${Math.round(amountNaira).toLocaleString("en-NG")} via Paystack (${channel}). Funds protected in 24h Escrow before release.`,
-              reference_id: orderId,
-              dedup_key: `pay_ok_${orderId}`,
-              created_at: nowMs,
-            },
-            { onConflict: "id" },
-          );
-        } catch {
-          // Non-fatal notification insert
         }
       } else if ((txStatus === "failed" || txStatus === "reversed") && orderId && purpose !== "PARTNER_HOSTING_FEE") {
         const failNote = `ORDER & PAYMENT FAILED — Paystack attempt ${txStatus} (${channel}) • Ref ${reference}. Please retry or use another gateway.`;

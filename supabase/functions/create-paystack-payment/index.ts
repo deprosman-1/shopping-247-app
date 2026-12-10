@@ -12,9 +12,18 @@ const corsHeaders = {
 
 type PaymentMode =
   | "ONLINE_ONE_TIME_ACCOUNT"
+  | "ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT"
   | "ONLINE_CARD_USSD"
   | "PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT"
   | "PAY_ON_ARRIVAL_QR_LINK";
+
+const VALID_PAYMENT_MODES = new Set<string>([
+  "ONLINE_ONE_TIME_ACCOUNT",
+  "ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT",
+  "ONLINE_CARD_USSD",
+  "PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT",
+  "PAY_ON_ARRIVAL_QR_LINK",
+]);
 
 function jsonResp(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -52,9 +61,9 @@ Deno.serve(async (req: Request) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL")?.trim();
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
 
-  if (!paystackSecret || !supabaseUrl || !serviceRoleKey) {
+  if (!supabaseUrl || !serviceRoleKey) {
     return jsonResp(
-      { status: false, message: "Missing PAYSTACK_SECRET_KEY or Supabase service credentials." },
+      { status: false, message: "Missing Supabase service credentials." },
       500,
     );
   }
@@ -71,7 +80,19 @@ Deno.serve(async (req: Request) => {
       return jsonResp({ status: false, message: "Amount must be >= ₦1 (100 kobo)." }, 400);
     }
 
-    const paymentMode = String(body.payment_mode ?? "ONLINE_ONE_TIME_ACCOUNT").trim().toUpperCase() as PaymentMode;
+    const rawPaymentMode = String(body.payment_mode ?? "ONLINE_ONE_TIME_ACCOUNT").trim().toUpperCase();
+    if (!VALID_PAYMENT_MODES.has(rawPaymentMode)) {
+      return jsonResp({ status: false, message: `Unsupported payment_mode: ${rawPaymentMode}` }, 400);
+    }
+    const paymentMode = rawPaymentMode as PaymentMode;
+
+    if (paymentMode !== "ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT" && !paystackSecret) {
+      return jsonResp(
+        { status: false, message: "Missing PAYSTACK_SECRET_KEY in Supabase Edge Secrets." },
+        500,
+      );
+    }
+
     const customerId = String(body.customer_id ?? "guest").trim();
     const customerName = String(body.customer_name ?? "Customer").trim();
     const customerPhone = String(body.customer_phone ?? "").trim();
@@ -126,10 +147,12 @@ Deno.serve(async (req: Request) => {
       expected_amount_kobo: amountKobo,
       admin_split_kobo: adminSplitKobo,
       partner_split_kobo: partnerSplitKobo,
+      admin_settlement_target: "SHOPPAPP_ADMIN_CONVENTIONAL",
       escrow_hold_minutes: 60,
       cashless_only: true,
     };
 
+    const isAdminConventional = paymentMode === "ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT";
     const isOneTimeVirtualAccount =
       paymentMode === "ONLINE_ONE_TIME_ACCOUNT" ||
       paymentMode === "PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT";
@@ -142,14 +165,60 @@ Deno.serve(async (req: Request) => {
     let returnedRef = reference;
     let returnedExpiresIso = expiresAtIso;
 
-    if (isOneTimeVirtualAccount) {
+    if (isAdminConventional) {
+      // OPay & Moniepoint do not accept Paystack-Titan one-time NUBANs — serve authoritative Admin (Shoppapp) Conventional Bank
+      let { data: storeProfile } = await supabase
+        .from("store_profile")
+        .select("*")
+        .eq("id", "odiya_main")
+        .maybeSingle();
+      if (!storeProfile) {
+        const { data: fallbackProfile } = await supabase
+          .from("store_profile")
+          .select("*")
+          .limit(1)
+          .maybeSingle();
+        storeProfile = fallbackProfile;
+      }
+
+      const extraAcct = normalizeNuban(String(storeProfile?.extra_bank_account_number ?? ""));
+      const opayAcct = normalizeNuban(String(storeProfile?.opay_account_number ?? ""));
+      const monieAcct = normalizeNuban(String(storeProfile?.moniepoint_account_number ?? ""));
+      const requestedPortal = String(body.preferred_portal ?? "").trim().toLowerCase();
+
+      if (extraAcct) {
+        accountNumber = extraAcct;
+        bankName = String(storeProfile?.extra_bank_name ?? "Shoppapp Conventional Bank").trim() || "Shoppapp Conventional Bank";
+        accountName = String(storeProfile?.extra_bank_account_name ?? storeProfile?.store_name ?? "Shoppapp").trim() || "Shoppapp";
+      } else if (requestedPortal === "moniepoint" && monieAcct) {
+        accountNumber = monieAcct;
+        bankName = "Moniepoint (Admin Conventional)";
+        accountName = String(storeProfile?.moniepoint_account_name ?? storeProfile?.store_name ?? "Shoppapp").trim() || "Shoppapp";
+      } else if (opayAcct) {
+        accountNumber = opayAcct;
+        bankName = "OPay (Admin Conventional)";
+        accountName = String(storeProfile?.opay_account_name ?? storeProfile?.store_name ?? "Shoppapp").trim() || "Shoppapp";
+      } else if (monieAcct) {
+        accountNumber = monieAcct;
+        bankName = "Moniepoint (Admin Conventional)";
+        accountName = String(storeProfile?.moniepoint_account_name ?? storeProfile?.store_name ?? "Shoppapp").trim() || "Shoppapp";
+      } else {
+        bankName = String(storeProfile?.extra_bank_name ?? "Shoppapp Conventional Bank").trim() || "Shoppapp Conventional Bank";
+        accountName = String(storeProfile?.extra_bank_account_name ?? storeProfile?.store_name ?? "Shoppapp").trim() || "Shoppapp";
+      }
+      returnedRef = reference.startsWith("CONV-") ? reference : `CONV-${orderId}`;
+    } else if (isOneTimeVirtualAccount) {
       const chargePayload = {
         email: customerEmail,
         amount: amountKobo,
         currency: "NGN",
         reference,
         bank_transfer: { account_expires_at: expiresAtIso },
-        metadata: sharedMetadata,
+        metadata: {
+          ...sharedMetadata,
+          allowed_bank_portals: ["paystack-titan", "wema-bank", "paystack-linked-banks"],
+          excluded_portals: ["opay", "moniepoint"],
+        },
       };
 
       const chargeRes = await fetch("https://api.paystack.co/charge", {
@@ -221,6 +290,17 @@ Deno.serve(async (req: Request) => {
     }
 
     // Persist initialized transaction & unpaid escrow record
+    const txChannel = isAdminConventional
+      ? "admin_conventional_opay_moniepoint"
+      : isOneTimeVirtualAccount
+        ? "bank_transfer"
+        : "card_ussd";
+    const txStatus = isAdminConventional
+      ? "pending_admin_confirmation"
+      : isOneTimeVirtualAccount
+        ? "pending_transfer"
+        : "initialized";
+
     await supabase.from("paystack_transactions").upsert(
       {
         reference: returnedRef,
@@ -231,8 +311,8 @@ Deno.serve(async (req: Request) => {
         amount_kobo: amountKobo,
         amount_naira: amountKobo / 100,
         currency: "NGN",
-        channel: isOneTimeVirtualAccount ? "bank_transfer" : "card_ussd",
-        status: isOneTimeVirtualAccount ? "pending_transfer" : "initialized",
+        channel: txChannel,
+        status: txStatus,
         authorization_url: authorizationUrl,
         payment_mode: paymentMode,
         partner_id: partnerId,
@@ -244,6 +324,10 @@ Deno.serve(async (req: Request) => {
       },
       { onConflict: "reference" },
     );
+
+    const escrowInitNote = isAdminConventional
+      ? `OPay/Moniepoint -> Admin Conventional (${bankName}) • awaiting Admin credit alert confirmation into 1-Hr Escrow`
+      : `Initialized 100% cashless session (${paymentMode}) • awaiting Paystack webhook (1-Hr Post-Delivery Escrow)`;
 
     await supabase.from("escrow_transactions").upsert(
       {
@@ -266,31 +350,35 @@ Deno.serve(async (req: Request) => {
         partner_split_kobo: partnerSplitKobo,
         currency: "NGN",
         escrow_status: "unpaid",
-        note: `Initialized 100% cashless session (${paymentMode}) • awaiting Paystack webhook`,
+        note: escrowInitNote,
       },
       { onConflict: "order_id" },
     );
 
-    await supabase
+    const orderUpdateBase: Record<string, unknown> = {
+      payment_reference: returnedRef,
+      cashless_state: "unpaid",
+      cashless_payment_mode: paymentMode,
+      virtual_account_number: accountNumber,
+      virtual_account_bank: bankName,
+      virtual_account_name: accountName,
+      virtual_account_expires_at: expiresAtMs,
+      doorstep_qr_payload: doorstepQrPayload,
+    };
+    const { error: orderUpdErr } = await supabase
       .from("orders")
-      .update({
-        payment_reference: returnedRef,
-        cashless_state: "unpaid",
-        cashless_payment_mode: paymentMode,
-        virtual_account_number: accountNumber,
-        virtual_account_bank: bankName,
-        virtual_account_name: accountName,
-        virtual_account_expires_at: expiresAtMs,
-        doorstep_qr_payload: doorstepQrPayload,
-      })
+      .update(isAdminConventional ? { ...orderUpdateBase, conventional_transfer_channel: bankName } : orderUpdateBase)
       .eq("order_id", orderId);
+    if (orderUpdErr && isAdminConventional) {
+      await supabase.from("orders").update(orderUpdateBase).eq("order_id", orderId);
+    }
 
     await supabase.from("audit_logs").insert({
       id: `AUD-INIT-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       order_id: orderId,
       actor_role: "SYSTEM",
       actor_id: customerId || "buyer",
-      action: "PAYMENT_SESSION_CREATED",
+      action: isAdminConventional ? "ADMIN_CONVENTIONAL_TRANSFER_SESSION_CREATED" : "PAYMENT_SESSION_CREATED",
       details_json: {
         payment_mode: paymentMode,
         reference: returnedRef,
@@ -301,9 +389,18 @@ Deno.serve(async (req: Request) => {
       },
     });
 
+    const responseMessage = isAdminConventional
+      ? (accountNumber
+        ? `Admin Conventional Account (${accountName}) Ready: ${accountNumber} (${bankName}) • Pay from OPay/Moniepoint to lock 1-Hr Escrow`
+        : `Order logged on Admin Conventional rail (${bankName}) — ask Admin to configure Shoppapp conventional account number`)
+      : accountNumber
+        ? `30-min One-Time Account Ready: ${accountNumber} (${bankName}) — Paystack-Titan / Wema / Linked Banks only`
+        : `Paystack Card/USSD Ready — funds locked in 1-Hour Post-Delivery Escrow before release to Admin (Shoppapp)`;
+
     return jsonResp({
       status: true,
       reference: returnedRef,
+      payment_mode: paymentMode,
       account_number: accountNumber,
       bank_name: bankName,
       account_name: accountName,
@@ -312,9 +409,8 @@ Deno.serve(async (req: Request) => {
       doorstep_qr_payload: doorstepQrPayload,
       admin_split_kobo: adminSplitKobo,
       partner_split_kobo: partnerSplitKobo,
-      message: accountNumber
-        ? `30-min One-Time Account Ready: ${accountNumber} (${bankName})`
-        : `Paystack Checkout Ready (${paymentMode})`,
+      escrow_hold_minutes: 60,
+      message: responseMessage,
     });
   } catch (err) {
     return jsonResp(

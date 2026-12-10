@@ -84,6 +84,7 @@ import java.util.Locale
 
 private enum class AdminEscrowFilter(val label: String) {
     ALL("All"),
+    AWAITING_CONVENTIONAL_ALERT("Awaiting Conventional Alert"),
     AWAITING_OTP("Awaiting Delivery OTP"),
     INSPECTION_1HR("1-Hr Inspection"),
     RELEASED("Released"),
@@ -111,6 +112,7 @@ fun AdminEscrowLedgerSection(
     var releaseTarget by remember { mutableStateOf<EscrowLedgerEntry?>(null) }
     var refundTarget by remember { mutableStateOf<EscrowLedgerEntry?>(null) }
     var otpTargetOrderId by remember { mutableStateOf<String?>(null) }
+    var confirmConventionalTarget by remember { mutableStateOf<EscrowLedgerEntry?>(null) }
     var liveNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(Unit) {
@@ -138,7 +140,9 @@ fun AdminEscrowLedgerSection(
     val combinedEntries = remember(ledgerEntries, orders) {
         val byOrderId = ledgerEntries.associateBy { it.orderId }.toMutableMap()
         orders.filter {
-            it.cashlessState != CashlessEscrowState.UNPAID || it.escrowStatus != EscrowStatus.NONE
+            it.cashlessState != CashlessEscrowState.UNPAID ||
+                it.escrowStatus != EscrowStatus.NONE ||
+                it.cashlessPaymentMode == com.example.data.model.CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT
         }.forEach { ord ->
             val existing = byOrderId[ord.orderId]
             val amt = ord.escrowAmount.takeIf { it > 0.0 } ?: ord.totalAmount
@@ -183,6 +187,9 @@ fun AdminEscrowLedgerSection(
         byOrderId.values.sortedByDescending { it.heldAt }
     }
 
+    val awaitingConventionalEntries = remember(combinedEntries) {
+        combinedEntries.filter { it.cashlessState == CashlessEscrowState.UNPAID }
+    }
     val awaitingOtpEntries = remember(combinedEntries) {
         combinedEntries.filter { it.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY }
     }
@@ -247,6 +254,7 @@ fun AdminEscrowLedgerSection(
         combinedEntries.filter { entry ->
             val matchesFilter = when (selectedFilter) {
                 AdminEscrowFilter.ALL -> true
+                AdminEscrowFilter.AWAITING_CONVENTIONAL_ALERT -> entry.cashlessState == CashlessEscrowState.UNPAID
                 AdminEscrowFilter.AWAITING_OTP -> entry.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY
                 AdminEscrowFilter.INSPECTION_1HR -> entry.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
                 AdminEscrowFilter.RELEASED -> entry.cashlessState == CashlessEscrowState.RELEASED || entry.status == EscrowStatus.RELEASED
@@ -360,6 +368,7 @@ fun AdminEscrowLedgerSection(
                 AdminEscrowFilter.entries.forEach { filter ->
                     val count = when (filter) {
                         AdminEscrowFilter.ALL -> combinedEntries.size
+                        AdminEscrowFilter.AWAITING_CONVENTIONAL_ALERT -> awaitingConventionalEntries.size
                         AdminEscrowFilter.AWAITING_OTP -> awaitingOtpEntries.size
                         AdminEscrowFilter.INSPECTION_1HR -> inspectionEntries.size
                         AdminEscrowFilter.RELEASED -> releasedEntries.size
@@ -612,12 +621,27 @@ fun AdminEscrowLedgerSection(
                             Text(entry.note, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
                         }
 
-                        if (entry.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY || canForceRelease || entry.cashlessState == CashlessEscrowState.DISPUTED_HOLD) {
+                        if (entry.cashlessState == CashlessEscrowState.UNPAID || entry.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY || canForceRelease || entry.cashlessState == CashlessEscrowState.DISPUTED_HOLD) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                if (entry.cashlessState == CashlessEscrowState.UNPAID) {
+                                    Button(
+                                        onClick = { confirmConventionalTarget = entry },
+                                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PaystackNavy),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("admin_escrow_confirm_conventional_button_${entry.orderId}")
+                                    ) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Confirm Conventional Alert → 1-Hr Escrow", fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                    }
+                                }
                                 if (entry.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY) {
                                     OutlinedButton(
                                         onClick = { otpTargetOrderId = entry.orderId },
@@ -680,6 +704,73 @@ fun AdminEscrowLedgerSection(
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     if (ok) otpTargetOrderId = null
                 }
+            }
+        )
+    }
+
+    confirmConventionalTarget?.let { target ->
+        var pinInput by remember(target.orderId) { mutableStateOf("") }
+        var channelNote by remember(target.orderId) {
+            mutableStateOf("OPay / Moniepoint -> ${storeProfile.storeName} Conventional Bank")
+        }
+        BackHandler { confirmConventionalTarget = null }
+        AlertDialog(
+            onDismissRequest = { confirmConventionalTarget = null },
+            title = {
+                Text(
+                    text = "Confirm Conventional Credit (${target.orderId})",
+                    fontWeight = FontWeight.Black
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Confirm ${nairaFormat.format(target.grossAmount)} received into ${storeProfile.extraBankName.ifBlank { storeProfile.storeName }} Conventional Account / OPay / Moniepoint. Locking into Escrow issues the 4-digit Delivery OTP and enforces the 1-Hour post-delivery hold.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { pinInput = it.filter { c -> c.isDigit() }.take(8) },
+                        label = { Text("Admin Confirmation PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_escrow_conventional_pin_input")
+                    )
+                    OutlinedTextField(
+                        value = channelNote,
+                        onValueChange = { channelNote = it },
+                        label = { Text("Channel Label") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = pinInput.length >= 4,
+                    onClick = {
+                        viewModel.confirmAdminConventionalTransferIntoEscrow(
+                            orderId = target.orderId,
+                            channelLabel = channelNote,
+                            adminPin = pinInput
+                        ) { ok, _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            if (ok) confirmConventionalTarget = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PaystackNavy),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_escrow_conventional_submit_button")
+                ) {
+                    Text("Verify PIN & Lock Escrow", fontWeight = FontWeight.Black)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmConventionalTarget = null }) { Text("Cancel") }
             }
         )
     }

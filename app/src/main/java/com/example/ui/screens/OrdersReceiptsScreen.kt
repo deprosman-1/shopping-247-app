@@ -634,6 +634,7 @@ fun OrdersReceiptsScreen(
                             onOpenPaystackUrl = { url, ref ->
                                 activeDoorstepPortalSession = Triple(order.orderId, url, ref)
                             },
+                            storeProfile = storeProfile,
                             catalogProducts = catalogProducts,
                             onSubstituteOrder = { prod, note ->
                                 viewModel.substituteOrModifyOrderWithinOneHour(
@@ -730,6 +731,7 @@ private fun OrderReceiptCard(
     onGenerateDoorstepChannel: (CashlessPaymentMode) -> Unit = {},
     onCheckPaymentStatus: () -> Unit = {},
     onOpenPaystackUrl: (String, String) -> Unit = { _, _ -> },
+    storeProfile: com.example.data.model.StoreProfileConfig = com.example.data.model.StoreProfileConfig(),
     catalogProducts: List<Product> = emptyList(),
     onSubstituteOrder: (Product, String) -> Unit = { _, _ -> },
     onEditOrderDetails: (String, String) -> Unit = { _, _ -> },
@@ -971,7 +973,8 @@ private fun OrderReceiptCard(
                     order = order,
                     onGenerateDoorstepChannel = onGenerateDoorstepChannel,
                     onCheckPaymentStatus = onCheckPaymentStatus,
-                    onOpenPaystackUrl = onOpenPaystackUrl
+                    onOpenPaystackUrl = onOpenPaystackUrl,
+                    storeProfile = storeProfile
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))

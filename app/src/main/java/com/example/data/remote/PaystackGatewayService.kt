@@ -1007,7 +1007,9 @@ class PaystackGatewayService {
         reason: String = "",
         bankName: String = "",
         accountNumber: String = "",
-        accountName: String = ""
+        accountName: String = "",
+        adminPin: String = "",
+        deliveryOtpHash: String = ""
     ): EscrowActionResult = withContext(Dispatchers.IO) {
         val edgeBase = resolveEdgeBaseUrl(supabaseUrl, overrideEdgeBaseUrl)
         if (edgeBase.isBlank() || supabaseAnonKey.isBlank()) {
@@ -1026,6 +1028,8 @@ class PaystackGatewayService {
             if (bankName.isNotBlank()) put("bank_name", bankName)
             if (accountNumber.isNotBlank()) put("account_number", accountNumber)
             if (accountName.isNotBlank()) put("account_name", accountName)
+            if (adminPin.isNotBlank()) put("admin_pin", adminPin)
+            if (deliveryOtpHash.isNotBlank()) put("delivery_otp_hash", deliveryOtpHash)
         }
         try {
             val req = Request.Builder()
@@ -1362,12 +1366,15 @@ class PaystackGatewayService {
                supabase secrets set PAYSTACK_SECRET_KEY=sk_live_xxxxxxxxx
                (NEVER put sk_live_... inside GitHub or Android source code!)
 
-            2. Deploy the 5 Cashless Escrow Edge Functions (in repo supabase/functions/):
+            2. Deploy the Cashless Escrow Edge Functions (in repo supabase/functions/):
                supabase functions deploy create-paystack-payment --no-verify-jwt
                supabase functions deploy paystack-webhook --no-verify-jwt
+               supabase functions deploy paystack-verify --no-verify-jwt
+               supabase functions deploy paystack-escrow --no-verify-jwt
                supabase functions deploy verify-delivery-otp --no-verify-jwt
                supabase functions deploy process-escrow-releases --no-verify-jwt
                supabase functions deploy initiate-escrow-refund --no-verify-jwt
+               supabase functions deploy paystack-init --no-verify-jwt
 
             3. Set Paystack Webhook URL:
                https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/paystack-webhook

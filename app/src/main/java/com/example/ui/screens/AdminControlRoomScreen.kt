@@ -6609,6 +6609,7 @@ private fun AdminOrderWorkflowActionsRow(
 ) {
     val adminStoreProfile by viewModel.storeProfile.collectAsState()
     var showRiderOtpDialog by remember { mutableStateOf(false) }
+    var showConfirmConventionalPinDialog by remember { mutableStateOf(false) }
 
     if (showRiderOtpDialog) {
         RiderOtpHandoverModal(
@@ -6623,6 +6624,76 @@ private fun AdminOrderWorkflowActionsRow(
                 ) { ok, msg ->
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     if (ok) showRiderOtpDialog = false
+                }
+            }
+        )
+    }
+
+    if (showConfirmConventionalPinDialog) {
+        var pinInput by remember(order.orderId) { mutableStateOf("") }
+        var channelNote by remember(order.orderId) {
+            mutableStateOf("OPay / Moniepoint -> ${adminStoreProfile.storeName} Conventional Bank")
+        }
+        AlertDialog(
+            onDismissRequest = { showConfirmConventionalPinDialog = false },
+            title = {
+                Text(
+                    text = "Confirm Conventional Credit -> 1-Hr Escrow (${order.orderId})",
+                    fontWeight = FontWeight.Black,
+                    fontSize = 15.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter your Admin Action PIN after verifying credit on ${adminStoreProfile.extraBankName.ifBlank { "Admin Conventional Bank" }} / OPay / Moniepoint. This locks funds in Escrow and issues the customer's 4-digit Delivery OTP.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { pinInput = it.filter { c -> c.isDigit() }.take(8) },
+                        label = { Text("Admin Confirmation PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_conventional_pin_input")
+                    )
+                    OutlinedTextField(
+                        value = channelNote,
+                        onValueChange = { channelNote = it },
+                        label = { Text("Settlement Channel Label") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = pinInput.length >= 4,
+                    onClick = {
+                        viewModel.confirmAdminConventionalTransferIntoEscrow(
+                            orderId = order.orderId,
+                            channelLabel = channelNote,
+                            adminPin = pinInput
+                        ) { ok, _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            if (ok) showConfirmConventionalPinDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PaystackNavy),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_conventional_confirm_submit_button")
+                ) {
+                    Text("Verify Credit & Lock Escrow", fontWeight = FontWeight.Black)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmConventionalPinDialog = false }) {
+                    Text("Cancel")
                 }
             }
         )
@@ -6671,28 +6742,26 @@ private fun AdminOrderWorkflowActionsRow(
                     ) {
                         Text("Check Paystack", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                     }
-                    Button(
-                        enabled = false,
-                        onClick = {},
-                        colors = ButtonDefaults.buttonColors(
-                            disabledContainerColor = if (isPaystackFailed) Color(0xFFDC2626).copy(alpha = 0.14f) else AccentGold.copy(alpha = 0.18f),
-                            disabledContentColor = if (isPaystackFailed) Color(0xFFDC2626) else Color(0xFF92400E)
-                        ),
+                    OutlinedButton(
+                        onClick = { showConfirmConventionalPinDialog = true },
+                        border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.7f)),
                         modifier = Modifier
-                            .weight(1.2f)
+                            .weight(1.1f)
                             .heightIn(min = 48.dp)
-                            .testTag("admin_payment_confirmation_button_${order.orderId}")
+                            .testTag("admin_confirm_conventional_escrow_button_${order.orderId}")
                     ) {
                         Icon(
-                            imageVector = if (isPaystackFailed) Icons.Default.Warning else Icons.Default.Schedule,
-                            contentDescription = null,
+                            imageVector = if (isPaystackFailed) Icons.Default.Warning else Icons.Default.Verified,
+                            contentDescription = "Confirm Conventional Credit into Escrow",
+                            tint = SuccessGreen,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (isPaystackFailed) "Payment Pending" else "Awaiting Webhook",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold
+                            text = "Confirm Alert → Escrow",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            color = SuccessGreen
                         )
                     }
                 }
@@ -12828,6 +12897,8 @@ private fun AdminSecuritySettingsTab(
     var addressInput by remember(storeProfile.storeAddress) { mutableStateOf(storeProfile.storeAddress) }
     var opayNumberInput by remember(storeProfile.opayAccountNumber) { mutableStateOf(storeProfile.opayAccountNumber) }
     var opayNameInput by remember(storeProfile.opayAccountName) { mutableStateOf(storeProfile.opayAccountName) }
+    var moniepointNumberInput by remember(storeProfile.moniepointAccountNumber) { mutableStateOf(storeProfile.moniepointAccountNumber) }
+    var moniepointNameInput by remember(storeProfile.moniepointAccountName) { mutableStateOf(storeProfile.moniepointAccountName) }
     var maintenanceEnabledInput by remember(storeProfile.isMaintenanceMode) { mutableStateOf(storeProfile.isMaintenanceMode) }
     var maintenanceMessageInput by remember(storeProfile.maintenanceMessage) {
         mutableStateOf(
@@ -13029,17 +13100,68 @@ private fun AdminSecuritySettingsTab(
 
                     HorizontalDivider()
                     Text(
-                        text = "SETTLEMENT REFERENCE ACCOUNTS (CASHLESS PAYSTACK WEBHOOK CHECKOUT)",
+                        text = "SHOPPAPP ADMIN CONVENTIONAL BANK ACCOUNT (OPAY • MONIEPOINT • CARD ESCROW SETTLEMENT)",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Black,
                         color = SuccessGreen
                     )
 
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SuccessGreen.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_conventional_account_explainer")
+                    ) {
+                        Text(
+                            text = "• OPay & Moniepoint customers/POS merchants: use this Shoppapp Conventional Bank Account (or Admin OPay/Moniepoint below) instead of Paystack-Titan 1-time NUBANs -> Admin confirms alert to lock 1-Hr Escrow + 4-digit OTP.\n" +
+                                "• Card users (Visa/MC/Verve): pay via Paystack Gateway -> Paystack holds in Escrow for 1 hr after delivery OTP and settles to your Shoppapp settlement bank.\n" +
+                                "• Paystack-Titan / Wema & Linked Banks: use the Paystack 1-Time Virtual Account.",
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = extraBankNameInput,
+                        onValueChange = { extraBankNameInput = it },
+                        label = { Text("Admin Conventional Bank Name (OPay/Moniepoint & Settlement)") },
+                        placeholder = { Text("e.g. Access Bank, Zenith Bank, GTBank, UBA, First Bank") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("admin_extra_bank_name_input")
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = extraBankNumberInput,
+                            onValueChange = { extraBankNumberInput = it.filter { c -> c.isDigit() || c.isWhitespace() } },
+                            label = { Text("Shoppapp Conventional Acct No.") },
+                            placeholder = { Text("10-digit NUBAN") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).testTag("admin_extra_bank_number_input")
+                        )
+                        OutlinedTextField(
+                            value = extraBankHolderInput,
+                            onValueChange = { extraBankHolderInput = it },
+                            label = { Text("Shoppapp Account Name") },
+                            placeholder = { Text("Shoppapp") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).testTag("admin_extra_bank_holder_input")
+                        )
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = opayNumberInput,
-                            onValueChange = { opayNumberInput = it },
-                            label = { Text("OPay Account No.") },
+                            onValueChange = { opayNumberInput = it.filter { c -> c.isDigit() || c.isWhitespace() } },
+                            label = { Text("Admin OPay Acct No. (Optional)") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             shape = RoundedCornerShape(12.dp),
@@ -13052,6 +13174,26 @@ private fun AdminSecuritySettingsTab(
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f).testTag("admin_opay_name_input")
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = moniepointNumberInput,
+                            onValueChange = { moniepointNumberInput = it.filter { c -> c.isDigit() || c.isWhitespace() } },
+                            label = { Text("Admin Moniepoint Acct No. (Optional)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).testTag("admin_moniepoint_number_input")
+                        )
+                        OutlinedTextField(
+                            value = moniepointNameInput,
+                            onValueChange = { moniepointNameInput = it },
+                            label = { Text("Moniepoint Account Name") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).testTag("admin_moniepoint_name_input")
                         )
                     }
 
@@ -13072,36 +13214,6 @@ private fun AdminSecuritySettingsTab(
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f).testTag("admin_pos_terminal_name_input")
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = extraBankNameInput,
-                        onValueChange = { extraBankNameInput = it },
-                        label = { Text("Additional Bank Name (Optional)") },
-                        placeholder = { Text("e.g. Access Bank, Zenith, GTBank, UBA") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("admin_extra_bank_name_input")
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = extraBankNumberInput,
-                            onValueChange = { extraBankNumberInput = it },
-                            label = { Text("Additional Account No.") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).testTag("admin_extra_bank_number_input")
-                        )
-                        OutlinedTextField(
-                            value = extraBankHolderInput,
-                            onValueChange = { extraBankHolderInput = it },
-                            label = { Text("Additional Account Name") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).testTag("admin_extra_bank_holder_input")
                         )
                     }
 
@@ -13249,15 +13361,17 @@ private fun AdminSecuritySettingsTab(
                                     storeAddress = addressInput.trim(),
                                     opayAccountNumber = opayNumberInput.trim(),
                                     opayAccountName = opayNameInput.trim().ifBlank { "Shoppapp" },
-                                    moniepointAccountNumber = storeProfile.moniepointAccountNumber,
-                                    moniepointAccountName = storeProfile.moniepointAccountName.ifBlank { "Shoppapp" },
+                                    moniepointAccountNumber = moniepointNumberInput.trim(),
+                                    moniepointAccountName = moniepointNameInput.trim().ifBlank { "Shoppapp" },
                                     palmpayAccountNumber = storeProfile.palmpayAccountNumber,
                                     palmpayAccountName = storeProfile.palmpayAccountName.ifBlank { "Shoppapp" },
                                     posTerminalId = posTerminalIdInput.trim(),
                                     posTerminalName = posTerminalNameInput.trim(),
                                     extraBankName = extraBankNameInput.trim(),
                                     extraBankAccountNumber = extraBankNumberInput.trim(),
-                                    extraBankAccountName = extraBankHolderInput.trim(),
+                                    extraBankAccountName = extraBankHolderInput.trim().ifBlank {
+                                        if (extraBankNumberInput.isNotBlank()) "Shoppapp" else ""
+                                    },
                                     apkDownloadUrl = com.example.util.WebPortalExporter.normalizeWebUrl(apkDownloadUrlInput),
                                     latestAppVersionCode = latestVersionCodeInput.toIntOrNull()?.coerceAtLeast(1) ?: storeProfile.latestAppVersionCode,
                                     latestAppVersionName = latestVersionNameInput.trim().ifBlank { storeProfile.latestAppVersionName },
