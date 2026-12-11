@@ -60,7 +60,7 @@ private val LightColorScheme = lightColorScheme(
 @Composable
 fun MyApplicationTheme(
     darkTheme: Boolean = false,
-    dynamicColor: Boolean = false, // Keep consistent light-green ODIYA branding colors
+    dynamicColor: Boolean = false, // Keep consistent light-green Shoppapp branding colors
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {

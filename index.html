@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#064E3B" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="ODIYA" />
-  <title>ODIYA — Live Storefront, Paystack Checkout, Pre-Orders & Order Tracking</title>
+  <meta name="apple-mobile-web-app-title" content="Shoppapp" />
+  <title>Shoppapp — Live Storefront, Paystack Checkout, Pre-Orders & Order Tracking</title>
   <link rel="manifest" id="pwaManifestLink" href="" />
   <style>
     :root {
@@ -342,19 +342,19 @@
     </div>
 
     <div class="hero">
-      <div class="pill">✅ ODIYA • ANDROID &amp; IPHONE LIVE STOREFRONT • v2.1 (Build 4)</div>
-      <h1>ODIYA</h1>
+      <div class="pill">✅ Shoppapp • ANDROID &amp; IPHONE LIVE STOREFRONT • v2.1 (Build 4)</div>
+      <h1>Shoppapp</h1>
       <div class="sub">Shop Live Catalog, Pay Securely via Paystack, Submit Pre-Orders &amp; Track Delivery on Any Phone</div>
 
       <div class="actions" id="platformActions">
-        <a id="openAppBtn" href="#" class="btn btn-cyan">⚡ Open ODIYA Android App</a>
+        <a id="openAppBtn" href="#" class="btn btn-cyan">⚡ Open Shoppapp Android App</a>
         <button id="copySyncBtn" class="btn btn-green" onclick="copySyncLink()">📋 Copy Store Sync Link</button>
         <a id="downloadApkBtn" href="#" class="btn btn-gold">⬇️ Download Android APK (v2.1 • Build 4)</a>
         <button id="installWebBtn" class="btn btn-dark" onclick="installWebApp()">📱 Add to Home Screen</button>
       </div>
 
       <div class="status-note" id="syncStatusNote">
-        📱 <strong>iPhone (Safari) Users:</strong> Tap <strong>Share (⬆️)</strong> in Safari &rarr; <strong>Add to Home Screen</strong> to install ODIYA right on your iPhone—and shop, pay with Paystack, pre-order, or track orders right below!<br/>
+        📱 <strong>iPhone (Safari) Users:</strong> Tap <strong>Share (⬆️)</strong> in Safari &rarr; <strong>Add to Home Screen</strong> to install Shoppapp right on your iPhone—and shop, pay with Paystack, pre-order, or track orders right below!<br/>
         🤖 <strong>Android Users:</strong> Shop here instantly OR tap <strong>Download Android APK</strong> above for offline mode.
       </div>
     </div>
@@ -394,7 +394,7 @@
               <span>Total Payable:</span>
               <span id="cartTotalText">₦0</span>
             </div>
-            <div style="font-size:12px;color:#A7F3D0;margin-top:4px;">Instant sync to ODIYA Admin &amp; verified Paystack checkout</div>
+            <div style="font-size:12px;color:#A7F3D0;margin-top:4px;">Instant sync to Shoppapp Admin &amp; verified Paystack checkout</div>
             <div id="webSplitBanner" style="display:none;margin-top:6px;font-size:11.5px;color:#FDE68A;font-weight:700;"></div>
           </div>
 
@@ -412,8 +412,8 @@
               <input class="input" id="coPhone" type="tel" placeholder="e.g. 08012345678" />
             </div>
             <div>
-              <label class="label" for="coEmail">Customer Email (Optional — auto: customer.phone@odiya.store)</label>
-              <input class="input" id="coEmail" type="email" placeholder="Auto: customer.070...@odiya.store" />
+              <label class="label" for="coEmail">Customer Email (Optional — auto: customer.phone@shoppapp.store)</label>
+              <input class="input" id="coEmail" type="email" placeholder="Auto: customer.070...@shoppapp.store" />
             </div>
             <div>
               <label class="label" for="coPayment">Payment Method *</label>
@@ -476,7 +476,7 @@
           <h2>✨ Request Custom Pre-Order</h2>
         </div>
         <p style="font-size:13px;color:#A7F3D0;margin-bottom:12px;">
-          Can't find your exact brand, size, or model? Send a pre-order request straight to ODIYA Admin!
+          Can't find your exact brand, size, or model? Send a pre-order request straight to Shoppapp Admin!
         </p>
         <div class="field-grid">
           <div>
@@ -549,7 +549,7 @@
       </div>
     </section>
 
-    <div class="foot">© ODIYA • Real-Time Cross-Platform Storefront (Android &amp; iOS Web) • Privacy Policy: Paystack Cards (Mastercard, Verve, Visa) processed via PCI-DSS TLS; card details are never stored.</div>
+    <div class="foot">© Shoppapp • Real-Time Cross-Platform Storefront (Android &amp; iOS Web) • Privacy Policy: Paystack Cards (Mastercard, Verve, Visa) processed via PCI-DSS TLS; card details are never stored.</div>
   </div>
 
   <!-- PRODUCT DETAIL MODAL -->
@@ -619,10 +619,10 @@
       apkBtn.style.display = "none";
       openBtn.style.display = "none";
       copyBtn.style.display = "none";
-      installBtn.innerText = "📱 Install ODIYA on iPhone (Safari)";
+      installBtn.innerText = "📱 Install Shoppapp on iPhone (Safari)";
     } else {
       apkBtn.href = APK_DOWNLOAD_URL;
-      apkBtn.setAttribute("download", "Odiya_Official.apk");
+      apkBtn.setAttribute("download", "Shoppapp_Official.apk");
       apkBtn.style.display = "flex";
     }
 
@@ -667,7 +667,7 @@
         setTimeout(function() {
           document.removeEventListener("visibilitychange", onHide);
           if (!leftPage && !document.hidden && statusNote) {
-            statusNote.innerHTML = "⚠️ <strong>App not opening from this browser?</strong> Tap <strong>Copy Store Sync Link</strong> above &rarr; paste inside ODIYA &rarr; <strong>Account &rarr; Link Now</strong>, or tap <strong>Download Android APK</strong> above.";
+            statusNote.innerHTML = "⚠️ <strong>App not opening from this browser?</strong> Tap <strong>Copy Store Sync Link</strong> above &rarr; paste inside Shoppapp &rarr; <strong>Account &rarr; Link Now</strong>, or tap <strong>Download Android APK</strong> above.";
           }
         }, 1500);
       }
@@ -676,7 +676,7 @@
     const stayOnWeb = params.get("web") === "1";
     const isHttpsOrigin = window.location.protocol === "https:" || window.location.protocol === "http:";
     if (stayOnWeb && isAndroid && statusNote) {
-      statusNote.innerHTML = "⬇️ <strong>Update / APK Storefront Mode:</strong> Tap <strong>Download Android APK</strong> above to install the newest ODIYA build cleanly, or tap <strong>Open ODIYA Android App</strong> anytime.";
+      statusNote.innerHTML = "⬇️ <strong>Update / APK Storefront Mode:</strong> Tap <strong>Download Android APK</strong> above to install the newest Shoppapp build cleanly, or tap <strong>Open Shoppapp Android App</strong> anytime.";
     }
     const wantsAutoLaunch = params.get("open_app") === "1" || params.has("sb_url") || params.get("open") === "1";
     if (isAndroid && isHttpsOrigin && !window.AndroidBridge && !stayOnWeb && wantsAutoLaunch) {
@@ -706,8 +706,8 @@
     }
 
     const manifestObj = {
-      name: "ODIYA",
-      short_name: "Odiya",
+      name: "Shoppapp",
+      short_name: "Shoppapp",
       start_url: window.location.href.split("?")[0],
       display: "standalone",
       background_color: "#052E16",
@@ -727,9 +727,9 @@
         deferredPrompt.prompt();
         deferredPrompt.userChoice.then(function() { deferredPrompt = null; });
       } else if (isIOS) {
-        showGlobalAlert("On iPhone Safari: tap the Share button (⬆️ at the bottom) and choose 'Add to Home Screen' to save ODIYA like a native app!", true);
+        showGlobalAlert("On iPhone Safari: tap the Share button (⬆️ at the bottom) and choose 'Add to Home Screen' to save Shoppapp like a native app!", true);
       } else {
-        showGlobalAlert("Open your browser menu (⋮) and tap 'Add to Home screen' or 'Install App' to save ODIYA.", true);
+        showGlobalAlert("Open your browser menu (⋮) and tap 'Add to Home screen' or 'Install App' to save Shoppapp.", true);
       }
     }
 
@@ -909,7 +909,7 @@
         const hasHttpImg = rawUrl.startsWith("http://") || rawUrl.startsWith("https://");
         const mediaHtml = hasHttpImg
           ? '<img src="' + escapeHtml(rawUrl) + '" alt="' + escapeHtml(p.title) + '" loading="lazy" onclick="openProductModal(\'' + escapeHtml(p.id).replace(/'/g, "\\'") + '\')" onerror="this.onerror=null;this.style.visibility=\'hidden\';" />'
-          : '<div onclick="openProductModal(\'' + escapeHtml(p.id).replace(/'/g, "\\'") + '\')" style="width:100%;height:140px;background:#052E16;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.65);font-size:13px;font-weight:700;cursor:pointer;">ODIYA Item</div>';
+          : '<div onclick="openProductModal(\'' + escapeHtml(p.id).replace(/'/g, "\\'") + '\')" style="width:100%;height:140px;background:#052E16;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.65);font-size:13px;font-weight:700;cursor:pointer;">Shoppapp Item</div>';
         const priceHtml = '₦' + finalPrice.toLocaleString("en-NG") + (disc > 0 ? '<span class="prod-old">₦' + base.toLocaleString("en-NG") + '</span>' : '');
         const btnHtml = locked
           ? '<button class="btn btn-dark btn-sm" disabled>Unavailable</button>'
@@ -918,7 +918,7 @@
           mediaHtml +
           '<div class="prod-body">' +
             '<div>' +
-              '<div class="prod-cat">' + escapeHtml(p.category || "Odiya") + (disc > 0 ? ' • -' + disc + '%' : '') + '</div>' +
+              '<div class="prod-cat">' + escapeHtml(p.category || "Shoppapp") + (disc > 0 ? ' • -' + disc + '%' : '') + '</div>' +
               '<div class="prod-title" onclick="openProductModal(\'' + escapeHtml(p.id).replace(/'/g, "\\'") + '\')">' + escapeHtml(p.title || "Item") + '</div>' +
               '<div class="prod-price">' + priceHtml + '</div>' +
             '</div>' +
@@ -931,7 +931,7 @@
     function quickAddProduct(productId) {
       const p = allProducts.find(function(x) { return x.id === productId; });
       if (!p) return;
-      const brand = parseList(p.available_brands, [p.brand || "ODIYA"])[0];
+      const brand = parseList(p.available_brands, [p.brand || "Shoppapp"])[0];
       const size = parseList(p.available_sizes, ["Standard"])[0];
       const color = parseColors(p.available_colors)[0];
       addItemToCart(p, brand, size, color, 1);
@@ -955,8 +955,8 @@
       const stock = Number(p.stock_quantity || 0);
       const locked = p.is_catalog_locked === true || stock <= 0;
       document.getElementById("pmStock").innerText = locked ? "Currently out of stock / catalog locked" : ("In Stock: " + stock + " unit(s)");
-      document.getElementById("pmDesc").innerText = p.description || "Verified quality item from ODIYA.";
-      document.getElementById("pmBrand").innerHTML = parseList(p.available_brands, [p.brand || "ODIYA"]).map(function(v) { return '<option>' + escapeHtml(v) + '</option>'; }).join("");
+      document.getElementById("pmDesc").innerText = p.description || "Verified quality item from Shoppapp.";
+      document.getElementById("pmBrand").innerHTML = parseList(p.available_brands, [p.brand || "Shoppapp"]).map(function(v) { return '<option>' + escapeHtml(v) + '</option>'; }).join("");
       document.getElementById("pmSize").innerHTML = parseList(p.available_sizes, ["Standard"]).map(function(v) { return '<option>' + escapeHtml(v) + '</option>'; }).join("");
       document.getElementById("pmColor").innerHTML = parseColors(p.available_colors).map(function(v) { return '<option>' + escapeHtml(v) + '</option>'; }).join("");
       document.getElementById("pmQty").value = "1";
@@ -1058,16 +1058,16 @@
       const active = allocations.filter(function(a) { return a.subaccount.indexOf("ACCT_") === 0 && a.partner_net_kobo >= 100; });
       const splitMode = active.length >= 2 ? "PARTNER_MULTI_SPLIT" : (active.length === 1 ? "PARTNER_SUBACCOUNT" : "STANDARD");
       const amountKobo = Math.max(100, Math.round(totalAmountNaira * 100));
-      const odiyaShareNaira = Math.max(0, totalAmountNaira - totalPartnerNet);
+      const shoppappShareNaira = Math.max(0, totalAmountNaira - totalPartnerNet);
       return {
         splitMode: splitMode,
         amountKobo: amountKobo,
-        odiyaShareKobo: Math.max(0, Math.round(odiyaShareNaira * 100)),
-        odiyaCommissionKobo: Math.max(0, Math.round(totalCommission * 100)),
+        shoppappShareKobo: Math.max(0, Math.round(shoppappShareNaira * 100)),
+        shoppappCommissionKobo: Math.max(0, Math.round(totalCommission * 100)),
         hostingFeeKobo: Math.max(0, Math.round(totalHostingOffset * 100)),
         partnerNetKobo: Math.max(0, Math.round(totalPartnerNet * 100)),
-        odiyaShareNaira: odiyaShareNaira,
-        odiyaCommissionNaira: totalCommission,
+        shoppappShareNaira: shoppappShareNaira,
+        shoppappCommissionNaira: totalCommission,
         hostingOffsetNaira: totalHostingOffset,
         totalPartnerNetNaira: totalPartnerNet,
         allocations: allocations,
@@ -1131,7 +1131,7 @@
         if (sp.allocations.length > 0) {
           splitBanner.style.display = "block";
           splitBanner.innerText = (sp.activeAllocations.length > 0 ? "⚡ Paystack Auto-Split: " : "Partner Split Summary: ") +
-            "ODIYA ₦" + Math.round(sp.odiyaShareNaira).toLocaleString("en-NG") +
+            "Shoppapp ₦" + Math.round(sp.shoppappShareNaira).toLocaleString("en-NG") +
             " • Partner Net ₦" + Math.round(sp.totalPartnerNetNaira).toLocaleString("en-NG");
         } else {
           splitBanner.style.display = "none";
@@ -1160,9 +1160,9 @@
       const normPhoneDigits = (rawPhoneDigits.startsWith("234") && rawPhoneDigits.length === 13)
         ? ("0" + rawPhoneDigits.slice(3))
         : (rawPhoneDigits.slice(-11) || ("web" + Date.now().toString().slice(-6)));
-      const autoOdiyaEmail = "customer." + normPhoneDigits + "@odiya.store";
+      const autoShoppappEmail = "customer." + normPhoneDigits + "@shoppapp.store";
       const typedEmail = document.getElementById("coEmail").value.trim();
-      const email = (typedEmail && typedEmail.indexOf("@") !== -1) ? typedEmail : autoOdiyaEmail;
+      const email = (typedEmail && typedEmail.indexOf("@") !== -1) ? typedEmail : autoShoppappEmail;
       const address = document.getElementById("coAddress").value.trim();
       const method = document.getElementById("coPayment").value;
       const sender = document.getElementById("coSender").value.trim();
@@ -1273,8 +1273,8 @@
               enabled_channels: psChannels.join(","),
               card_usage_enabled: true,
               accepted_card_brands: "Mastercard, Verve, Visa",
-              odiya_share_kobo: splitPlan.odiyaShareKobo,
-              odiya_commission_kobo: splitPlan.odiyaCommissionKobo,
+              odiya_share_kobo: splitPlan.shoppappShareKobo,
+              odiya_commission_kobo: splitPlan.shoppappCommissionKobo,
               hosting_fee_kobo: splitPlan.hostingFeeKobo,
               partner_net_kobo: splitPlan.partnerNetKobo,
               customer_name: name,
@@ -1293,8 +1293,8 @@
             psBody.metadata.partner_name = primaryAlloc.partner_name;
           }
           if (splitPlan.activeAllocations.length > 0) {
-            psBody.odiya_share_kobo = splitPlan.odiyaShareKobo;
-            psBody.odiya_commission_kobo = splitPlan.odiyaCommissionKobo;
+            psBody.odiya_share_kobo = splitPlan.shoppappShareKobo;
+            psBody.odiya_commission_kobo = splitPlan.shoppappCommissionKobo;
             psBody.hosting_fee_kobo = splitPlan.hostingFeeKobo;
             psBody.split_allocations = splitPlan.activeAllocations;
             if (splitPlan.activeAllocations.length === 1) {
@@ -1324,7 +1324,7 @@
         } else {
           clearCart();
           switchTab("track");
-          showGlobalAlert("✅ Order " + orderId + " sent to ODIYA Admin! Track status anytime below.", true);
+          showGlobalAlert("✅ Order " + orderId + " sent to Shoppapp Admin! Track status anytime below.", true);
         }
       } catch (err) {
         showGlobalAlert("❌ " + err.message, false);
@@ -1349,7 +1349,7 @@
         if (status === "success") {
           showGlobalAlert("✅ Paystack payment verified (Ref: " + ref + ")! Payment & Order CONFIRMED.", true);
         } else {
-          showGlobalAlert("⏳ Payment " + (status === "failed" || status === "abandoned" ? "failed or incomplete" : "is still pending") + " (Ref: " + ref + "). Confirmation happens automatically once ODIYA is credited — or try again / use another payment gateway.", false);
+          showGlobalAlert("⏳ Payment " + (status === "failed" || status === "abandoned" ? "failed or incomplete" : "is still pending") + " (Ref: " + ref + "). Confirmation happens automatically once Shoppapp is credited — or try again / use another payment gateway.", false);
         }
       } catch (err) {
         showGlobalAlert("Could not auto-verify Paystack reference " + ref + ": " + err.message, false);
@@ -1508,7 +1508,7 @@
         document.getElementById("poProduct").value = "";
         document.getElementById("poDesc").value = "";
         document.getElementById("poLookupPhone").value = phone;
-        showGlobalAlert("✅ Pre-Order (" + preId + ") sent directly to ODIYA Admin!", true);
+        showGlobalAlert("✅ Pre-Order (" + preId + ") sent directly to Shoppapp Admin!", true);
         loadMyPreOrders();
       } catch (err) {
         showGlobalAlert("❌ Pre-order failed: " + err.message, false);

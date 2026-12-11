@@ -440,29 +440,29 @@ class PartnerMouLifecycleTest {
         )
 
         // Single-partner cart: ₦50,000 + ₦2,500 delivery = ₦52,500 total.
-        // 20% commission = ₦10,000 -> ODIYA; remaining raw net = ₦40,000 minus ₦10,000 due hosting = ₦30,000 -> Partner A.
-        // ODIYA total = ₦2,500 delivery + ₦10,000 comm + ₦10,000 hosting offset = ₦22,500.
+        // 20% commission = ₦10,000 -> Shoppapp; remaining raw net = ₦40,000 minus ₦10,000 due hosting = ₦30,000 -> Partner A.
+        // Shoppapp total = ₦2,500 delivery + ₦10,000 comm + ₦10,000 hosting offset = ₦22,500.
         viewModel.addToCart(prodA, brand = "CraftStandard", size = "M", color = ProductColor("Black", "#000000"), quantity = 1) { _, _ -> }
         pumpLooper(4)
         val singlePlan = viewModel.calculateCartPaystackSplitPlan(deliveryFeeAmount = 2500.0)
         assertEquals("PARTNER_SUBACCOUNT", singlePlan.splitMode)
         assertTrue(singlePlan.hasActiveSubaccountSplit)
         assertEquals(52500.0, singlePlan.totalAmountNaira, 0.01)
-        assertEquals(10000.0, singlePlan.odiyaCommissionNaira, 0.01)
+        assertEquals(10000.0, singlePlan.shoppappCommissionNaira, 0.01)
         assertEquals(10000.0, singlePlan.hostingOffsetNaira, 0.01)
-        assertEquals(22500.0, singlePlan.odiyaTotalShareNaira, 0.01)
+        assertEquals(22500.0, singlePlan.shoppappTotalShareNaira, 0.01)
         assertEquals(30000.0, singlePlan.totalPartnerNetNaira, 0.01)
         assertEquals("ACCT_testpartnerA01", singlePlan.allocations.first().subaccountCode)
 
-        // Multi-partner cart: add Partner B (₦30,000, 10% comm = ₦3,000 ODIYA, ₦27,000 Partner B).
+        // Multi-partner cart: add Partner B (₦30,000, 10% comm = ₦3,000 Shoppapp, ₦27,000 Partner B).
         viewModel.addToCart(prodB, brand = "CraftStandard", size = "M", color = ProductColor("Black", "#000000"), quantity = 1) { _, _ -> }
         pumpLooper(4)
         val multiPlan = viewModel.calculateCartPaystackSplitPlan(deliveryFeeAmount = 2500.0)
         assertEquals("PARTNER_MULTI_SPLIT", multiPlan.splitMode)
         assertEquals(82500.0, multiPlan.totalAmountNaira, 0.01)
-        assertEquals(13000.0, multiPlan.odiyaCommissionNaira, 0.01)
+        assertEquals(13000.0, multiPlan.shoppappCommissionNaira, 0.01)
         assertEquals(10000.0, multiPlan.hostingOffsetNaira, 0.01)
-        assertEquals(25500.0, multiPlan.odiyaTotalShareNaira, 0.01)
+        assertEquals(25500.0, multiPlan.shoppappTotalShareNaira, 0.01)
         assertEquals(57000.0, multiPlan.totalPartnerNetNaira, 0.01)
         assertEquals(2, multiPlan.allocations.size)
     }

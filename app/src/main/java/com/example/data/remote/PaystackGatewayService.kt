@@ -103,10 +103,10 @@ data class PartnerPaystackSplitAllocation(
 data class PaystackSplitPlan(
     val splitMode: String = "STANDARD",
     val totalAmountNaira: Double = 0.0,
-    val odiyaStoreItemsAndDeliveryNaira: Double = 0.0,
-    val odiyaCommissionNaira: Double = 0.0,
+    val shoppappStoreItemsAndDeliveryNaira: Double = 0.0,
+    val shoppappCommissionNaira: Double = 0.0,
     val hostingOffsetNaira: Double = 0.0,
-    val odiyaTotalShareNaira: Double = 0.0,
+    val shoppappTotalShareNaira: Double = 0.0,
     val totalPartnerNetNaira: Double = 0.0,
     val allocations: List<PartnerPaystackSplitAllocation> = emptyList()
 ) {
@@ -114,13 +114,13 @@ data class PaystackSplitPlan(
         get() = allocations.any { it.subaccountCode.startsWith("ACCT_") && it.partnerNetKobo >= 100L }
 
     val hasPartnerItems: Boolean
-        get() = allocations.isNotEmpty() || odiyaCommissionNaira > 0.0 || hostingOffsetNaira > 0.0
+        get() = allocations.isNotEmpty() || shoppappCommissionNaira > 0.0 || hostingOffsetNaira > 0.0
 
-    val odiyaTotalShareKobo: Long
-        get() = Math.round(odiyaTotalShareNaira * 100.0).coerceAtLeast(0L)
+    val shoppappTotalShareKobo: Long
+        get() = Math.round(shoppappTotalShareNaira * 100.0).coerceAtLeast(0L)
 
-    val odiyaCommissionKobo: Long
-        get() = Math.round(odiyaCommissionNaira * 100.0).coerceAtLeast(0L)
+    val shoppappCommissionKobo: Long
+        get() = Math.round(shoppappCommissionNaira * 100.0).coerceAtLeast(0L)
 
     val hostingOffsetKobo: Long
         get() = Math.round(hostingOffsetNaira * 100.0).coerceAtLeast(0L)
@@ -184,7 +184,7 @@ class PaystackGatewayService {
             return "depros://paystack-callback"
         }
 
-        fun formatOdiyaCustomerEmail(
+        fun formatShoppappCustomerEmail(
             customerPhone: String,
             referenceOrFallback: String = ""
         ): String {
@@ -197,7 +197,7 @@ class PaystackGatewayService {
             val token = normalizedDigits.ifBlank {
                 referenceOrFallback.filter { it.isLetterOrDigit() }.take(10).lowercase().ifBlank { "guest" }
             }
-            return "customer.$token@odiya.store"
+            return "customer.$token@shoppapp.store"
         }
     }
 
@@ -251,7 +251,7 @@ class PaystackGatewayService {
         val storeOwnItemsNaira = cartItems
             .filter { it.product.partnerId.isBlank() }
             .sumOf { (it.unitPrice * it.quantity) * discountFactor }
-        val odiyaStoreAndDeliveryNaira = (storeOwnItemsNaira + deliveryFeeNaira.coerceAtLeast(0.0)).coerceAtLeast(0.0)
+        val shoppappStoreAndDeliveryNaira = (storeOwnItemsNaira + deliveryFeeNaira.coerceAtLeast(0.0)).coerceAtLeast(0.0)
 
         val partnerGroups = cartItems.filter { it.product.partnerId.isNotBlank() }.groupBy { it.product.partnerId }
         val allocations = mutableListOf<PartnerPaystackSplitAllocation>()
@@ -309,14 +309,14 @@ class PaystackGatewayService {
             else -> "STANDARD"
         }
 
-        val odiyaTotalShare = (totalPayableNaira - totalPartnerNet).coerceAtLeast(0.0)
+        val shoppappTotalShare = (totalPayableNaira - totalPartnerNet).coerceAtLeast(0.0)
         return PaystackSplitPlan(
             splitMode = splitMode,
             totalAmountNaira = totalPayableNaira,
-            odiyaStoreItemsAndDeliveryNaira = odiyaStoreAndDeliveryNaira,
-            odiyaCommissionNaira = totalCommission,
+            shoppappStoreItemsAndDeliveryNaira = shoppappStoreAndDeliveryNaira,
+            shoppappCommissionNaira = totalCommission,
             hostingOffsetNaira = totalHostingOffset,
-            odiyaTotalShareNaira = odiyaTotalShare,
+            shoppappTotalShareNaira = shoppappTotalShare,
             totalPartnerNetNaira = totalPartnerNet,
             allocations = allocations
         )
@@ -350,13 +350,13 @@ class PaystackGatewayService {
     fun buildCustomerReceiptEmail(customerPhone: String, supportEmail: String, reference: String): String {
         val phoneDigits = customerPhone.filter { it.isDigit() }
         if (phoneDigits.isNotBlank()) {
-            return formatOdiyaCustomerEmail(customerPhone, reference)
+            return formatShoppappCustomerEmail(customerPhone, reference)
         }
         val cleanSupport = supportEmail.trim()
         if (cleanSupport.contains("@") && cleanSupport.contains(".")) {
             return cleanSupport
         }
-        return formatOdiyaCustomerEmail("", reference)
+        return formatShoppappCustomerEmail("", reference)
     }
 
     suspend fun initializeTransaction(
@@ -403,7 +403,7 @@ class PaystackGatewayService {
             .orEmpty()
         val resolvedPurpose = purpose.ifBlank { "ORDER_CHECKOUT" }
         val resolvedSplitMode = when {
-            resolvedPurpose == "PARTNER_HOSTING_FEE" -> "HOSTING_FEE_100_ODIYA"
+            resolvedPurpose == "PARTNER_HOSTING_FEE" -> "HOSTING_FEE_100_SHOPPAPP"
             splitPlan != null && activeAllocations.isNotEmpty() -> splitPlan.splitMode
             else -> "STANDARD"
         }
@@ -436,14 +436,14 @@ class PaystackGatewayService {
                 val primaryPartner = activeAllocations.first()
                 put("partner_id", partnerId.ifBlank { primaryPartner.partnerId })
                 put("partner_name", partnerName.ifBlank { primaryPartner.partnerName })
-                put("odiya_share_kobo", splitPlan.odiyaTotalShareKobo)
-                put("odiya_commission_kobo", splitPlan.odiyaCommissionKobo)
+                put("odiya_share_kobo", splitPlan.shoppappTotalShareKobo)
+                put("odiya_commission_kobo", splitPlan.shoppappCommissionKobo)
                 put("hosting_fee_kobo", splitPlan.hostingOffsetKobo)
                 if (activeAllocations.size == 1) {
                     put("subaccount", primaryPartner.subaccountCode)
-                    val odiyaCharge = (amountKobo - primaryPartner.partnerNetKobo).coerceAtLeast(0L)
-                    if (odiyaCharge > 0L) {
-                        put("transaction_charge", odiyaCharge)
+                    val shoppappCharge = (amountKobo - primaryPartner.partnerNetKobo).coerceAtLeast(0L)
+                    if (shoppappCharge > 0L) {
+                        put("transaction_charge", shoppappCharge)
                     }
                 }
                 put("split_allocations", JSONArray().apply {
@@ -484,8 +484,8 @@ class PaystackGatewayService {
                     )
                 }
                 if (splitPlan != null) {
-                    put("odiya_share_kobo", splitPlan.odiyaTotalShareKobo)
-                    put("odiya_commission_kobo", splitPlan.odiyaCommissionKobo)
+                    put("odiya_share_kobo", splitPlan.shoppappTotalShareKobo)
+                    put("odiya_commission_kobo", splitPlan.shoppappCommissionKobo)
                     put("hosting_fee_kobo", splitPlan.hostingOffsetKobo)
                     put("partner_net_kobo", splitPlan.totalPartnerNetKobo)
                 } else if (resolvedPurpose == "PARTNER_HOSTING_FEE") {
@@ -932,7 +932,7 @@ class PaystackGatewayService {
         }
         val amountKobo = Math.round(amountNaira * 100.0).coerceAtLeast(100L)
         val safeEmail = customerEmail.takeIf { it.contains("@") }
-            ?: formatOdiyaCustomerEmail(customerPhone, reference)
+            ?: formatShoppappCustomerEmail(customerPhone, reference)
         val payload = JSONObject().apply {
             put("action", "charge_authorization")
             put("authorization_code", authorizationCode.trim())

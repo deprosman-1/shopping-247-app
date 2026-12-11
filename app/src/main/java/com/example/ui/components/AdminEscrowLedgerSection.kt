@@ -105,6 +105,7 @@ fun AdminEscrowLedgerSection(
     val escrowPayouts by viewModel.escrowPayouts.collectAsState()
     val escrowAuditLogs by viewModel.escrowAuditLogs.collectAsState()
     val storeProfile by viewModel.storeProfile.collectAsState()
+    val allProducts by viewModel.allProducts.collectAsState()
 
     var isSyncing by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -614,6 +615,36 @@ fun AdminEscrowLedgerSection(
                                         color = SuccessGreen
                                     )
                                 }
+                            }
+                        }
+
+                        if (matchingOrder != null) {
+                            var showFullPackagingInEscrow by remember(entry.orderId) { mutableStateOf(false) }
+                            OrderPackagingThumbnailStrip(
+                                order = matchingOrder,
+                                products = allProducts
+                            )
+                            TextButton(
+                                onClick = { showFullPackagingInEscrow = !showFullPackagingInEscrow },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("admin_escrow_packaging_toggle_${entry.orderId}")
+                            ) {
+                                Text(
+                                    text = if (showFullPackagingInEscrow) "Hide Full Packaging Details" else "View Full Product Images & Packaging Info",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CyberCyan
+                                )
+                            }
+                            if (showFullPackagingInEscrow) {
+                                OrderPackagingItemsPanel(
+                                    order = matchingOrder,
+                                    products = allProducts,
+                                    headerTitle = "ORDER PACKAGING MANIFEST",
+                                    showPackingChecklist = true
+                                )
                             }
                         }
 

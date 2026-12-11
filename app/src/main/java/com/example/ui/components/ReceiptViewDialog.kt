@@ -547,7 +547,7 @@ fun ReceiptViewDialog(
                     }
                 }
 
-                // Word Format (.doc) Export Buttons targeting ODIYA
+                // Word Format (.doc) Export Buttons targeting Shoppapp
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -588,7 +588,7 @@ fun ReceiptViewDialog(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // PDF Format (.pdf) Export Buttons targeting ODIYA
+                // PDF Format (.pdf) Export Buttons targeting Shoppapp
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

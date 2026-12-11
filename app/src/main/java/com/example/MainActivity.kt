@@ -142,10 +142,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppDefenseManager.installCrashGuard(applicationContext)
-        val odiyaDeepEmerald = android.graphics.Color.parseColor("#052E16")
+        val shoppappDeepEmerald = android.graphics.Color.parseColor("#052E16")
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(odiyaDeepEmerald),
-            navigationBarStyle = SystemBarStyle.dark(odiyaDeepEmerald)
+            statusBarStyle = SystemBarStyle.dark(shoppappDeepEmerald),
+            navigationBarStyle = SystemBarStyle.dark(shoppappDeepEmerald)
         )
         val coilOkHttp = okhttp3.OkHttpClient.Builder()
             .dispatcher(
@@ -587,7 +587,7 @@ fun DeprosApp(
     }
 
     // Dynamic anti-spying & screen-capture shield on sensitive payment, auth & Admin screens
-    // Clear FLAG_SECURE while in Picture-in-Picture so the embedded ODIYA payment card stays readable over the merchant app.
+    // Clear FLAG_SECURE while in Picture-in-Picture so the embedded Shoppapp payment card stays readable over the merchant app.
     DisposableEffect(currentScreen, isInPipMode) {
         val activity = view.context as? ComponentActivity
         val protectScreen = !isInPipMode && (
@@ -970,7 +970,7 @@ fun DeprosApp(
         }
     }
 
-        // Full-Screen "ODIYA" Brand Launch Overlay (Edge-to-Edge Immersive View ABOVE Scaffold & Bottom Navigation Bar)
+        // Full-Screen "Shoppapp" Brand Launch Overlay (Edge-to-Edge Immersive View ABOVE Scaffold & Bottom Navigation Bar)
         AnimatedVisibility(
             visible = showFullScreenBrandSplash,
             exit = fadeOut(animationSpec = tween(durationMillis = 380)),

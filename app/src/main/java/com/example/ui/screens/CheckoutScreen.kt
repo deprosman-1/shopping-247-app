@@ -662,7 +662,7 @@ fun CheckoutScreen(
                                 viewModel.startCashlessPaystackOrder(
                                     customerName = fullName,
                                     customerEmail = currentCustomer?.email?.takeIf { it.isNotBlank() }
-                                        ?: com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail(phone),
+                                        ?: com.example.data.remote.PaystackGatewayService.formatShoppappCustomerEmail(phone),
                                     customerPhone = phone,
                                     deliveryAddress = address,
                                     deliveryZoneLabel = selectedDeliveryZone.zoneName,
@@ -1955,9 +1955,9 @@ private fun PaymentConfirmedStatusStep(
                 ) {
                     Button(
                         onClick = {
-                            viewModel.recordForwardedReceiptToOdiya(order, "WORD")
+                            viewModel.recordForwardedReceiptToShoppapp(order, "WORD")
                             viewModel.stageGeneratedOrderReceiptForCheckout(context, order, "WORD")
-                            WordInvoiceExporter.forwardWordReceiptToOdiya(context, order, storeProfile)
+                            WordInvoiceExporter.forwardWordReceiptToShoppapp(context, order, storeProfile)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = MoniepointBlue, contentColor = Color.White),
                         shape = RoundedCornerShape(12.dp),
@@ -1990,9 +1990,9 @@ private fun PaymentConfirmedStatusStep(
                 ) {
                     Button(
                         onClick = {
-                            viewModel.recordForwardedReceiptToOdiya(order, "PDF")
+                            viewModel.recordForwardedReceiptToShoppapp(order, "PDF")
                             viewModel.stageGeneratedOrderReceiptForCheckout(context, order, "PDF")
-                            PdfInvoiceExporter.forwardPdfReceiptToOdiya(context, order, storeProfile)
+                            PdfInvoiceExporter.forwardPdfReceiptToShoppapp(context, order, storeProfile)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C), contentColor = Color.White),
                         shape = RoundedCornerShape(12.dp),
@@ -3393,7 +3393,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                 color = PaystackTeal
                             )
                             Text(
-                                text = "• Store Admin Share: ${nairaFormat.format(paystackSplitPlan.odiyaTotalShareNaira)}",
+                                text = "• Store Admin Share: ${nairaFormat.format(paystackSplitPlan.shoppappTotalShareNaira)}",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = SuccessGreen

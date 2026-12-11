@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Odiya"
+rootProject.name = "Shoppapp"
 
 include(":app")

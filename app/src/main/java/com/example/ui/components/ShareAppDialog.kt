@@ -90,7 +90,7 @@ import com.example.ui.theme.SuccessGreen
 import java.io.File
 import java.io.FileOutputStream
 
-// Live Public GitHub Pages Store Portal (opens installed ODIYA app automatically, or shows live catalog + APK download)
+// Live Public GitHub Pages Store Portal (opens installed Shoppapp app automatically, or shows live catalog + APK download)
 const val DEPROS_DOWNLOAD_URL = com.example.util.WebPortalExporter.DEFAULT_LIVE_PORTAL_URL
 const val DEPROS_DEV_URL = com.example.util.WebPortalExporter.DEFAULT_LIVE_PORTAL_URL
 

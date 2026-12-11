@@ -85,7 +85,7 @@ import java.util.Locale
 
 /**
  * Rectangular Box Component for Customers to Pre-Order & Request
- * any Product or Brand not currently available in the ODIYA Catalog.
+ * any Product or Brand not currently available in the Shoppapp Catalog.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

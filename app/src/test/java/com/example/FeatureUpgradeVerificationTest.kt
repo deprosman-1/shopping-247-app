@@ -326,8 +326,8 @@ class FeatureUpgradeVerificationTest {
         assertNotNull(placedOrder)
         assertEquals(PaymentMethod.OPAY, placedOrder!!.paymentMethod)
 
-        viewModel.recordForwardedReceiptToOdiya(placedOrder!!, "WORD")
-        viewModel.recordForwardedReceiptToOdiya(placedOrder!!, "PDF")
+        viewModel.recordForwardedReceiptToShoppapp(placedOrder!!, "WORD")
+        viewModel.recordForwardedReceiptToShoppapp(placedOrder!!, "PDF")
         pumpLooper(4)
 
         val logs = viewModel.forwardedReceipts.value
@@ -1801,18 +1801,18 @@ class FeatureUpgradeVerificationTest {
         assertEquals("Mastercard, Verve, Visa", viewModel.storeProfile.value.paystackAcceptedCardBrands)
 
         assertEquals(
-            "customer.07012345678@odiya.store",
-            com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail("07012345678")
+            "customer.07012345678@shoppapp.store",
+            com.example.data.remote.PaystackGatewayService.formatShoppappCustomerEmail("07012345678")
         )
         assertEquals(
-            "customer.07012345678@odiya.store",
-            com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail("+234 701 234 5678")
+            "customer.07012345678@shoppapp.store",
+            com.example.data.remote.PaystackGatewayService.formatShoppappCustomerEmail("+234 701 234 5678")
         )
         assertEquals(
-            "customer.07012345678@odiya.store",
+            "customer.07012345678@shoppapp.store",
             viewModel.paystackGateway.buildCustomerReceiptEmail(
                 customerPhone = "07012345678",
-                supportEmail = "orders@odiya.store",
+                supportEmail = "orders@shoppapp.store",
                 reference = "PSKODY-123"
             )
         )

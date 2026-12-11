@@ -689,7 +689,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         items.first().sumOf { it.unitPrice * it.quantity }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), _cartItems.value.sumOf { it.unitPrice * it.quantity })
 
-    // Active Checkout Snapshot Persistence (survives OPay/Moniepoint/PalmPay & Share->ODIYA trips)
+    // Active Checkout Snapshot Persistence (survives OPay/Moniepoint/PalmPay & Share->Shoppapp trips)
     private fun loadPersistedCheckoutSnapshot(): PersistedCheckoutSnapshot {
         val raw = adminPrefs.getString("checkout_snapshot_json", null) ?: return PersistedCheckoutSnapshot()
         return try {
@@ -748,7 +748,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         adminPrefs.edit().remove("checkout_snapshot_json").apply()
     }
 
-    // Per-Order ODIYA Credit-Alert Verification States (Persisted locally & overlaid on Room orders)
+    // Per-Order Shoppapp Credit-Alert Verification States (Persisted locally & overlaid on Room orders)
     private fun loadOrderCreditStates(): Map<String, Pair<Boolean, CreditVerificationStatus>> {
         val raw = adminPrefs.getString("order_credit_states_json", null) ?: return emptyMap()
         return try {
@@ -931,7 +931,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cleanEmail = email.trim()
             .ifBlank { cur?.email.orEmpty() }
             .ifBlank {
-                com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail(
+                com.example.data.remote.PaystackGatewayService.formatShoppappCustomerEmail(
                     customerPhone = cleanPhone,
                     referenceOrFallback = cur?.id ?: resolveGuestStableId()
                 )
@@ -1212,7 +1212,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Orders & Receipts (Enriched with ODIYA Credit-Alert Verification + Escrow Metadata)
+    // Orders & Receipts (Enriched with Shoppapp Credit-Alert Verification + Escrow Metadata)
     val allOrders: StateFlow<List<Order>> = combine(
         repository.allOrders,
         _orderCreditStates,
@@ -5339,7 +5339,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         placeOrder(
             customerName = customerName,
-            customerEmail = com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail(
+            customerEmail = com.example.data.remote.PaystackGatewayService.formatShoppappCustomerEmail(
                 customerPhone = customerPhone,
                 referenceOrFallback = previewRef
             ),
@@ -5386,7 +5386,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     if (initRes.success && initRes.authorizationUrl.isNotBlank()) {
                         val splitNote = if (splitPlan.hasActiveSubaccountSplit) {
-                            " | Split: Shoppapp ₦${splitPlan.odiyaTotalShareNaira.toInt()} • Partner Net ₦${splitPlan.totalPartnerNetNaira.toInt()}"
+                            " | Split: Shoppapp ₦${splitPlan.shoppappTotalShareNaira.toInt()} • Partner Net ₦${splitPlan.totalPartnerNetNaira.toInt()}"
                         } else ""
                         _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState(
                             isLoading = false,
@@ -6560,7 +6560,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val activePaystackOrderId = if (isExplicitNonPaystack) "" else _paystackCheckoutState.value.orderId
             val methodTag = pending.detectedPaymentMethod?.title ?: pending.sourceAppLabel
-            // Ensure persisted cart & checkout state survive Share -> ODIYA process recreation / bank app switching
+            // Ensure persisted cart & checkout state survive Share -> Shoppapp process recreation / bank app switching
             reloadPersistedCartIfEmpty()
             updateCheckoutSnapshot { snap ->
                 snap.copy(
@@ -6779,7 +6779,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            recordForwardedReceiptToOdiya(draftOrder, cleanFormat)
+            recordForwardedReceiptToShoppapp(draftOrder, cleanFormat)
 
             val pending = PendingSharedReceipt(
                 receiptUri = asset.displayImageUri.toString(),
@@ -7683,7 +7683,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _pendingPartnershipDraft.value = null
     }
 
-    // Forwarded Receipt Logs (Word / PDF forwarded to ODIYA) & Live Chat Archive
+    // Forwarded Receipt Logs (Word / PDF forwarded to Shoppapp) & Live Chat Archive
     private fun loadForwardedReceipts(): List<ForwardedReceiptLog> {
         val raw = adminPrefs.getString("forwarded_receipts_json", null) ?: return emptyList()
         return try {
@@ -7749,7 +7749,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun recordForwardedReceiptToOdiya(order: Order, format: String) {
+    fun recordForwardedReceiptToShoppapp(order: Order, format: String) {
         val cleanFormat = format.trim().uppercase(Locale.US)
         val entry = ForwardedReceiptLog(
             orderId = order.orderId,

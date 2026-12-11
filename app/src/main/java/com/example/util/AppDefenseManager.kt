@@ -35,7 +35,7 @@ data class SecurityPostureReport(
 )
 
 /**
- * Multi-layer runtime defense shield for Odiya:
+ * Multi-layer runtime defense shield for Shoppapp:
  * 1. Anti-Crash Guard & Crash Telemetry Recorder
  * 2. Anti-Tamper / Anti-Cloning Signature SHA-256 & Installer Verification
  * 3. Anti-Hooking / Anti-Spying / Anti-Debugger Checks

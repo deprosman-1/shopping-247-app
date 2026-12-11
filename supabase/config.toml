@@ -1,4 +1,4 @@
-# Supabase CLI configuration for ODIYA / Shoppapp Cashless Escrow Edge Functions
+# Supabase CLI configuration for Shoppapp Cashless Escrow Edge Functions
 
 [api]
 enabled = true

@@ -1069,7 +1069,7 @@ class SupabaseSyncService(
 
     fun generateSupabaseSqlSchema(): String {
         return """
-            -- ODIYA Complete Supabase Schema, RLS & Storage Bucket Policy Script
+            -- Shoppapp Complete Supabase Schema, RLS & Storage Bucket Policy Script
             -- Execute this entire script in your Supabase SQL Editor:
 
             -- 1. TABLES CREATION & SAFE COLUMN UPGRADES
@@ -1100,7 +1100,7 @@ class SupabaseSyncService(
             );
 
             ALTER TABLE public.products ADD COLUMN IF NOT EXISTS category TEXT DEFAULT 'General';
-            ALTER TABLE public.products ADD COLUMN IF NOT EXISTS brand TEXT DEFAULT 'ODIYA';
+            ALTER TABLE public.products ADD COLUMN IF NOT EXISTS brand TEXT DEFAULT 'Shoppapp';
             ALTER TABLE public.products ADD COLUMN IF NOT EXISTS available_brands TEXT;
             ALTER TABLE public.products ADD COLUMN IF NOT EXISTS available_sizes TEXT;
             ALTER TABLE public.products ADD COLUMN IF NOT EXISTS available_colors TEXT;
@@ -3998,7 +3998,7 @@ class SupabaseSyncService(
 
     /**
      * Checks live Supabase `orders` + `paystack_transactions` tables to determine whether
-     * Paystack / Bank webhook / Admin has genuinely confirmed that ODIYA's account was credited.
+     * Paystack / Bank webhook / Admin has genuinely confirmed that Shoppapp's account was credited.
      * Returns Triple(isConfirmedCredited, resolvedStatusLabel, resolvedReference).
      */
     suspend fun verifyOrderCreditStatusInCloud(

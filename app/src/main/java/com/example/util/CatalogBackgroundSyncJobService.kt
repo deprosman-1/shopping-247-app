@@ -139,7 +139,7 @@ class CatalogBackgroundSyncJobService : JobService() {
                         prefs.edit().putLong("last_supabase_push_sync_ms", maxSeenTs).apply()
                     }
                 }
-                // Evaluate ODIYA pickup station 5 working days + 3 extended grace days countdown locally & trigger notifications
+                // Evaluate Shoppapp pickup station 5 working days + 3 extended grace days countdown locally & trigger notifications
                 PickupStationCountdownProcessor.evaluateAndNotifyAll(appContext)
             } catch (_: Exception) {
             } finally {

@@ -1888,16 +1888,16 @@ object WebPortalExporter {
       const active = allocations.filter(function(a) { return a.subaccount.indexOf("ACCT_") === 0 && a.partner_net_kobo >= 100; });
       const splitMode = active.length >= 2 ? "PARTNER_MULTI_SPLIT" : (active.length === 1 ? "PARTNER_SUBACCOUNT" : "STANDARD");
       const amountKobo = Math.max(100, Math.round(totalAmountNaira * 100));
-      const odiyaShareNaira = Math.max(0, totalAmountNaira - totalPartnerNet);
+      const shoppappShareNaira = Math.max(0, totalAmountNaira - totalPartnerNet);
       return {
         splitMode: splitMode,
         amountKobo: amountKobo,
-        odiyaShareKobo: Math.max(0, Math.round(odiyaShareNaira * 100)),
-        odiyaCommissionKobo: Math.max(0, Math.round(totalCommission * 100)),
+        shoppappShareKobo: Math.max(0, Math.round(shoppappShareNaira * 100)),
+        shoppappCommissionKobo: Math.max(0, Math.round(totalCommission * 100)),
         hostingFeeKobo: Math.max(0, Math.round(totalHostingOffset * 100)),
         partnerNetKobo: Math.max(0, Math.round(totalPartnerNet * 100)),
-        odiyaShareNaira: odiyaShareNaira,
-        odiyaCommissionNaira: totalCommission,
+        shoppappShareNaira: shoppappShareNaira,
+        shoppappCommissionNaira: totalCommission,
         hostingOffsetNaira: totalHostingOffset,
         totalPartnerNetNaira: totalPartnerNet,
         allocations: allocations,
@@ -1961,7 +1961,7 @@ object WebPortalExporter {
         if (sp.allocations.length > 0) {
           splitBanner.style.display = "block";
           splitBanner.innerText = (sp.activeAllocations.length > 0 ? "⚡ Paystack Auto-Split: " : "Partner Split Summary: ") +
-            "Shoppapp ₦" + Math.round(sp.odiyaShareNaira).toLocaleString("en-NG") +
+            "Shoppapp ₦" + Math.round(sp.shoppappShareNaira).toLocaleString("en-NG") +
             " • Partner Net ₦" + Math.round(sp.totalPartnerNetNaira).toLocaleString("en-NG");
         } else {
           splitBanner.style.display = "none";
@@ -2199,8 +2199,8 @@ object WebPortalExporter {
               enabled_channels: psChannels.join(","),
               card_usage_enabled: true,
               accepted_card_brands: "Mastercard, Verve, Visa",
-              odiya_share_kobo: splitPlan.odiyaShareKobo,
-              odiya_commission_kobo: splitPlan.odiyaCommissionKobo,
+              odiya_share_kobo: splitPlan.shoppappShareKobo,
+              odiya_commission_kobo: splitPlan.shoppappCommissionKobo,
               hosting_fee_kobo: splitPlan.hostingFeeKobo,
               partner_net_kobo: splitPlan.partnerNetKobo,
               customer_name: name,
@@ -2219,8 +2219,8 @@ object WebPortalExporter {
             psBody.metadata.partner_name = primaryAlloc.partner_name;
           }
           if (splitPlan.activeAllocations.length > 0) {
-            psBody.odiya_share_kobo = splitPlan.odiyaShareKobo;
-            psBody.odiya_commission_kobo = splitPlan.odiyaCommissionKobo;
+            psBody.odiya_share_kobo = splitPlan.shoppappShareKobo;
+            psBody.odiya_commission_kobo = splitPlan.shoppappCommissionKobo;
             psBody.hosting_fee_kobo = splitPlan.hostingFeeKobo;
             psBody.split_allocations = splitPlan.activeAllocations;
             if (splitPlan.activeAllocations.length === 1) {

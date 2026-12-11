@@ -116,7 +116,7 @@ class MerchantAppLauncherTest {
     }
 
     @Test
-    fun installedMerchantApps_launchDirectlyWithEmbeddedOdiyaDetailsAndNeverOpenGooglePlay() {
+    fun installedMerchantApps_launchDirectlyWithEmbeddedShoppappDetailsAndNeverOpenGooglePlay() {
         val shadowPm = Shadows.shadowOf(app.packageManager)
         installFakeMerchantApp(shadowPm, "team.opay.pay", "team.opay.pay.MainActivity")
         installFakeMerchantApp(shadowPm, "com.moniepoint.personal", "com.moniepoint.personal.MainActivity")
@@ -133,8 +133,8 @@ class MerchantAppLauncherTest {
             context = app,
             method = PaymentMethod.OPAY,
             accountNumber = "8123456789",
-            accountName = "ODIYA ENTERPRISE",
-            storeName = "ODIYA",
+            accountName = "SHOPPAPP ENTERPRISE",
+            storeName = "Shoppapp",
             payableAmount = 45000.0
         )
         cm.removePrimaryClipChangedListener(listener)
@@ -157,8 +157,8 @@ class MerchantAppLauncherTest {
         val launchedIntent = Shadows.shadowOf(app).nextStartedActivity
         assertNotNull(launchedIntent)
         assertEquals("team.opay.pay", launchedIntent.component?.packageName ?: launchedIntent.`package`)
-        assertEquals("8123456789", launchedIntent.getStringExtra("odiya_account_number"))
-        assertEquals("45000.00", launchedIntent.getStringExtra("odiya_payable_amount"))
+        assertEquals("8123456789", launchedIntent.getStringExtra("shoppapp_account_number"))
+        assertEquals("45000.00", launchedIntent.getStringExtra("shoppapp_payable_amount"))
         assertEquals("8123456789", launchedIntent.getStringExtra("account_number"))
         assertEquals("45000.00", launchedIntent.getStringExtra("amount"))
 
@@ -178,8 +178,8 @@ class MerchantAppLauncherTest {
             merchantTitle = "OPay",
             packageName = "team.opay.pay",
             accountNumber = "9012345678",
-            accountName = "ODIYA ENTERPRISE",
-            storeName = "ODIYA",
+            accountName = "SHOPPAPP ENTERPRISE",
+            storeName = "Shoppapp",
             payableAmount = 27500.0,
             formattedAmount = "₦27,500.00",
             plainAmount = "27500.00"
@@ -214,8 +214,8 @@ class MerchantAppLauncherTest {
             context = app,
             method = PaymentMethod.OPAY,
             accountNumber = "8123456789",
-            accountName = "ODIYA",
-            storeName = "ODIYA",
+            accountName = "Shoppapp",
+            storeName = "Shoppapp",
             payableAmount = 19500.0
         )
         assertFalse(res.launchedInstalledApp)

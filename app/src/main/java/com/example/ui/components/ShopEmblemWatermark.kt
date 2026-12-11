@@ -119,7 +119,7 @@ fun ShopEmblemWatermark(
 
                 Spacer(modifier = Modifier.height(5.dp))
 
-                // Row with ODIYA Logo Box & Full Name
+                // Row with Shoppapp Logo Box & Full Name
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,

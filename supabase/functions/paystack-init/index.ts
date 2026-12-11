@@ -448,9 +448,9 @@ Deno.serve(async (req: Request) => {
       callback_url: callbackUrl,
     };
 
-    if (purpose === "PARTNER_HOSTING_FEE" || requestedSplitMode === "HOSTING_FEE_100_ODIYA") {
-      // Monthly Hosting Fee settles 100% directly into ODIYA App's main Paystack settlement account
-      resolvedSplitMode = "HOSTING_FEE_100_ODIYA";
+    if (purpose === "PARTNER_HOSTING_FEE" || requestedSplitMode === "HOSTING_FEE_100_SHOPPAPP" || requestedSplitMode === "HOSTING_FEE_100_ODIYA") {
+      // Monthly Hosting Fee settles 100% directly into Shoppapp's main Paystack settlement account
+      resolvedSplitMode = "HOSTING_FEE_100_SHOPPAPP";
       resolvedOdiyaShareKobo = amountKobo;
       resolvedPartnerNetKobo = 0;
     } else if (validAllocations.length >= 2) {
@@ -517,8 +517,8 @@ Deno.serve(async (req: Request) => {
         resolvedOdiyaShareKobo = odiyaChargeKobo;
         resolvedPartnerNetKobo = safePartnerNet;
       } else {
-        // 100% kept by ODIYA (e.g., due hosting fee equals full cart)
-        resolvedSplitMode = "HOSTING_OFFSET_100_ODIYA";
+        // 100% kept by Shoppapp (e.g., due hosting fee equals full cart)
+        resolvedSplitMode = "HOSTING_OFFSET_100_SHOPPAPP";
         resolvedOdiyaShareKobo = amountKobo;
         resolvedPartnerNetKobo = 0;
       }

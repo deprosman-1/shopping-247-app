@@ -1,5 +1,5 @@
 -- =============================================================================
--- ODIYA Complete Supabase Schema, Row Level Security (RLS) & Storage Policies
+-- Shoppapp Complete Supabase Schema, Row Level Security (RLS) & Storage Policies
 -- Run this entire script inside: Supabase Dashboard -> SQL Editor -> New Query
 -- =============================================================================
 
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS public.products (
 );
 
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS category TEXT DEFAULT 'General';
-ALTER TABLE public.products ADD COLUMN IF NOT EXISTS brand TEXT DEFAULT 'ODIYA';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS brand TEXT DEFAULT 'Shoppapp';
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS available_brands TEXT;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS available_sizes TEXT;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS available_colors TEXT;
@@ -231,7 +231,7 @@ CREATE TABLE IF NOT EXISTS public.app_security_telemetry (
 -- 1D. STORE PROFILE & LIVE APP UPDATE METADATA TABLE
 CREATE TABLE IF NOT EXISTS public.store_profile (
     id TEXT PRIMARY KEY DEFAULT 'odiya_main',
-    store_name TEXT DEFAULT 'ODIYA',
+    store_name TEXT DEFAULT 'Shoppapp',
     tagline TEXT DEFAULT 'Shopping with ease and comfort',
     phone_number TEXT DEFAULT '',
     secondary_phone_number TEXT DEFAULT '',
@@ -239,11 +239,11 @@ CREATE TABLE IF NOT EXISTS public.store_profile (
     support_email TEXT DEFAULT '',
     store_address TEXT DEFAULT '',
     opay_account_number TEXT DEFAULT '',
-    opay_account_name TEXT DEFAULT 'ODIYA',
+    opay_account_name TEXT DEFAULT 'Shoppapp',
     moniepoint_account_number TEXT DEFAULT '',
-    moniepoint_account_name TEXT DEFAULT 'ODIYA',
+    moniepoint_account_name TEXT DEFAULT 'Shoppapp',
     palmpay_account_number TEXT DEFAULT '',
-    palmpay_account_name TEXT DEFAULT 'ODIYA',
+    palmpay_account_name TEXT DEFAULT 'Shoppapp',
     pos_terminal_id TEXT DEFAULT '',
     pos_terminal_name TEXT DEFAULT '',
     extra_bank_name TEXT DEFAULT '',
@@ -820,7 +820,7 @@ BEGIN
         id, customer_id, order_id, type, amount_naira, reference, status, note, created_at
     ) VALUES (
         v_tx_id, p_customer_id, COALESCE(p_order_id, ''), 'ORDER_DEBIT', p_amount,
-        COALESCE(NULLIF(p_ref, ''), v_tx_id), 'COMPLETED', 'Paid order using ODIYA Wallet balance', v_now
+        COALESCE(NULLIF(p_ref, ''), v_tx_id), 'COMPLETED', 'Paid order using Shoppapp Wallet balance', v_now
     );
 
     RETURN jsonb_build_object('ok', true, 'tx_id', v_tx_id, 'remaining_balance', v_wallet.balance_naira - p_amount);

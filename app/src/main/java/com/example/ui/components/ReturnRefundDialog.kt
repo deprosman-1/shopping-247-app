@@ -225,7 +225,7 @@ fun ReturnRefundRequestDialog(
                     border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFDE047).copy(alpha = 0.65f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("return_refund_odiya_policy_card")
+                        .testTag("return_refund_shoppapp_policy_card")
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(

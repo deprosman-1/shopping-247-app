@@ -571,7 +571,7 @@ class EcommerceRepository(
                         id = finalOrder.customerId,
                         fullName = finalOrder.customerName.ifBlank { "Valued Customer" },
                         email = finalOrder.customerEmail.ifBlank {
-                            com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail(
+                            com.example.data.remote.PaystackGatewayService.formatShoppappCustomerEmail(
                                 customerPhone = finalOrder.customerPhone,
                                 referenceOrFallback = finalOrder.customerId
                             )
@@ -1178,7 +1178,7 @@ class EcommerceRepository(
                 if (!matchesExisting && (ord.customerName.isNotBlank() || ord.customerPhone.isNotBlank())) {
                     val synthId = ord.customerId.ifBlank { "cust-${ord.orderId}" }
                     val synthEmail = ord.customerEmail.ifBlank {
-                        com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail(
+                        com.example.data.remote.PaystackGatewayService.formatShoppappCustomerEmail(
                             customerPhone = ord.customerPhone,
                             referenceOrFallback = synthId
                         )
@@ -1259,7 +1259,7 @@ class EcommerceRepository(
                 return@withContext Result.failure(Exception("An account with this phone number already exists. Please use Sign In instead."))
             }
             val effectiveEmail = email.ifBlank {
-                com.example.data.remote.PaystackGatewayService.formatOdiyaCustomerEmail(
+                com.example.data.remote.PaystackGatewayService.formatShoppappCustomerEmail(
                     customerPhone = cleanPhone,
                     referenceOrFallback = UUID.randomUUID().toString()
                 )

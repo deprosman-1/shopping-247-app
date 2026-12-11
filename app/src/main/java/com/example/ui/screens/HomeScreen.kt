@@ -299,7 +299,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Compact ODIYA Logo Badge (Tap returns Home; long-press deactivated for customer security)
+                        // Compact Shoppapp Logo Badge (Tap returns Home; long-press deactivated for customer security)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)

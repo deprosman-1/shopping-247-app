@@ -198,7 +198,7 @@ object WordInvoiceExporter {
         }
     }
 
-    fun forwardWordReceiptToOdiya(
+    fun forwardWordReceiptToShoppapp(
         context: Context,
         order: Order,
         storeProfile: StoreProfileConfig

@@ -410,7 +410,7 @@ object PdfInvoiceExporter {
         }
     }
 
-    fun forwardPdfReceiptToOdiya(
+    fun forwardPdfReceiptToShoppapp(
         context: Context,
         order: Order,
         storeProfile: StoreProfileConfig

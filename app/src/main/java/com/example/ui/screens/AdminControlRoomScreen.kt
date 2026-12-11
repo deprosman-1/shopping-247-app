@@ -123,6 +123,8 @@ import com.example.ui.components.AdminActionPinSecurityCard
 import com.example.ui.components.AdminEscrowLedgerSection
 import com.example.ui.components.AdminOrderPickupBatchControlsCard
 import com.example.ui.components.AdminPickupStationsManagementSection
+import com.example.ui.components.OrderPackagingItemsPanel
+import com.example.ui.components.OrderPackagingThumbnailStrip
 import com.example.ui.components.PayOnArrivalEligibilitySettingsCard
 import com.example.ui.components.RiderOtpHandoverModal
 import androidx.compose.material3.AlertDialog
@@ -2022,44 +2024,13 @@ private fun CustomerFileModal(
 
                                 Spacer(modifier = Modifier.height(6.dp))
 
-                                // Ordered Items Breakdown with profit per item
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(10.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "TOTAL PROFIT MADE FROM EACH ITEM:",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Black,
-                                                color = CyberCyan
-                                            )
-                                            Text(
-                                                text = "+${nairaFormat.format(order.profit)}",
-                                                fontWeight = FontWeight.Black,
-                                                fontSize = 11.sp,
-                                                color = SuccessGreen
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        order.itemsSummary.split(";", "\n").filter { it.isNotBlank() }.forEach { line ->
-                                            Text(
-                                                text = "• ${line.trim()}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontSize = 11.sp,
-                                                lineHeight = 15.sp
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                        }
-                                    }
-                                }
+                                // Ordered Items Packaging Manifest (Product Images, Quantity, Specs & Checklist)
+                                OrderPackagingItemsPanel(
+                                    order = order,
+                                    products = allProducts,
+                                    headerTitle = "ORDERED PRODUCTS & PACKAGING CHECKLIST",
+                                    profitText = "+${nairaFormat.format(order.profit)}"
+                                )
 
                                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -2571,10 +2542,10 @@ private fun CustomerFileModal(
                                                                 Text("View Receipt", fontSize = 10.5.sp)
                                                             }
                                                         }
-                                                        OutlinedButton(onClick = { WordInvoiceExporter.forwardWordReceiptToOdiya(context, ord, storeProfile) }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                                        OutlinedButton(onClick = { WordInvoiceExporter.forwardWordReceiptToShoppapp(context, ord, storeProfile) }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
                                                             Text("Word", fontSize = 10.5.sp)
                                                         }
-                                                        OutlinedButton(onClick = { PdfInvoiceExporter.forwardPdfReceiptToOdiya(context, ord, storeProfile) }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                                        OutlinedButton(onClick = { PdfInvoiceExporter.forwardPdfReceiptToShoppapp(context, ord, storeProfile) }, modifier = Modifier.height(34.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
                                                             Text("PDF", fontSize = 10.5.sp)
                                                         }
                                                     }
@@ -6935,6 +6906,7 @@ private fun AdminFullOrderAndReceiptBlock(
     onZoomReceipt: (String) -> Unit,
     onOpenOrderReceiptPage: (() -> Unit)? = null
 ) {
+    val allProducts by viewModel.allProducts.collectAsState()
     val paymentColor = when (order.paymentMethod) {
         PaymentMethod.PAYSTACK -> PaystackTeal
         PaymentMethod.SAVED_CARD -> PaystackTeal
@@ -7061,7 +7033,13 @@ private fun AdminFullOrderAndReceiptBlock(
                 )
             }
 
-            // Full Unclipped Items, Individual Prices & Profit Breakdown
+            // Full Ordered Products Packaging Manifest (Images, Specs, Prices) + Totals
+            OrderPackagingItemsPanel(
+                order = order,
+                products = allProducts,
+                headerTitle = "ORDERED PRODUCTS & PACKAGING (${parsedSlip.items.size})",
+                profitText = "+${nairaFormat.format(order.profit)}"
+            )
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -7069,57 +7047,6 @@ private fun AdminFullOrderAndReceiptBlock(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("ORDERED ITEMS & PRICES (${parsedSlip.items.size}):", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black, color = CyberCyan)
-                        Text("Profit: +${nairaFormat.format(order.profit)}", fontSize = 11.sp, fontWeight = FontWeight.Black, color = SuccessGreen)
-                    }
-                    if (parsedSlip.items.isEmpty()) {
-                        order.itemsSummary.split(";", "\n").filter { it.isNotBlank() }.forEach { line ->
-                            Text(
-                                text = "• ${line.trim()}",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp
-                            )
-                        }
-                    } else {
-                        parsedSlip.items.forEachIndexed { idx, item ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                                    Text(
-                                        text = "${idx + 1}. ${item.titleAndSpecs}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        lineHeight = 16.sp
-                                    )
-                                    if (item.unitPriceText.isNotBlank()) {
-                                        Text(
-                                            text = "Unit Price: ${item.unitPriceText}",
-                                            fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                if (item.lineTotalText.isNotBlank()) {
-                                    Text(
-                                        text = item.lineTotalText,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -7329,6 +7256,7 @@ private fun PaymentReceiptsTab(
     orders: List<Order>
 ) {
     val context = LocalContext.current
+    val allProducts by viewModel.allProducts.collectAsState()
     var filterStatus by remember { mutableStateOf<OrderStatus?>(null) }
     var customerSearchQuery by remember { mutableStateOf("") }
     var searchDropdownExpanded by remember { mutableStateOf(false) }
@@ -7933,62 +7861,71 @@ private fun PaymentReceiptsTab(
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                             )
                                         }
-                                        Row(
+                                        Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "🧾 ${ord.orderId} • ${ord.paymentMethod.title}",
-                                                    fontWeight = FontWeight.Black,
-                                                    fontSize = 12.sp,
-                                                    fontFamily = FontFamily.Monospace
-                                                )
-                                                Text(
-                                                    text = "${dateFormat.format(Date(ord.createdAt))} • ${ord.status.label}",
-                                                    fontSize = 10.5.sp,
-                                                    color = if (ord.isCreditAlertConfirmed) SuccessGreen else AccentGold,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                Text(
-                                                    text = "Ref: ${ord.paymentReference.ifBlank { "Recorded" }} • Tap to open Full Order & Receipt",
-                                                    fontSize = 10.sp,
-                                                    color = CyberCyan
-                                                )
-                                                if (isExpandedReceiptView) {
-                                                    val parsed = OrderSlipFormatter.parseOrderSlipDetails(ord)
-                                                    Spacer(modifier = Modifier.height(4.dp))
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
                                                     Text(
-                                                        text = "Address: ${parsed.cleanDeliveryAddress}",
-                                                        fontSize = 10.5.sp,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        text = "🧾 ${ord.orderId} • ${ord.paymentMethod.title}",
+                                                        fontWeight = FontWeight.Black,
+                                                        fontSize = 12.sp,
+                                                        fontFamily = FontFamily.Monospace
                                                     )
-                                                    if (parsed.deliveryConditionAndFee.isNotBlank()) {
-                                                        Text(
-                                                            text = "Shipping: ${parsed.deliveryConditionAndFee}",
-                                                            fontSize = 10.5.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = MaterialTheme.colorScheme.primary
-                                                        )
-                                                    }
-                                                    parsed.items.forEach { li ->
-                                                        Text(
-                                                            text = "• ${li.titleAndSpecs} ${if (li.lineTotalText.isNotBlank()) "(${li.lineTotalText})" else ""}",
-                                                            fontSize = 10.5.sp,
-                                                            color = MaterialTheme.colorScheme.onSurface
-                                                        )
-                                                    }
+                                                    Text(
+                                                        text = "${dateFormat.format(Date(ord.createdAt))} • ${ord.status.label}",
+                                                        fontSize = 10.5.sp,
+                                                        color = if (ord.isCreditAlertConfirmed) SuccessGreen else AccentGold,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        text = "Ref: ${ord.paymentReference.ifBlank { "Recorded" }} • Tap to open Full Order & Packaging",
+                                                        fontSize = 10.sp,
+                                                        color = CyberCyan
+                                                    )
                                                 }
+                                                Text(
+                                                    text = nairaFormat.format(ord.totalAmount),
+                                                    fontWeight = FontWeight.Black,
+                                                    fontSize = 12.5.sp,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
                                             }
-                                            Text(
-                                                text = nairaFormat.format(ord.totalAmount),
-                                                fontWeight = FontWeight.Black,
-                                                fontSize = 12.5.sp,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
+
+                                            if (isExpandedReceiptView) {
+                                                val parsed = OrderSlipFormatter.parseOrderSlipDetails(ord)
+                                                Text(
+                                                    text = "Address: ${parsed.cleanDeliveryAddress}",
+                                                    fontSize = 10.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                if (parsed.deliveryConditionAndFee.isNotBlank()) {
+                                                    Text(
+                                                        text = "Shipping: ${parsed.deliveryConditionAndFee}",
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                                OrderPackagingItemsPanel(
+                                                    order = ord,
+                                                    products = allProducts,
+                                                    headerTitle = "ORDERED PRODUCTS (${parsed.items.size})",
+                                                    profitText = "+${nairaFormat.format(ord.profit)}"
+                                                )
+                                            } else {
+                                                OrderPackagingThumbnailStrip(
+                                                    order = ord,
+                                                    products = allProducts
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -10228,32 +10165,10 @@ private fun SalesAnalyticsTab(
 
                             Spacer(modifier = Modifier.height(6.dp))
 
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(8.dp)) {
-                                    Text(
-                                        text = "TOTAL PROFIT MADE FROM EACH ITEM:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 9.5.sp,
-                                        color = CyberCyan
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    order.itemsSummary.split(";", "\n").filter { it.isNotBlank() }.forEach { line ->
-                                        Text(
-                                            text = "• ${line.trim()}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontSize = 10.5.sp,
-                                            lineHeight = 14.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                    }
-                                }
-                            }
+                            OrderPackagingThumbnailStrip(
+                                order = order,
+                                products = products
+                            )
                         }
                     }
                 }
