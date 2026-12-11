@@ -109,6 +109,7 @@ fun CustomerOneTimeVirtualAccountCard(
     adminOpayName: String = "Shoppapp",
     adminMoniepointNumber: String = "",
     adminMoniepointName: String = "Shoppapp",
+    onNotifyConventionalTransferSent: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -257,6 +258,37 @@ fun CustomerOneTimeVirtualAccountCard(
             }
 
             if (!isPaymentConfirmed) {
+                if (onNotifyConventionalTransferSent != null && (
+                        MerchantAppLauncher.isValidTransferAccountNumber(adminConventionalAccountNumber) ||
+                            MerchantAppLauncher.isValidTransferAccountNumber(adminOpayNumber) ||
+                            MerchantAppLauncher.isValidTransferAccountNumber(adminMoniepointNumber)
+                        )
+                ) {
+                    OutlinedButton(
+                        onClick = { onNotifyConventionalTransferSent("OPay / Moniepoint / Bank") },
+                        border = BorderStroke(1.2.dp, AccentGold),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("one_time_card_notify_conventional_paid_button")
+                    ) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = "Lock Conventional Transfer in Escrow",
+                            tint = Color(0xFFB45309),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Paid Admin Account via OPay / Moniepoint / Bank? Lock 1-Hr Escrow",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFFB45309)
+                        )
+                    }
+                }
+
                 OutlinedButton(
                     enabled = !isCheckingStatus,
                     onClick = onCheckStatus,
@@ -293,6 +325,7 @@ fun DirectBankPortalLauncherSection(
     adminOpayName: String = "Shoppapp",
     adminMoniepointNumber: String = "",
     adminMoniepointName: String = "Shoppapp",
+    onNotifyConventionalTransferSent: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -680,6 +713,7 @@ fun AdminConventionalAccountTransferCard(
         else -> adminMoniepointName.ifBlank { storeName }
     }
     var missingAppPrompt by remember { mutableStateOf<NigerianBankPortal?>(null) }
+    var showOtherBanksDialog by remember { mutableStateOf(false) }
 
     fun launchOpayOrMoniepoint(portalId: String) {
         val portal = MerchantAppLauncher.supportedBankPortals.firstOrNull { it.id == portalId } ?: return
@@ -748,7 +782,7 @@ fun AdminConventionalAccountTransferCard(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "OPAY & MONIEPOINT • ADMIN ($storeName) CONVENTIONAL BANK",
+                        text = "OPAY, MONIEPOINT & BANK • ADMIN ($storeName) ESCROW ACCOUNT",
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Black,
                         color = if (isEscrowLocked) SuccessGreen else Color(0xFFB45309)
@@ -853,7 +887,7 @@ fun AdminConventionalAccountTransferCard(
             }
 
             Text(
-                text = "OPay & Moniepoint merchants/users: send to the Admin ($storeName) Conventional Account above. Once confirmed, funds lock in Escrow with your 4-digit Delivery OTP and release 1 hour after delivery.",
+                text = "OPay, Moniepoint & any conventional bank users: transfer to the Admin ($storeName) Conventional Account above. Once confirmed, funds lock in Escrow with your 4-digit Delivery OTP and auto-release to Shoppapp 1 hour after delivery.",
                 fontSize = 10.5.sp,
                 lineHeight = 14.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -861,7 +895,9 @@ fun AdminConventionalAccountTransferCard(
 
             if (!isEscrowLocked && primaryAcct.isNotBlank()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
@@ -869,7 +905,6 @@ fun AdminConventionalAccountTransferCard(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00C48C), contentColor = Color.White),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("open_conv_opay_portal_button")
                     ) {
@@ -882,13 +917,36 @@ fun AdminConventionalAccountTransferCard(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8), contentColor = Color.White),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("open_conv_moniepoint_portal_button")
                     ) {
                         Icon(Icons.Default.OpenInNew, contentDescription = "Open Moniepoint", modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("Open Moniepoint", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                    }
+                    Button(
+                        onClick = { launchOpayOrMoniepoint("palmpay") },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED), contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("open_conv_palmpay_portal_button")
+                    ) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = "Open PalmPay", modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("PalmPay", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                    }
+                    OutlinedButton(
+                        onClick = { showOtherBanksDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.2.dp, CyberCyan),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("open_conv_other_bank_portal_button")
+                    ) {
+                        Icon(Icons.Default.AccountBalance, contentDescription = "Other Bank App", tint = CyberCyan, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Other Bank App", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
                     }
                 }
             }
@@ -923,6 +981,54 @@ fun AdminConventionalAccountTransferCard(
                 }
             }
         }
+    }
+
+    if (showOtherBanksDialog) {
+        AlertDialog(
+            onDismissRequest = { showOtherBanksDialog = false },
+            title = {
+                Text(
+                    text = "Pay Admin Account From Any Bank",
+                    fontWeight = FontWeight.Black,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Account $primaryAcct ($primaryBank • $primaryHolder) & ${nairaFmt.format(amountNaira)} will auto-copy so you can pay from any Nigerian bank and lock in 1-Hour Escrow.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    MerchantAppLauncher.supportedBankPortals.forEach { portal ->
+                        Button(
+                            onClick = {
+                                showOtherBanksDialog = false
+                                launchOpayOrMoniepoint(portal.id)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(portal.brandAccentHex)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("Open ${portal.displayName}", fontWeight = FontWeight.Black, color = Color.White)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showOtherBanksDialog = false }) {
+                    Text("Close", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 
     missingAppPrompt?.let { portal ->

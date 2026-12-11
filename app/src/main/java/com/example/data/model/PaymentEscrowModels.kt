@@ -161,6 +161,122 @@ data class SavedPaymentCard(
 )
 
 @Immutable
+data class PartnerOrderSplit(
+    val partnerId: String,
+    val partnerName: String = "",
+    val grossAmount: Double = 0.0,
+    val adminCommissionAmount: Double = 0.0,
+    val partnerNetAmount: Double = 0.0,
+    val commissionPercent: Double = 10.0,
+    val itemCount: Int = 0,
+    val itemsSummary: String = ""
+) {
+    fun toJsonObject(): org.json.JSONObject = org.json.JSONObject().apply {
+        put("partnerId", partnerId)
+        put("partnerName", partnerName)
+        put("grossAmount", grossAmount)
+        put("adminCommissionAmount", adminCommissionAmount)
+        put("partnerNetAmount", partnerNetAmount)
+        put("commissionPercent", commissionPercent)
+        put("itemCount", itemCount)
+        put("itemsSummary", itemsSummary)
+    }
+
+    companion object {
+        fun listToJsonString(list: List<PartnerOrderSplit>): String {
+            if (list.isEmpty()) return ""
+            val arr = org.json.JSONArray()
+            list.forEach { arr.put(it.toJsonObject()) }
+            return arr.toString()
+        }
+
+        fun listFromJsonString(raw: String?): List<PartnerOrderSplit> {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isBlank() || clean == "null") return emptyList()
+            return runCatching {
+                val arr = org.json.JSONArray(clean)
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val pid = o.optString("partnerId", o.optString("partner_id", "")).trim()
+                    if (pid.isBlank()) return@mapNotNull null
+                    PartnerOrderSplit(
+                        partnerId = pid,
+                        partnerName = o.optString("partnerName", o.optString("partner_name", pid)).trim(),
+                        grossAmount = o.optDouble("grossAmount", o.optDouble("gross_amount", 0.0)),
+                        adminCommissionAmount = o.optDouble("adminCommissionAmount", o.optDouble("admin_commission_amount", 0.0)),
+                        partnerNetAmount = o.optDouble("partnerNetAmount", o.optDouble("partner_net_amount", 0.0)),
+                        commissionPercent = o.optDouble("commissionPercent", o.optDouble("commission_percent", 10.0)),
+                        itemCount = o.optInt("itemCount", o.optInt("item_count", 0)),
+                        itemsSummary = o.optString("itemsSummary", o.optString("items_summary", ""))
+                    )
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+}
+
+@Immutable
+data class PartnerEscrowTransactionRow(
+    val orderId: String,
+    val partnerId: String,
+    val partnerName: String,
+    val itemsSummary: String,
+    val itemCount: Int,
+    val grossSoldNaira: Double,
+    val shoppappCommissionNaira: Double,
+    val partnerNetNaira: Double,
+    val cashlessState: CashlessEscrowState,
+    val escrowStatus: EscrowStatus,
+    val paymentModeLabel: String,
+    val paymentReference: String,
+    val payoutRecord: EscrowPayoutRecord? = null,
+    val createdAt: Long = 0L,
+    val releasedAt: Long = 0L,
+    val escrowExpiresAtMs: Long = 0L,
+    val disputeFlag: Boolean = false
+)
+
+@Immutable
+data class PartnerEscrowDashboardSummary(
+    val partnerId: String,
+    val partnerName: String,
+    val partnerIdentifierLabel: String = "",
+    val partnerIdentifierIcon: String = "🏷️",
+    val payoutAccountLabel: String = "",
+    val commissionPercent: Double = 10.0,
+    val totalProductsSoldGrossNaira: Double = 0.0,
+    val totalUnitsSold: Int = 0,
+    val totalOrdersCount: Int = 0,
+    val totalShoppappCommissionNaira: Double = 0.0,
+    val lockedInEscrowNaira: Double = 0.0,
+    val lockedOrdersCount: Int = 0,
+    val releasedToPartnerAccountNaira: Double = 0.0,
+    val releasedOrdersCount: Int = 0,
+    val pendingPaymentNaira: Double = 0.0,
+    val disputedHoldNaira: Double = 0.0,
+    val refundedNaira: Double = 0.0,
+    val transactions: List<PartnerEscrowTransactionRow> = emptyList(),
+    val payouts: List<EscrowPayoutRecord> = emptyList()
+)
+
+enum class PartnerMouActivationStatus {
+    NO_MOU_SUBMITTED,
+    AWAITING_PARTNER_SIGNATURE,
+    AWAITING_ADMIN_COUNTERSIGNATURE,
+    SUSPENDED_OR_TERMINATED,
+    ACTIVE_SIGNED
+}
+
+@Immutable
+data class PartnerMouActivationState(
+    val status: PartnerMouActivationStatus = PartnerMouActivationStatus.NO_MOU_SUBMITTED,
+    val isActive: Boolean = false,
+    val partnerOrganizations: List<PartnerOrganization> = emptyList(),
+    val pendingOrganization: PartnerOrganization? = null,
+    val statusLabel: String = "Inactive — Partnership MOU not signed yet"
+)
+
+@Immutable
 data class EscrowLedgerEntry(
     val id: String,
     val orderId: String,
@@ -185,7 +301,8 @@ data class EscrowLedgerEntry(
     val disputeFlag: Boolean = false,
     val disputeCategory: String = "",
     val disputePhotoUri: String = "",
-    val note: String = ""
+    val note: String = "",
+    val partnerSplits: List<PartnerOrderSplit> = emptyList()
 )
 
 enum class WalletTransactionType(val label: String) {

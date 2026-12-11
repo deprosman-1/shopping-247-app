@@ -658,6 +658,21 @@ class SupabaseSyncService(
                 put("partner_commission_amount", order.partnerCommissionAmount)
                 put("partner_net_payout", order.partnerNetPayout)
             }
+            if (order.cashlessState != com.example.data.model.CashlessEscrowState.UNPAID) {
+                put("cashless_state", order.cashlessState.dbValue)
+            }
+            put("cashless_payment_mode", order.cashlessPaymentMode.name)
+            if (order.escrowStatus != com.example.data.model.EscrowStatus.NONE) {
+                put("escrow_status", order.escrowStatus.name)
+                put("escrow_amount", order.escrowAmount.takeIf { it > 0.0 } ?: order.totalAmount)
+                if (order.escrowReleaseAt > 0L) put("escrow_release_at", order.escrowReleaseAt)
+            }
+            if (order.virtualAccountNumber.isNotBlank()) put("virtual_account_number", order.virtualAccountNumber)
+            if (order.virtualBankName.isNotBlank()) put("virtual_bank_name", order.virtualBankName)
+            if (order.virtualAccountName.isNotBlank()) put("virtual_account_name", order.virtualAccountName)
+            if (order.deliveryOtpHash.isNotBlank()) put("delivery_otp_hash", order.deliveryOtpHash)
+            if (order.deliveredAtMs > 0L) put("delivered_at_ms", order.deliveredAtMs)
+            if (order.escrowExpiresAtMs > 0L) put("escrow_expires_at_ms", order.escrowExpiresAtMs)
         }
     }
 
@@ -690,7 +705,7 @@ class SupabaseSyncService(
 
             var (code, respBody) = executeOrderPost(payloadObj)
             var retries = 0
-            while (code == 400 && retries < 10) {
+            while (code == 400 && retries < 24) {
                 retries++
                 val badTimestamp = !switchedToIso && (
                     respBody.contains("timestamp", ignoreCase = true) ||
@@ -2139,6 +2154,51 @@ class SupabaseSyncService(
         val partnerName = obj.optCleanString("partner_name")
         val partnerCommAmt = if (obj.isNull("partner_commission_amount")) 0.0 else obj.optDouble("partner_commission_amount", 0.0)
         val partnerNetPayout = if (obj.isNull("partner_net_payout")) 0.0 else obj.optDouble("partner_net_payout", 0.0)
+        val rawCashlessState = obj.optCleanString("cashless_state")
+        val parsedEscrowStatus = com.example.data.model.EscrowStatus.entries.firstOrNull {
+            it.name.equals(obj.optCleanString("escrow_status"), ignoreCase = true)
+        } ?: com.example.data.model.EscrowStatus.NONE
+        val parsedCashlessState = if (rawCashlessState.isNotBlank()) {
+            com.example.data.model.CashlessEscrowState.fromDb(rawCashlessState)
+        } else {
+            when (parsedEscrowStatus) {
+                com.example.data.model.EscrowStatus.RELEASED -> com.example.data.model.CashlessEscrowState.RELEASED
+                com.example.data.model.EscrowStatus.REFUNDED -> com.example.data.model.CashlessEscrowState.REFUNDED
+                com.example.data.model.EscrowStatus.DISPUTED -> com.example.data.model.CashlessEscrowState.DISPUTED_HOLD
+                com.example.data.model.EscrowStatus.DELIVERY_CONFIRMED -> com.example.data.model.CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+                com.example.data.model.EscrowStatus.HELD -> if (oStatus == com.example.data.model.OrderStatus.DELIVERED) {
+                    com.example.data.model.CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+                } else {
+                    com.example.data.model.CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY
+                }
+                com.example.data.model.EscrowStatus.NONE -> com.example.data.model.CashlessEscrowState.UNPAID
+            }
+        }
+        val rawCashlessMode = obj.optCleanString("cashless_payment_mode")
+        val parsedCashlessMode = com.example.data.model.CashlessPaymentMode.entries.firstOrNull {
+            it.name.equals(rawCashlessMode, ignoreCase = true)
+        } ?: when {
+            paymentReference.startsWith("CONV-", ignoreCase = true) ||
+                rawNote.contains("Conventional", ignoreCase = true) ||
+                pMethod == com.example.data.model.PaymentMethod.OPAY ||
+                pMethod == com.example.data.model.PaymentMethod.MONIEPOINT ||
+                pMethod == com.example.data.model.PaymentMethod.PALMPAY ||
+                pMethod == com.example.data.model.PaymentMethod.POS_TRANSFER ->
+                com.example.data.model.CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT
+            pMethod == com.example.data.model.PaymentMethod.SAVED_CARD ->
+                com.example.data.model.CashlessPaymentMode.SAVED_CARD
+            pMethod == com.example.data.model.PaymentMethod.WALLET ->
+                com.example.data.model.CashlessPaymentMode.WALLET
+            else -> com.example.data.model.CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT
+        }
+        val parsedEscrowAmt = if (obj.isNull("escrow_amount")) 0.0 else obj.optDouble("escrow_amount", 0.0)
+        val parsedEscrowReleaseAt = obj.optLong("escrow_release_at", 0L)
+        val parsedDeliveredAtMs = obj.optLong("delivered_at_ms", 0L)
+        val parsedEscrowExpiresAtMs = obj.optLong("escrow_expires_at_ms", 0L)
+        val parsedVirtAcctNum = obj.optCleanString("virtual_account_number")
+        val parsedVirtBankName = obj.optCleanString("virtual_bank_name")
+        val parsedVirtAcctName = obj.optCleanString("virtual_account_name")
+        val parsedOtpHash = obj.optCleanString("delivery_otp_hash")
 
         return Order(
             orderId = orderId,
@@ -2165,7 +2225,18 @@ class SupabaseSyncService(
             partnerCommissionAmount = if (partnerCommAmt.isNaN()) 0.0 else partnerCommAmt,
             partnerNetPayout = if (partnerNetPayout.isNaN()) 0.0 else partnerNetPayout,
             isCreditAlertConfirmed = isCloudPaidOrConfirmed,
-            creditVerificationStatus = creditStatus
+            creditVerificationStatus = creditStatus,
+            escrowStatus = parsedEscrowStatus,
+            escrowAmount = if (parsedEscrowAmt.isNaN()) 0.0 else parsedEscrowAmt,
+            escrowReleaseAt = parsedEscrowReleaseAt,
+            cashlessState = parsedCashlessState,
+            cashlessPaymentMode = parsedCashlessMode,
+            virtualAccountNumber = parsedVirtAcctNum,
+            virtualBankName = parsedVirtBankName,
+            virtualAccountName = parsedVirtAcctName,
+            deliveryOtpHash = parsedOtpHash,
+            deliveredAtMs = parsedDeliveredAtMs,
+            escrowExpiresAtMs = parsedEscrowExpiresAtMs
         )
     }
 
@@ -4183,21 +4254,43 @@ class SupabaseSyncService(
                 put("platform_fee_amount", entry.platformFeeAmount)
                 put("vendor_payout_amount", entry.vendorPayoutAmount)
                 put("payment_reference", entry.paymentReference)
+                put("payment_mode", entry.paymentMode)
+                put("cashless_state", entry.cashlessState.dbValue)
                 put("status", entry.status.name)
                 put("held_at", entry.heldAt)
+                if (entry.deliveredAt > 0L) put("delivered_at", entry.deliveredAt)
+                if (entry.otpVerifiedAt > 0L) put("otp_verified_at", entry.otpVerifiedAt)
+                if (entry.otpGpsCoords.isNotBlank()) put("otp_gps_coords", entry.otpGpsCoords)
                 put("release_after_at", entry.releaseAfterAt)
                 put("released_at", entry.releasedAt)
                 put("refunded_at", entry.refundedAt)
                 put("note", entry.note)
             }
-            val req = Request.Builder()
-                .url("$baseUrl/rest/v1/escrow_ledger?on_conflict=order_id")
-                .addSupabaseAuthHeaders()
-                .header("Content-Type", "application/json")
-                .header("Prefer", "resolution=merge-duplicates,return=minimal")
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-            client.newCall(req).execute().use { resp -> Result.success(resp.isSuccessful) }
+            fun executePost(jsonObj: JSONObject): Pair<Int, String> {
+                val req = Request.Builder()
+                    .url("$baseUrl/rest/v1/escrow_ledger?on_conflict=order_id")
+                    .addSupabaseAuthHeaders()
+                    .header("Content-Type", "application/json")
+                    .header("Prefer", "resolution=merge-duplicates,return=minimal")
+                    .post(jsonObj.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                return client.newCall(req).execute().use { resp -> resp.code to (resp.body?.string() ?: "") }
+            }
+            var (code, respBody) = executePost(payload)
+            var retries = 0
+            while (code == 400 && respBody.contains("PGRST204") && retries < 8) {
+                retries++
+                val missingCol = Regex("Could not find the '([^']+)' column").find(respBody)?.groupValues?.getOrNull(1)
+                if (!missingCol.isNullOrBlank() && payload.has(missingCol)) {
+                    payload.remove(missingCol)
+                    val next = executePost(payload)
+                    code = next.first
+                    respBody = next.second
+                } else {
+                    break
+                }
+            }
+            Result.success(code in 200..299)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -4228,6 +4321,19 @@ class SupabaseSyncService(
                     val status = com.example.data.model.EscrowStatus.entries.firstOrNull {
                         it.name.equals(rawStatus, ignoreCase = true)
                     } ?: com.example.data.model.EscrowStatus.HELD
+                    val rawCashlessState = o.optString("cashless_state", "").trim()
+                    val cashlessState = if (rawCashlessState.isNotBlank()) {
+                        com.example.data.model.CashlessEscrowState.fromDb(rawCashlessState)
+                    } else {
+                        when (status) {
+                            com.example.data.model.EscrowStatus.RELEASED -> com.example.data.model.CashlessEscrowState.RELEASED
+                            com.example.data.model.EscrowStatus.REFUNDED -> com.example.data.model.CashlessEscrowState.REFUNDED
+                            com.example.data.model.EscrowStatus.DISPUTED -> com.example.data.model.CashlessEscrowState.DISPUTED_HOLD
+                            com.example.data.model.EscrowStatus.DELIVERY_CONFIRMED -> com.example.data.model.CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+                            com.example.data.model.EscrowStatus.HELD -> com.example.data.model.CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY
+                            com.example.data.model.EscrowStatus.NONE -> com.example.data.model.CashlessEscrowState.UNPAID
+                        }
+                    }
                     com.example.data.model.EscrowLedgerEntry(
                         id = o.optString("id", "ESC-$orderId").ifBlank { "ESC-$orderId" },
                         orderId = orderId,
@@ -4239,8 +4345,13 @@ class SupabaseSyncService(
                         platformFeeAmount = o.optDouble("platform_fee_amount", 0.0),
                         vendorPayoutAmount = o.optDouble("vendor_payout_amount", 0.0),
                         paymentReference = o.optString("payment_reference", ""),
+                        paymentMode = o.optString("payment_mode", com.example.data.model.CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT.name),
+                        cashlessState = cashlessState,
                         status = status,
                         heldAt = o.optLong("held_at", System.currentTimeMillis()),
+                        deliveredAt = o.optLong("delivered_at", 0L),
+                        otpVerifiedAt = o.optLong("otp_verified_at", 0L),
+                        otpGpsCoords = o.optString("otp_gps_coords", ""),
                         releaseAfterAt = o.optLong("release_after_at", 0L),
                         releasedAt = o.optLong("released_at", 0L),
                         refundedAt = o.optLong("refunded_at", 0L),

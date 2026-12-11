@@ -248,6 +248,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val checkoutSessionNonce: StateFlow<Long> = _checkoutSessionNonce.asStateFlow()
 
     private val confirmedCreditNotifiedOrderIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val lastPaystackReconcileMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val creditedPartnerOrderKeys: MutableSet<String> by lazy {
         java.util.Collections.synchronizedSet(
             (adminPrefs.getStringSet("credited_partner_order_keys", emptySet()) ?: emptySet()).toMutableSet()
@@ -4894,6 +4895,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 return@launch
             }
+            ShopNotificationHelper.clearFailedPaymentCooldown(getApplication(), orderId)
+            ShopNotificationHelper.clearFailedPaymentCooldown(getApplication(), orderId)
             setOrderCreditState(
                 orderId = orderId,
                 confirmed = true,
@@ -5683,15 +5686,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
                             isLoading = false,
                             isVerifiedPaid = true,
-                            statusMessage = "✅ ORDER & PAYMENT CONFIRMED (${verifyRes.channel}) • Order $targetOrderId in 24h Escrow!"
+                            statusMessage = "✅ ORDER & PAYMENT CONFIRMED (${verifyRes.channel}) • Order $targetOrderId in 1-Hour Escrow!"
                         )
-                        onResult(true, "✅ ORDER & PAYMENT CONFIRMED for order $targetOrderId (24h Escrow active)!")
+                        onResult(true, "✅ ORDER & PAYMENT CONFIRMED for order $targetOrderId (1-Hour Escrow active)!")
                     }
                 }
             } else {
                 val normalizedGatewayStatus = verifyRes.status.lowercase(java.util.Locale.US)
                 val isHardFailure = normalizedGatewayStatus in setOf("failed", "abandoned", "reversed")
-                val adviceSuffix = " Please try again via Paystack One-Time Account or OPay."
+                val adviceSuffix = " Please try again via Paystack One-Time Account, OPay, Moniepoint, or any bank transfer."
                 val updatedMsg = if (verifyRes.message.contains("Paystack One-Time Account", ignoreCase = true)) {
                     verifyRes.message
                 } else {
@@ -5731,12 +5734,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (repository.supabaseSync.isPlaceholderConfig() || !isOnline.value) return
         val sbCfg = repository.supabaseSync.getConfig()
         val profile = _storeProfile.value
-        val recentCutoff = System.currentTimeMillis() - (72L * 60L * 60L * 1000L)
+        val nowMs = System.currentTimeMillis()
+        val recentCutoff = nowMs - (72L * 60L * 60L * 1000L)
+        val failedPollBackoffMs = 5L * 60L * 1000L
         val pendingPaystackOrders = allOrders.value
             .filter { ord ->
+                val isConventionalTransfer =
+                    ord.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
+                        ord.paymentReference.startsWith("CONV-", ignoreCase = true)
                 val hasPaystackRef = ord.paymentReference.startsWith("PSK", ignoreCase = true) ||
                     _podGeneratedAccounts.value.containsKey(ord.orderId)
-                (ord.paymentMethod == PaymentMethod.PAYSTACK || hasPaystackRef) &&
+                !isConventionalTransfer &&
+                    (ord.paymentMethod == PaymentMethod.PAYSTACK || hasPaystackRef) &&
                     ord.status == OrderStatus.PENDING_VERIFICATION &&
                     !ord.isCreditAlertConfirmed &&
                     ord.paymentReference.isNotBlank() &&
@@ -5747,9 +5756,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val wasFailedOrDelayed = ord.creditVerificationStatus == CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED ||
                 ord.creditVerificationStatus == CreditVerificationStatus.NETWORK_DELAYED_PENDING
             if (wasFailedOrDelayed && !isWithinFailedNetworkCureWindow(ord)) {
-                setOrderCreditState(ord.orderId, false, CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED)
+                if (ord.creditVerificationStatus != CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED) {
+                    setOrderCreditState(ord.orderId, false, CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED)
+                }
                 return@forEach
             }
+            if (wasFailedOrDelayed) {
+                val lastCheckMs = lastPaystackReconcileMs[ord.orderId] ?: 0L
+                if (lastCheckMs > 0L && (nowMs - lastCheckMs) < failedPollBackoffMs) {
+                    return@forEach
+                }
+            }
+            lastPaystackReconcileMs[ord.orderId] = nowMs
             val verifyRes = runCatching {
                 paystackGateway.verifyTransaction(
                     supabaseUrl = sbCfg.url,
@@ -5768,9 +5786,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 val st = verifyRes.status.lowercase(java.util.Locale.US)
                 if (st in setOf("failed", "abandoned", "reversed")) {
-                    setOrderCreditState(ord.orderId, false, CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED)
+                    if (ord.creditVerificationStatus != CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED) {
+                        setOrderCreditState(ord.orderId, false, CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED)
+                    }
                 } else if (st in setOf("pending", "ongoing", "processing", "queued")) {
-                    setOrderCreditState(ord.orderId, false, CreditVerificationStatus.NETWORK_DELAYED_PENDING)
+                    if (ord.creditVerificationStatus != CreditVerificationStatus.NETWORK_DELAYED_PENDING) {
+                        setOrderCreditState(ord.orderId, false, CreditVerificationStatus.NETWORK_DELAYED_PENDING)
+                    }
                 }
             }
         }
@@ -6280,35 +6302,150 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateOrderStatus(orderId: String, status: OrderStatus, note: String) {
         viewModelScope.launch {
             val matchingOrder = allOrders.value.find { it.orderId == orderId }
-            val wasPending = matchingOrder?.status == OrderStatus.PENDING_VERIFICATION
+            val nowActionMs = System.currentTimeMillis()
             if (status == OrderStatus.CONFIRMED || status == OrderStatus.VERIFIED) {
+                ShopNotificationHelper.clearFailedPaymentCooldown(getApplication(), orderId)
                 setOrderCreditState(orderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
-            }
-            if (status == OrderStatus.DELIVERED && matchingOrder != null && matchingOrder.escrowStatus == EscrowStatus.HELD) {
-                val nowDelivMs = System.currentTimeMillis()
-                val windowCap = nowDelivMs + PREPAID_ESCROW_WINDOW_MS
-                val existingEntry = _escrowLedger.value.find { it.orderId == orderId }
-                val existingDeadline = existingEntry?.releaseAfterAt?.takeIf { it > 0L } ?: matchingOrder.escrowReleaseAt
-                val cappedDeadline = if (existingDeadline > 0L) minOf(existingDeadline, windowCap) else windowCap
-                val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
-                setOrderEscrowMeta(
-                    orderId,
-                    prevMeta.copy(
-                        escrowStatus = EscrowStatus.HELD,
-                        escrowAmount = prevMeta.escrowAmount.takeIf { it > 0.0 } ?: matchingOrder.totalAmount,
-                        escrowReleaseAt = cappedDeadline
+                if (matchingOrder != null &&
+                    matchingOrder.escrowStatus != EscrowStatus.RELEASED &&
+                    matchingOrder.escrowStatus != EscrowStatus.REFUNDED &&
+                    matchingOrder.escrowStatus != EscrowStatus.DISPUTED
+                ) {
+                    val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+                    val otpPlain = prevMeta.customerDeliveryOtpPlain.ifBlank {
+                        matchingOrder.customerDeliveryOtpPlain.ifBlank { generateRandom4DigitOtp() }
+                    }
+                    val otpHash = prevMeta.deliveryOtpHash.ifBlank {
+                        matchingOrder.deliveryOtpHash.ifBlank { sha256Hex("$orderId::$otpPlain") }
+                    }
+                    val resolvedMode = when {
+                        prevMeta.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
+                            matchingOrder.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
+                            matchingOrder.paymentMethod in setOf(
+                                PaymentMethod.OPAY,
+                                PaymentMethod.MONIEPOINT,
+                                PaymentMethod.PALMPAY,
+                                PaymentMethod.POS_TRANSFER
+                            ) -> CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT
+                        else -> prevMeta.cashlessPaymentMode
+                    }
+                    val releaseDeadline = nowActionMs + ONE_HOUR_INSPECTION_ESCROW_MS
+                    setOrderEscrowMeta(
+                        orderId,
+                        prevMeta.copy(
+                            escrowStatus = EscrowStatus.HELD,
+                            escrowAmount = prevMeta.escrowAmount.takeIf { it > 0.0 } ?: matchingOrder.totalAmount,
+                            escrowReleaseAt = prevMeta.escrowReleaseAt.takeIf { it > nowActionMs } ?: releaseDeadline,
+                            cashlessState = if (prevMeta.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION) {
+                                CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+                            } else {
+                                CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY
+                            },
+                            cashlessPaymentMode = resolvedMode,
+                            deliveryOtpHash = otpHash,
+                            customerDeliveryOtpPlain = otpPlain
+                        )
                     )
+                    lockOrderFundsInEscrowInternal(
+                        matchingOrder.copy(
+                            status = status,
+                            isCreditAlertConfirmed = true,
+                            creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED,
+                            cashlessPaymentMode = resolvedMode,
+                            deliveryOtpHash = otpHash,
+                            customerDeliveryOtpPlain = otpPlain,
+                            escrowReleaseAt = releaseDeadline
+                        )
+                    )
+                }
+            }
+            if (status == OrderStatus.DELIVERED && matchingOrder != null) {
+                ShopNotificationHelper.clearFailedPaymentCooldown(getApplication(), orderId)
+                setOrderCreditState(orderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
+                val nowDelivMs = System.currentTimeMillis()
+                val windowCap = nowDelivMs + ONE_HOUR_INSPECTION_ESCROW_MS
+                val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+                val existingEntry = _escrowLedger.value.find { it.orderId == orderId }
+                val isFinalizedEscrow = existingEntry?.status in setOf(
+                    EscrowStatus.RELEASED,
+                    EscrowStatus.REFUNDED,
+                    EscrowStatus.DISPUTED
+                ) || matchingOrder.escrowStatus in setOf(
+                    EscrowStatus.RELEASED,
+                    EscrowStatus.REFUNDED,
+                    EscrowStatus.DISPUTED
                 )
-                if (existingEntry != null && existingEntry.status == EscrowStatus.HELD && existingEntry.releaseAfterAt != cappedDeadline) {
-                    val updatedEntry = existingEntry.copy(
-                        releaseAfterAt = cappedDeadline,
-                        note = "Delivered — held in Shoppapp 24-hour Escrow before release to Shoppapp main account"
+                if (!isFinalizedEscrow) {
+                    val resolvedMode = when {
+                        prevMeta.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
+                            matchingOrder.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
+                            matchingOrder.paymentMethod in setOf(
+                                PaymentMethod.OPAY,
+                                PaymentMethod.MONIEPOINT,
+                                PaymentMethod.PALMPAY,
+                                PaymentMethod.POS_TRANSFER
+                            ) -> CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT
+                        else -> prevMeta.cashlessPaymentMode
+                    }
+                    val otpPlain = prevMeta.customerDeliveryOtpPlain.ifBlank {
+                        matchingOrder.customerDeliveryOtpPlain.ifBlank { generateRandom4DigitOtp() }
+                    }
+                    val otpHash = prevMeta.deliveryOtpHash.ifBlank {
+                        matchingOrder.deliveryOtpHash.ifBlank { sha256Hex("$orderId::$otpPlain") }
+                    }
+                    val delivNote = "Delivered — held in Shoppapp 1-Hour Escrow before release to Shoppapp account"
+                    setOrderEscrowMeta(
+                        orderId,
+                        prevMeta.copy(
+                            escrowStatus = EscrowStatus.DELIVERY_CONFIRMED,
+                            cashlessState = CashlessEscrowState.IN_ESCROW_1HR_INSPECTION,
+                            cashlessPaymentMode = resolvedMode,
+                            escrowAmount = prevMeta.escrowAmount.takeIf { it > 0.0 } ?: matchingOrder.totalAmount,
+                            deliveredAtMs = nowDelivMs,
+                            otpVerifiedAtMs = prevMeta.otpVerifiedAtMs.takeIf { it > 0L } ?: nowDelivMs,
+                            escrowExpiresAtMs = windowCap,
+                            escrowReleaseAt = windowCap,
+                            deliveryOtpHash = otpHash,
+                            customerDeliveryOtpPlain = otpPlain
+                        )
+                    )
+                    val partnerNet = if (matchingOrder.partnerId.isNotBlank()) matchingOrder.partnerNetPayout.coerceAtLeast(0.0) else 0.0
+                    val adminNet = (matchingOrder.totalAmount - partnerNet).coerceAtLeast(0.0)
+                    val updatedEntry = (existingEntry ?: EscrowLedgerEntry(
+                        id = "ESC-${orderId.removePrefix("ORD-")}-${UUID.randomUUID().toString().take(4).uppercase()}",
+                        orderId = orderId,
+                        customerId = matchingOrder.customerId,
+                        customerPhone = matchingOrder.customerPhone,
+                        partnerId = matchingOrder.partnerId,
+                        partnerName = matchingOrder.partnerName.ifBlank { _storeProfile.value.storeName },
+                        grossAmount = matchingOrder.totalAmount,
+                        platformFeeAmount = adminNet,
+                        vendorPayoutAmount = partnerNet,
+                        paymentReference = matchingOrder.paymentReference.ifBlank { "CONV-$orderId" },
+                        heldAt = nowDelivMs
+                    )).copy(
+                        paymentMode = resolvedMode.name,
+                        cashlessState = CashlessEscrowState.IN_ESCROW_1HR_INSPECTION,
+                        status = EscrowStatus.DELIVERY_CONFIRMED,
+                        deliveredAt = nowDelivMs,
+                        otpVerifiedAt = (existingEntry?.otpVerifiedAt?.takeIf { it > 0L }) ?: nowDelivMs,
+                        releaseAfterAt = windowCap,
+                        note = delivNote
                     )
                     val nextLedger = listOf(updatedEntry) + _escrowLedger.value.filterNot { it.orderId == orderId }
                     _escrowLedger.value = nextLedger
                     persistEscrowLedger(nextLedger)
+                    val updatedWallet = _userWallet.value.copy(
+                        lockedEscrowNaira = nextLedger.filter {
+                            it.status == EscrowStatus.HELD || it.status == EscrowStatus.DELIVERY_CONFIRMED
+                        }.sumOf { it.grossAmount },
+                        updatedAt = nowDelivMs
+                    )
+                    _userWallet.value = updatedWallet
+                    persistUserWallet(updatedWallet)
                     if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
                         repository.supabaseSync.upsertEscrowEntryToCloud(updatedEntry)
+                        repository.supabaseSync.syncWalletStateToCloud(updatedWallet, null)
                     }
                 }
             }
@@ -10075,7 +10212,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     confirmed = true,
                     status = CreditVerificationStatus.CONFIRMED_CREDITED
                 )
-                val recoveryNote = "ORDER & PAYMENT CONFIRMED — Network Restored Within 1h Cure Window & Shoppapp Credited (24h Escrow)"
+                val recoveryNote = "ORDER & PAYMENT CONFIRMED — Network Restored Within 1h Cure Window & Shoppapp Credited (1-Hour Escrow)"
                 if (ord != null) {
                     val promotedStatus = if (ord.status == OrderStatus.PENDING_VERIFICATION) {
                         OrderStatus.CONFIRMED
@@ -10117,7 +10254,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         if (curedCreditCount > 0) {
-            voiceManager.speakText("Network restored. $curedCreditCount delayed payment transfer confirmed and held in 24-hour Shoppapp Escrow.")
+            voiceManager.speakText("Network restored. $curedCreditCount delayed payment transfer confirmed and held in 1-hour Shoppapp Escrow.")
         }
 
         // Dispatch queued new product alerts once online
@@ -10786,12 +10923,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (ordId.isNotBlank() && parsedStatus != null &&
                     isSupabasePushTargetedToThisDevice("CUSTOMER", custId, custPhone, custEmail)
                 ) {
-                    ShopNotificationHelper.notifyOrderStatusChange(
-                        context = getApplication(),
-                        orderId = ordId,
-                        newStatus = parsedStatus,
-                        note = note
-                    )
+                    val localOrd = allOrders.value.find { it.orderId == ordId }
+                    val isRepeatedPendingPoll = parsedStatus == OrderStatus.PENDING_VERIFICATION &&
+                        localOrd?.status == OrderStatus.PENDING_VERIFICATION
+                    val isDuplicateSameState = localOrd != null &&
+                        localOrd.status == parsedStatus &&
+                        localOrd.verificationNote == note
+                    if (!isRepeatedPendingPoll && !isDuplicateSameState) {
+                        ShopNotificationHelper.notifyOrderStatusChange(
+                            context = getApplication(),
+                            orderId = ordId,
+                            newStatus = parsedStatus,
+                            note = note
+                        )
+                    }
                     viewModelScope.launch {
                         if (!repository.supabaseSync.isPlaceholderConfig()) {
                             repository.fetchAndSyncAllFromCloudDetailed()
@@ -10941,7 +11086,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (latestOrder != null) {
                     "Order ${latestOrder.orderId} is ${latestOrder.status.label}. Credit status: ${latestOrder.creditVerificationStatus.label}."
                 } else {
-                    "You have no recent orders yet. Use Paystack (Cards, Transfer, USSD, OPay, or One-Time Account) at Checkout for instant Shoppapp credit verification and 24-hour Escrow protection."
+                    "You have no recent orders yet. Use Paystack (Cards, Transfer, USSD, One-Time Account) or OPay / Moniepoint / any bank transfer at Checkout for verified Shoppapp Escrow protection and 1-hour release after delivery."
                 }
             }
             clean.contains("bank", ignoreCase = true) || clean.contains("account", ignoreCase = true) || clean.contains("pay", ignoreCase = true) -> {
@@ -11968,10 +12113,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sbCfg = repository.supabaseSync.getConfig()
         val profile = _storeProfile.value
         val formattedAmt = "₦${String.format(Locale.US, "%,.0f", ord.totalAmount)}"
-        val isPaystackOrder = ord.paymentMethod == PaymentMethod.PAYSTACK ||
-            ord.paymentMethod == PaymentMethod.SAVED_CARD ||
-            ord.paymentMethod == PaymentMethod.OPAY ||
-            ord.paymentReference.startsWith("PSK", ignoreCase = true)
+        val isPaystackOrder = ord.cashlessPaymentMode != CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT &&
+            !ord.paymentReference.startsWith("CONV-", ignoreCase = true) && (
+            ord.paymentMethod == PaymentMethod.PAYSTACK ||
+                ord.paymentMethod == PaymentMethod.SAVED_CARD ||
+                ord.paymentReference.startsWith("PSK", ignoreCase = true)
+            )
         val wasFailedOrDelayed = ord.creditVerificationStatus == CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED ||
             ord.creditVerificationStatus == CreditVerificationStatus.NETWORK_DELAYED_PENDING
 
@@ -12422,14 +12569,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val fee = order.partnerCommissionAmount.coerceAtLeast(0.0)
         val netVendor = if (order.partnerId.isNotBlank()) order.partnerNetPayout.coerceAtLeast(0.0) else (order.totalAmount - fee).coerceAtLeast(0.0)
 
+        val prevMeta = _orderEscrowMetaMap.value[order.orderId] ?: OrderEscrowMeta()
+        val resolvedMode = when {
+            prevMeta.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
+                order.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
+                order.paymentMethod in setOf(
+                    PaymentMethod.OPAY,
+                    PaymentMethod.MONIEPOINT,
+                    PaymentMethod.PALMPAY,
+                    PaymentMethod.POS_TRANSFER
+                ) ||
+                order.paymentReference.startsWith("CONV-", ignoreCase = true) ->
+                CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT
+            else -> order.cashlessPaymentMode
+        }
+        val otpPlain = prevMeta.customerDeliveryOtpPlain.ifBlank {
+            order.customerDeliveryOtpPlain.ifBlank { generateRandom4DigitOtp() }
+        }
+        val otpHash = prevMeta.deliveryOtpHash.ifBlank {
+            order.deliveryOtpHash.ifBlank { sha256Hex("${order.orderId}::$otpPlain") }
+        }
+        val targetCashlessState = if (order.status == OrderStatus.DELIVERED) {
+            CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+        } else {
+            CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY
+        }
+        val targetEscrowStatus = if (order.status == OrderStatus.DELIVERED) {
+            EscrowStatus.DELIVERY_CONFIRMED
+        } else {
+            EscrowStatus.HELD
+        }
+
         val existing = _escrowLedger.value.find { it.orderId == order.orderId }
         if (existing != null && existing.status != EscrowStatus.NONE) {
             setOrderEscrowMeta(
                 order.orderId,
-                (_orderEscrowMetaMap.value[order.orderId] ?: OrderEscrowMeta()).copy(
+                prevMeta.copy(
                     escrowStatus = existing.status,
                     escrowAmount = existing.grossAmount,
-                    escrowReleaseAt = existing.releaseAfterAt
+                    escrowReleaseAt = existing.releaseAfterAt,
+                    cashlessState = if (existing.cashlessState != CashlessEscrowState.UNPAID) existing.cashlessState else targetCashlessState,
+                    cashlessPaymentMode = resolvedMode,
+                    deliveryOtpHash = otpHash,
+                    customerDeliveryOtpPlain = otpPlain
                 )
             )
             return
@@ -12446,13 +12628,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             platformFeeAmount = fee,
             vendorPayoutAmount = netVendor,
             paymentReference = order.paymentReference,
-            status = EscrowStatus.HELD,
+            paymentMode = resolvedMode.name,
+            cashlessState = targetCashlessState,
+            status = targetEscrowStatus,
             heldAt = now,
+            deliveredAt = if (order.status == OrderStatus.DELIVERED) now else 0L,
             releaseAfterAt = releaseAt,
             note = if (isPodOrder) {
                 "Locked in 1-Hour Post-Delivery Product Inspection Escrow after doorstep Paystack verification & OTP handover"
             } else {
-                "Locked in 1-Hour Post-Delivery Product Inspection Escrow until buyer verifies or 60-minute timer expires"
+                "Locked in 1-Hour Shoppapp Escrow (${resolvedMode.title}) until delivery & 60-minute inspection release"
             }
         )
         val nextLedger = listOf(entry) + _escrowLedger.value.filterNot { it.orderId == order.orderId }
@@ -12461,12 +12646,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         setOrderEscrowMeta(
             order.orderId,
-            (_orderEscrowMetaMap.value[order.orderId] ?: OrderEscrowMeta()).copy(
-                escrowStatus = EscrowStatus.HELD,
+            prevMeta.copy(
+                escrowStatus = targetEscrowStatus,
                 escrowAmount = order.totalAmount,
                 escrowReleaseAt = releaseAt,
+                escrowExpiresAtMs = if (order.status == OrderStatus.DELIVERED) releaseAt else prevMeta.escrowExpiresAtMs,
+                deliveredAtMs = if (order.status == OrderStatus.DELIVERED && prevMeta.deliveredAtMs <= 0L) now else prevMeta.deliveredAtMs,
                 walletAmountUsed = order.walletAmountUsed,
-                savedCardLast4 = order.savedCardLast4
+                savedCardLast4 = order.savedCardLast4,
+                cashlessState = targetCashlessState,
+                cashlessPaymentMode = resolvedMode,
+                deliveryOtpHash = otpHash,
+                customerDeliveryOtpPlain = otpPlain
             )
         )
 
@@ -12480,7 +12671,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             customerId = curWallet.customerId.ifBlank { cId },
             customerEmail = curWallet.customerEmail.ifBlank { cEmail },
             customerPhone = curWallet.customerPhone.ifBlank { cPhone },
-            lockedEscrowNaira = nextLedger.filter { it.status == EscrowStatus.HELD }.sumOf { it.grossAmount },
+            lockedEscrowNaira = nextLedger.filter {
+                it.status == EscrowStatus.HELD || it.status == EscrowStatus.DELIVERY_CONFIRMED
+            }.sumOf { it.grossAmount },
             updatedAt = now
         )
         _userWallet.value = updatedWallet
@@ -13037,14 +13230,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     internal suspend fun processExpiredEscrowReleasesLocalAndCloud(nowMillis: Long = System.currentTimeMillis()) {
         val expiredEntries = _escrowLedger.value.filter { entry ->
             !entry.disputeFlag &&
-                (entry.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION || entry.status == EscrowStatus.HELD) &&
+                (entry.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION ||
+                    entry.status == EscrowStatus.HELD ||
+                    entry.status == EscrowStatus.DELIVERY_CONFIRMED) &&
                 entry.releaseAfterAt in 1L..nowMillis
         }
+        val releasedEntriesForCloud = mutableListOf<EscrowLedgerEntry>()
         if (expiredEntries.isNotEmpty()) {
             val ordersById = allOrders.value.associateBy { it.orderId }
             val nextLedger = _escrowLedger.value.map { entry ->
                 val isEligible = !entry.disputeFlag &&
-                    (entry.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION || entry.status == EscrowStatus.HELD) &&
+                    (entry.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION ||
+                        entry.status == EscrowStatus.HELD ||
+                        entry.status == EscrowStatus.DELIVERY_CONFIRMED) &&
                     entry.releaseAfterAt in 1L..nowMillis
                 if (isEligible) {
                     val prevMeta = _orderEscrowMetaMap.value[entry.orderId] ?: OrderEscrowMeta()
@@ -13071,14 +13269,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         actorRole = "CRON",
                         actorId = "1hr_auto_release",
                         action = "ESCROW_AUTO_RELEASED_1HR_EXPIRY",
-                        summary = "1-hour inspection timer reached 00:00 — auto-released ₦${entry.grossAmount.toInt()} (${ord?.paymentMethod?.title ?: "Cashless"})."
+                        summary = "1-hour Escrow timer expired — auto-released ₦${entry.grossAmount.toInt()} (${ord?.paymentMethod?.title ?: entry.paymentMode}) to Shoppapp account."
                     )
-                    entry.copy(
+                    val releasedEntry = entry.copy(
                         status = EscrowStatus.RELEASED,
                         cashlessState = CashlessEscrowState.RELEASED,
                         releasedAt = nowMillis,
-                        note = "Auto-released & split-settled after 1-hour post-delivery inspection window expired"
+                        note = "Auto-released & split-settled to Shoppapp account after 1-hour Escrow window expired"
                     )
+                    releasedEntriesForCloud.add(releasedEntry)
+                    releasedEntry
                 } else entry
             }
             _escrowLedger.value = nextLedger
@@ -13091,8 +13291,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             _userWallet.value = updatedWallet
             persistUserWallet(updatedWallet)
+            releasedEntriesForCloud.forEach { rel ->
+                val ord = ordersById[rel.orderId]
+                if (ord != null && ord.status != OrderStatus.CANCELLED) {
+                    val targetSt = if (ord.status == OrderStatus.DELIVERED) OrderStatus.DELIVERED else ord.status
+                    repository.updateOrderStatus(
+                        rel.orderId,
+                        targetSt,
+                        "1-Hour Escrow auto-released & split-settled to Shoppapp account"
+                    )
+                }
+            }
         }
-        if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value && expiredEntries.isNotEmpty()) {
+        if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value && releasedEntriesForCloud.isNotEmpty()) {
+            releasedEntriesForCloud.forEach { rel ->
+                repository.supabaseSync.upsertEscrowEntryToCloud(rel)
+            }
+            repository.supabaseSync.syncWalletStateToCloud(_userWallet.value, null)
             val sbCfg = repository.supabaseSync.getConfig()
             val profile = _storeProfile.value
             paystackGateway.processEscrowRelease(
@@ -13562,7 +13777,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             )
                             com.example.util.ShopNotificationHelper.notifyActiveMerchantPaymentDetails(
                                 context = appCtx,
-                                merchantTitle = "$resolvedConvBank (OPay / Moniepoint)",
+                                merchantTitle = "$resolvedConvBank (OPay / Moniepoint / Bank)",
                                 accountNumber = resolvedConvAcct,
                                 accountName = resolvedConvHolder,
                                 formattedAmount = formattedAmt,
@@ -13574,10 +13789,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             actorRole = "CUSTOMER",
                             actorId = createdOrder.customerId,
                             action = "ADMIN_CONVENTIONAL_TRANSFER_SESSION_CREATED",
-                            summary = "OPay/Moniepoint customer selected Admin Conventional Account ($resolvedConvBank • ${resolvedConvAcct.ifBlank { "Pending Config" }}) for ₦${remainder.toInt()}."
+                            summary = "Customer selected Admin Conventional Account ($resolvedConvBank • ${resolvedConvAcct.ifBlank { "Pending Config" }}) for ₦${remainder.toInt()}."
                         )
                         dispatchSupabasePushNotification(
-                            title = "OPay/Moniepoint Transfer Order (${createdOrder.orderId})",
+                            title = "Conventional Bank Transfer Order (${createdOrder.orderId})",
                             body = "${createdOrder.customerName} placed ${createdOrder.orderId} (₦${remainder.toInt()}) using Admin Conventional Account ($resolvedConvBank). Confirm credit alert to lock 1-Hr Escrow + issue 4-digit OTP.",
                             category = "PAYMENT",
                             referenceId = createdOrder.orderId,
@@ -13586,6 +13801,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                         if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
                             viewModelScope.launch {
+                                val enrichedForSync = enrichOrderWithCreditState(createdOrder)
+                                repository.supabaseSync.syncOrderToCloud(enrichedForSync)
                                 val sbCfg = repository.supabaseSync.getConfig()
                                 val rule = _partnerSubaccountRules.value.find { it.partnerId == createdOrder.partnerId }
                                 val splitPartnerNaira = if (createdOrder.partnerNetPayout > 0.0) createdOrder.partnerNetPayout else 0.0
@@ -13613,7 +13830,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val updatedOrd = allOrders.value.find { it.orderId == createdOrder.orderId }
                             ?: enrichOrderWithCreditState(createdOrder)
                         val statusMsg = if (resolvedConvAcct.isNotBlank()) {
-                            "Copied $resolvedConvAcct ($resolvedConvBank • $resolvedConvHolder). Pay from OPay/Moniepoint to lock 1-Hr Escrow!"
+                            "Copied $resolvedConvAcct ($resolvedConvBank • $resolvedConvHolder). Pay from OPay, Moniepoint or any bank app to lock 1-Hr Escrow!"
                         } else {
                             "Order ${createdOrder.orderId} placed! Ask Admin to configure the Shoppapp Conventional Bank Account or pay via Paystack Card/Portal."
                         }
@@ -13854,15 +14071,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val otpPlain = prevMeta.customerDeliveryOtpPlain.ifBlank { generateRandom4DigitOtp() }
             val otpHash = sha256Hex("$orderId::$otpPlain")
             val nowMs = System.currentTimeMillis()
+            val releaseDeadline = nowMs + ONE_HOUR_INSPECTION_ESCROW_MS
             val cleanRef = reference.ifBlank { ord.paymentReference }
             val note = "Payment Confirmed — Locked in Escrow ($channelLabel) • Ref $cleanRef • 4-Digit Delivery OTP Issued"
 
+            ShopNotificationHelper.clearFailedPaymentCooldown(getApplication(), orderId)
             setOrderCreditState(orderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
             setOrderEscrowMeta(
                 orderId,
                 prevMeta.copy(
                     escrowStatus = EscrowStatus.HELD,
                     escrowAmount = ord.totalAmount,
+                    escrowReleaseAt = releaseDeadline,
                     cashlessState = CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
                     deliveryOtpHash = otpHash,
                     customerDeliveryOtpPlain = otpPlain
@@ -13888,12 +14108,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cashlessState = CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
                 status = EscrowStatus.HELD,
                 heldAt = nowMs,
-                releaseAfterAt = 0L,
+                releaseAfterAt = releaseDeadline,
                 note = note
             )
             val nextLedger = listOf(entry) + _escrowLedger.value.filterNot { it.orderId == orderId }
             _escrowLedger.value = nextLedger
             persistEscrowLedger(nextLedger)
+
+            val updatedWallet = _userWallet.value.copy(
+                lockedEscrowNaira = nextLedger.filter {
+                    it.status == EscrowStatus.HELD || it.status == EscrowStatus.DELIVERY_CONFIRMED
+                }.sumOf { it.grossAmount },
+                updatedAt = nowMs
+            )
+            _userWallet.value = updatedWallet
+            persistUserWallet(updatedWallet)
+            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                repository.supabaseSync.upsertEscrowEntryToCloud(entry)
+                repository.supabaseSync.syncWalletStateToCloud(updatedWallet, null)
+            }
 
             recordEscrowAuditLog(
                 orderId = orderId,
@@ -13926,7 +14159,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun notifyAdminConventionalTransferSent(
         orderId: String,
-        channelUsed: String = "OPay / Moniepoint",
+        channelUsed: String = "OPay / Moniepoint / Bank",
         onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
         val ord = allOrders.value.find { it.orderId == orderId }
@@ -13935,8 +14168,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val profile = _storeProfile.value
-        val targetLabel = profile.extraBankAccountNumber.takeIf { it.isNotBlank() }?.let {
-            "${profile.extraBankName.ifBlank { profile.storeName }} ($it)"
+        val resolvedConvAcct = profile.extraBankAccountNumber.trim()
+            .ifBlank { profile.opayAccountNumber.trim() }
+            .ifBlank { profile.moniepointAccountNumber.trim() }
+        val resolvedConvBank = when {
+            profile.extraBankAccountNumber.isNotBlank() -> profile.extraBankName.ifBlank { "${profile.storeName} Conventional Bank" }
+            profile.opayAccountNumber.isNotBlank() -> "OPay"
+            profile.moniepointAccountNumber.isNotBlank() -> "Moniepoint MFB"
+            else -> profile.extraBankName.ifBlank { "${profile.storeName} Conventional Bank" }
+        }
+        val resolvedConvHolder = when {
+            profile.extraBankAccountNumber.isNotBlank() -> profile.extraBankAccountName.ifBlank { profile.storeName }
+            profile.opayAccountNumber.isNotBlank() -> profile.opayAccountName.ifBlank { profile.storeName }
+            else -> profile.moniepointAccountName.ifBlank { profile.storeName }
+        }
+        val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+        setOrderEscrowMeta(
+            orderId,
+            prevMeta.copy(
+                cashlessPaymentMode = CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT,
+                virtualAccountNumber = resolvedConvAcct.ifBlank { prevMeta.virtualAccountNumber },
+                virtualBankName = resolvedConvBank.ifBlank { prevMeta.virtualBankName },
+                virtualAccountName = resolvedConvHolder.ifBlank { prevMeta.virtualAccountName }
+            )
+        )
+        val targetLabel = resolvedConvAcct.takeIf { it.isNotBlank() }?.let {
+            "$resolvedConvBank ($it)"
         } ?: "${profile.storeName} Conventional Account"
         recordEscrowAuditLog(
             orderId = orderId,
@@ -13955,6 +14212,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
             viewModelScope.launch {
+                val enrichedForSync = enrichOrderWithCreditState(ord)
+                repository.supabaseSync.syncOrderToCloud(enrichedForSync)
                 val sbCfg = repository.supabaseSync.getConfig()
                 paystackGateway.callEscrowEndpoint(
                     supabaseUrl = sbCfg.url,
@@ -13972,7 +14231,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun confirmAdminConventionalTransferIntoEscrow(
         orderId: String,
-        channelLabel: String = "OPay / Moniepoint -> Shoppapp Conventional Bank",
+        channelLabel: String = "OPay / Moniepoint / Bank -> Shoppapp Conventional Bank",
         adminPin: String,
         onResult: (Boolean, String, String) -> Unit = { _, _, _ -> }
     ) {
@@ -14002,16 +14261,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val otpPlain = prevMeta.customerDeliveryOtpPlain.ifBlank { generateRandom4DigitOtp() }
             val otpHash = sha256Hex("$orderId::$otpPlain")
             val nowMs = System.currentTimeMillis()
+            val releaseDeadline = nowMs + ONE_HOUR_INSPECTION_ESCROW_MS
             val cleanRef = ord.paymentReference.ifBlank { "CONV-$orderId" }
             val note = "Admin Verified Conventional Credit ($channelLabel) • Ref $cleanRef • Locked in 1-Hr Escrow & 4-Digit Delivery OTP Issued"
 
+            ShopNotificationHelper.clearFailedPaymentCooldown(getApplication(), orderId)
             setOrderCreditState(orderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
             setOrderEscrowMeta(
                 orderId,
                 prevMeta.copy(
                     escrowStatus = EscrowStatus.HELD,
                     escrowAmount = ord.totalAmount,
+                    escrowReleaseAt = releaseDeadline,
                     cashlessState = CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
+                    cashlessPaymentMode = CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT,
                     deliveryOtpHash = otpHash,
                     customerDeliveryOtpPlain = otpPlain
                 )
@@ -14035,19 +14298,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cashlessState = CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
                 status = EscrowStatus.HELD,
                 heldAt = nowMs,
-                releaseAfterAt = 0L,
+                releaseAfterAt = releaseDeadline,
                 note = note
             )
             val nextLedger = listOf(entry) + _escrowLedger.value.filterNot { it.orderId == orderId }
             _escrowLedger.value = nextLedger
             persistEscrowLedger(nextLedger)
 
+            val (cId, cEmail, cPhone) = resolveOrLinkCheckoutCustomerProfile(
+                name = ord.customerName,
+                phone = ord.customerPhone,
+                email = ord.customerEmail
+            )
+            val curWallet = _userWallet.value
+            val updatedWallet = curWallet.copy(
+                customerId = curWallet.customerId.ifBlank { cId },
+                customerEmail = curWallet.customerEmail.ifBlank { cEmail },
+                customerPhone = curWallet.customerPhone.ifBlank { cPhone },
+                lockedEscrowNaira = nextLedger.filter {
+                    it.status == EscrowStatus.HELD || it.status == EscrowStatus.DELIVERY_CONFIRMED
+                }.sumOf { it.grossAmount },
+                updatedAt = nowMs
+            )
+            _userWallet.value = updatedWallet
+            persistUserWallet(updatedWallet)
+
             recordEscrowAuditLog(
                 orderId = orderId,
                 actorRole = "ADMIN",
                 actorId = "admin",
                 action = "ADMIN_CONVENTIONAL_ESCROW_LOCKED",
-                summary = "PIN-verified Admin confirmation of ₦${ord.totalAmount.toInt()} via $channelLabel (Ref: $cleanRef). Issued SHA-256 hashed Delivery OTP & locked 1-Hr post-delivery Escrow."
+                summary = "PIN-verified Admin confirmation of ₦${ord.totalAmount.toInt()} via $channelLabel (Ref: $cleanRef). Issued SHA-256 hashed Delivery OTP & locked 1-Hr Escrow."
             )
 
             ShopNotificationHelper.notifyPaymentConfirmedReceipt(
@@ -14058,7 +14339,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             dispatchSupabasePushNotification(
                 title = "Transfer Confirmed — 1-Hr Escrow Locked ($orderId)",
-                body = "Your OPay/Moniepoint payment to ${_storeProfile.value.storeName} is verified and locked in Escrow! Your 4-digit Delivery OTP is $otpPlain.",
+                body = "Your bank/OPay/Moniepoint payment to ${_storeProfile.value.storeName} is verified and locked in 1-Hour Escrow! Your 4-digit Delivery OTP is $otpPlain.",
                 category = "PAYMENT",
                 referenceId = orderId,
                 dedupKey = "conv_otp_issued_$orderId",
@@ -14068,6 +14349,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 audience = "CUSTOMER"
             )
             if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                repository.supabaseSync.upsertEscrowEntryToCloud(entry)
+                repository.supabaseSync.syncWalletStateToCloud(updatedWallet, null)
                 val sbCfg = repository.supabaseSync.getConfig()
                 paystackGateway.callEscrowEndpoint(
                     supabaseUrl = sbCfg.url,
@@ -14183,6 +14466,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val nextLedger = listOf(updatedEntry) + _escrowLedger.value.filterNot { it.orderId == orderId }
             _escrowLedger.value = nextLedger
             persistEscrowLedger(nextLedger)
+            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                repository.supabaseSync.upsertEscrowEntryToCloud(updatedEntry)
+            }
+            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                repository.supabaseSync.upsertEscrowEntryToCloud(updatedEntry)
+            }
 
             recordEscrowAuditLog(
                 orderId = orderId,

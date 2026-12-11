@@ -460,7 +460,8 @@ data class Order(
     val disputeFlag: Boolean = false,
     val disputeCategory: String = "",
     val disputeReason: String = "",
-    val disputePhotoUri: String = ""
+    val disputePhotoUri: String = "",
+    val partnerSplits: List<PartnerOrderSplit> = emptyList()
 )
 
 data class SupabaseConfig(

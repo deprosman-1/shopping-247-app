@@ -37,8 +37,54 @@ object ShopNotificationHelper {
     private const val CHANNEL_PROMOS = "promos_channel"
     private const val PREFS_NAME = "depros_admin_settings"
     private const val KEY_CUSTOMER_NOTIFICATIONS = "customer_inbox_notifications_json"
+    private const val KEY_FAIL_NOTIF_PREFIX = "pay_fail_last_notif_ms_"
+    private const val FAILED_PAYMENT_NOTIF_COOLDOWN_MS = 30L * 60L * 1000L
     private const val MAX_STORED_NOTIFICATIONS = 150
     private val lock = Any()
+
+    internal fun shouldThrottleFailedPaymentNotification(
+        context: Context,
+        orderId: String,
+        isNetworkDelay: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val cleanId = orderId.trim()
+        if (cleanId.isBlank()) return false
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastAny = prefs.getLong("${KEY_FAIL_NOTIF_PREFIX}$cleanId", 0L)
+        val lastVariant = prefs.getLong("${KEY_FAIL_NOTIF_PREFIX}${cleanId}_${isNetworkDelay}", 0L)
+        val lastSent = maxOf(lastAny, lastVariant)
+        return lastSent > 0L && (nowMs - lastSent) < FAILED_PAYMENT_NOTIF_COOLDOWN_MS
+    }
+
+    internal fun markFailedPaymentNotificationSent(
+        context: Context,
+        orderId: String,
+        isNetworkDelay: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val cleanId = orderId.trim()
+        if (cleanId.isBlank()) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong("${KEY_FAIL_NOTIF_PREFIX}$cleanId", nowMs)
+            .putLong("${KEY_FAIL_NOTIF_PREFIX}${cleanId}_${isNetworkDelay}", nowMs)
+            .apply()
+    }
+
+    fun clearFailedPaymentCooldown(context: Context, orderId: String) {
+        val cleanId = orderId.trim()
+        if (cleanId.isBlank()) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove("${KEY_FAIL_NOTIF_PREFIX}$cleanId")
+            .remove("${KEY_FAIL_NOTIF_PREFIX}${cleanId}_true")
+            .remove("${KEY_FAIL_NOTIF_PREFIX}${cleanId}_false")
+            .apply()
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(("pay_fail_$cleanId").hashCode())
+        }
+    }
 
     private val _customerNotifications = MutableStateFlow<List<CustomerNotificationItem>>(emptyList())
     val customerNotifications: StateFlow<List<CustomerNotificationItem>> = _customerNotifications.asStateFlow()
@@ -265,6 +311,20 @@ object ShopNotificationHelper {
         newStatus: OrderStatus,
         note: String = ""
     ) {
+        val looksLikePaystackFailOrDelay = newStatus == OrderStatus.PENDING_VERIFICATION && (
+            note.contains("failed", ignoreCase = true) ||
+                note.contains("declined", ignoreCase = true) ||
+                note.contains("abandoned", ignoreCase = true) ||
+                note.contains("network delay", ignoreCase = true) ||
+                note.contains("paystack", ignoreCase = true)
+            )
+        if (looksLikePaystackFailOrDelay) {
+            val nowMs = System.currentTimeMillis()
+            if (shouldThrottleFailedPaymentNotification(context, orderId, isNetworkDelay = false, nowMs = nowMs)) {
+                return
+            }
+            markFailedPaymentNotificationSent(context, orderId, isNetworkDelay = false, nowMs = nowMs)
+        }
         val (title, body) = when (newStatus) {
             OrderStatus.CONFIRMED, OrderStatus.VERIFIED ->
                 "Payment Confirmed ($orderId)" to (note.ifBlank { "Your payment was confirmed and your order is now processing." })
@@ -287,7 +347,15 @@ object ShopNotificationHelper {
         )
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
-        postNotification(context, CHANNEL_ORDERS, orderId.hashCode(), title, body)
+        postNotification(
+            context = context,
+            channelId = CHANNEL_ORDERS,
+            notificationId = orderId.hashCode(),
+            title = title,
+            body = body,
+            priority = if (newStatus == OrderStatus.PENDING_VERIFICATION) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_HIGH,
+            onlyAlertOnce = newStatus == OrderStatus.PENDING_VERIFICATION
+        )
     }
 
     fun notifyPickupStationMilestone(
@@ -308,7 +376,7 @@ object ShopNotificationHelper {
             "$stageLabel • $batchOrderId"
         }
         val paymentSuffix = if (paystackOneTimeAccount.isNotBlank()) {
-            " Present Package ID $batchOrderId at station & pay $amountText via Paystack One-Time Acct: $paystackOneTimeAccount ($paystackBankName). Agent confirms & locks 24h Escrow before handover."
+            " Present Package ID $batchOrderId at station & pay $amountText via Paystack One-Time Acct: $paystackOneTimeAccount ($paystackBankName). Agent confirms & locks 1-Hour Escrow before handover."
         } else {
             ""
         }
@@ -345,7 +413,7 @@ object ShopNotificationHelper {
             " Your Paystack One-Time Account for exact payment ($amountText) is being delivered to your inbox."
         }
         val title = "Order Confirmed ($orderId)"
-        val body = "$deliveryMode order $orderId confirmed!$acctPart Rider / station agent confirms payment on arrival, and funds remain protected in 24-hour Escrow."
+        val body = "$deliveryMode order $orderId confirmed!$acctPart Rider / station agent confirms payment on arrival, and funds remain protected in 1-Hour Escrow."
         recordCustomerNotification(
             context = context,
             dedupKey = "pod_order_confirmed_${orderId}_${paystackOneTimeAccount}",
@@ -824,8 +892,9 @@ object ShopNotificationHelper {
         portalTitle: String,
         amountText: String
     ) {
+        clearFailedPaymentCooldown(context, orderId)
         val fullTitle = "ORDER & PAYMENT CONFIRMED ($orderId)"
-        val fullBody = "Shoppapp account credited $amountText via $portalTitle (24h Escrow active). Your ORDER & PAYMENT CONFIRMATION RECEIPT is ready!"
+        val fullBody = "Shoppapp account credited $amountText via $portalTitle (1-Hour Escrow active). Your ORDER & PAYMENT CONFIRMATION RECEIPT is ready!"
         recordCustomerNotification(
             context = context,
             dedupKey = "pay_ok_$orderId",
@@ -852,6 +921,11 @@ object ShopNotificationHelper {
         amountText: String,
         isNetworkDelay: Boolean = false
     ) {
+        val nowMs = System.currentTimeMillis()
+        if (shouldThrottleFailedPaymentNotification(context, orderId, isNetworkDelay = isNetworkDelay, nowMs = nowMs)) {
+            return
+        }
+        markFailedPaymentNotificationSent(context, orderId, isNetworkDelay = isNetworkDelay, nowMs = nowMs)
         val title = if (isNetworkDelay) {
             "PAYMENT PENDING NETWORK CURE ($orderId)"
         } else {
@@ -877,7 +951,9 @@ object ShopNotificationHelper {
             channelId = CHANNEL_ORDERS,
             notificationId = ("pay_fail_$orderId").hashCode(),
             title = title,
-            body = body
+            body = body,
+            priority = NotificationCompat.PRIORITY_DEFAULT,
+            onlyAlertOnce = true
         )
     }
 
@@ -1017,7 +1093,9 @@ object ShopNotificationHelper {
         channelId: String,
         notificationId: Int,
         title: String,
-        body: String
+        body: String,
+        priority: Int = NotificationCompat.PRIORITY_HIGH,
+        onlyAlertOnce: Boolean = false
     ) {
         try {
             val builder = NotificationCompat.Builder(context, channelId)
@@ -1025,7 +1103,8 @@ object ShopNotificationHelper {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setPriority(priority)
+                .setOnlyAlertOnce(onlyAlertOnce)
                 .setContentIntent(launchAppPendingIntent(context))
                 .setAutoCancel(true)
 

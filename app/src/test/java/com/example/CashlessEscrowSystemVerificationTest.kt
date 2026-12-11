@@ -33,6 +33,7 @@ import com.example.ui.components.DoorstepCashlessPaymentSheet
 import com.example.ui.components.OneHourInspectionCountdownCard
 import com.example.ui.components.RiderOtpHandoverModal
 import com.example.ui.theme.MyApplicationTheme
+import com.example.util.ShopNotificationHelper
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -590,5 +591,110 @@ class CashlessEscrowSystemVerificationTest {
         assertEquals(2, payouts.size)
         assertTrue(payouts.any { it.recipientType == "ADMIN" && it.amountNaira == 9_000.0 })
         assertTrue(payouts.any { it.recipientType == "PARTNER" && it.amountNaira == 51_000.0 })
+    }
+
+    @Test
+    fun `conventional bank transfer and admin confirm orders lock in escrow and release to Shoppapp after 1 hour`() = runBlocking {
+        val currentProfile = viewModel.storeProfile.value
+        viewModel.updateStoreProfile(
+            currentProfile.copy(
+                extraBankName = "GTBank",
+                extraBankAccountNumber = "0123456789",
+                extraBankAccountName = "Shoppapp Enterprises",
+                moniepointAccountNumber = "8881112223"
+            ),
+            syncToCloud = false
+        )
+        val prod = seedPartnerProduct(id = "prod-gtb-conv-1", price = 40_000.0)
+        viewModel.addToCart(prod, "Shoppapp", "Standard", ProductColor("Black", "#000000"))
+        pumpLooper()
+
+        // Order starts in ONLINE_ONE_TIME_ACCOUNT, then customer pays Admin account via Moniepoint/Conventional Bank
+        var placedOrder: Order? = null
+        viewModel.startCashlessPaystackOrder(
+            customerName = "Chinedu Okafor",
+            customerEmail = "chinedu@shoppapp.ng",
+            customerPhone = "08077778888",
+            deliveryAddress = "52 Admiralty Way, Lekki Phase 1, Lagos",
+            deliveryZoneLabel = "Lagos",
+            cashlessMode = CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT,
+            deliveryConditionTitle = "Standard",
+            deliveryFeeAmount = 0.0
+        ) { _, ord, _, _ ->
+            placedOrder = ord
+        }
+        pumpLooper(12)
+        assertNotNull(placedOrder)
+        val orderId = placedOrder!!.orderId
+
+        var alertedOk = false
+        viewModel.notifyAdminConventionalTransferSent(orderId, "Moniepoint / GTBank") { ok, _ ->
+            alertedOk = ok
+        }
+        pumpLooper(6)
+        assertTrue(alertedOk)
+        val switchedOrder = viewModel.allOrders.value.first { it.orderId == orderId }
+        assertEquals(CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT, switchedOrder.cashlessPaymentMode)
+
+        // Admin confirms from Orders Tab (CONFIRMED -> DELIVERED) without bypassing Escrow
+        viewModel.updateOrderStatus(orderId, OrderStatus.CONFIRMED, "Verified GTBank credit alert")
+        pumpLooper(12)
+        val afterConfirm = viewModel.allOrders.value.first { it.orderId == orderId }
+        assertEquals(EscrowStatus.HELD, afterConfirm.escrowStatus)
+        assertEquals(CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY, afterConfirm.cashlessState)
+        assertEquals(4, afterConfirm.customerDeliveryOtpPlain.length)
+        assertTrue(viewModel.escrowLedger.value.any { it.orderId == orderId && it.status == EscrowStatus.HELD })
+
+        // Marking DELIVERED activates 1-Hour Escrow timer
+        viewModel.updateOrderStatus(orderId, OrderStatus.DELIVERED, "Handed over at Lekki")
+        pumpLooper(12)
+        val afterDeliver = viewModel.allOrders.value.first { it.orderId == orderId }
+        assertEquals(EscrowStatus.DELIVERY_CONFIRMED, afterDeliver.escrowStatus)
+        assertEquals(CashlessEscrowState.IN_ESCROW_1HR_INSPECTION, afterDeliver.cashlessState)
+        assertTrue(afterDeliver.escrowExpiresAtMs >= afterDeliver.deliveredAtMs + MainViewModel.ONE_HOUR_INSPECTION_ESCROW_MS - 1_000L)
+
+        // Auto-release after 1 hour settles to Shoppapp account
+        viewModel.processExpiredEscrowReleasesLocalAndCloud(nowMillis = afterDeliver.escrowExpiresAtMs + 1_000L)
+        pumpLooper(12)
+        val afterRelease = viewModel.allOrders.value.first { it.orderId == orderId }
+        assertEquals(EscrowStatus.RELEASED, afterRelease.escrowStatus)
+        assertEquals(CashlessEscrowState.RELEASED, afterRelease.cashlessState)
+    }
+
+    @Test
+    fun `repeated failed Paystack alerts are rate-limited and do not flood customer notifications`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val orderId = "ORD-FAIL-THROTTLE-1"
+        ShopNotificationHelper.clearFailedPaymentCooldown(ctx, orderId)
+        val beforeCount = ShopNotificationHelper.customerNotifications.value.count { it.referenceId == orderId }
+
+        repeat(5) {
+            ShopNotificationHelper.notifyPaymentFailedUncredited(
+                context = ctx,
+                orderId = orderId,
+                portalTitle = "Paystack (card)",
+                amountText = "₦25,000",
+                isNetworkDelay = false
+            )
+        }
+        ShopNotificationHelper.notifyOrderStatusChange(
+            context = ctx,
+            orderId = orderId,
+            newStatus = OrderStatus.PENDING_VERIFICATION,
+            note = "ORDER & PAYMENT FAILED — Paystack attempt failed (card)"
+        )
+
+        val duringCooldownCount = ShopNotificationHelper.customerNotifications.value.count { it.referenceId == orderId }
+        assertEquals(beforeCount + 1, duringCooldownCount)
+        assertTrue(ShopNotificationHelper.shouldThrottleFailedPaymentNotification(ctx, orderId))
+
+        // Confirming payment clears the cooldown
+        ShopNotificationHelper.notifyPaymentConfirmedReceipt(
+            context = ctx,
+            orderId = orderId,
+            portalTitle = "OPay -> Admin Bank",
+            amountText = "₦25,000"
+        )
+        assertFalse(ShopNotificationHelper.shouldThrottleFailedPaymentNotification(ctx, orderId))
     }
 }

@@ -362,14 +362,21 @@ Deno.serve(async (req: Request) => {
         }
       } else if ((txStatus === "failed" || txStatus === "reversed") && orderId && purpose !== "PARTNER_HOSTING_FEE") {
         const failNote = `ORDER & PAYMENT FAILED — Paystack attempt ${txStatus} (${channel}) • Ref ${reference}. Please retry or use another gateway.`;
-        await supabase
+        const { data: existingFailRow } = await supabase
           .from("orders")
-          .update({
-            payment_status: "failed",
-            payment_reference: reference,
-            verification_note: failNote,
-          })
-          .eq("order_id", orderId);
+          .select("payment_status, payment_reference")
+          .eq("order_id", orderId)
+          .maybeSingle();
+        if (existingFailRow?.payment_status !== "failed" || existingFailRow?.payment_reference !== reference) {
+          await supabase
+            .from("orders")
+            .update({
+              payment_status: "failed",
+              payment_reference: reference,
+              verification_note: failNote,
+            })
+            .eq("order_id", orderId);
+        }
       }
     }
 

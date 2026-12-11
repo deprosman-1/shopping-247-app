@@ -1492,21 +1492,24 @@ private fun PaymentConfirmedStatusStep(
                         onNotifyAdminPaid = {
                             viewModel.notifyAdminConventionalTransferSent(
                                 orderId = order.orderId,
-                                channelUsed = "OPay / Moniepoint"
+                                channelUsed = "OPay / Moniepoint / Bank"
                             ) { _, msg ->
                                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                             }
                         },
                         onCheckEscrowStatus = {
-                            val latest = viewModel.allOrders.value.firstOrNull { it.orderId == order.orderId }
-                            val msg = if (latest?.isCreditAlertConfirmed == true ||
-                                latest?.cashlessState != CashlessEscrowState.UNPAID
-                            ) {
-                                "Escrow locked! 4-digit Delivery OTP issued."
-                            } else {
-                                "Awaiting Admin confirmation of your bank alert for ${order.orderId}."
+                            viewModel.syncCashlessEscrowDashboardFromCloud { _, _ -> }
+                            viewModel.refreshSingleOrderTracking(order.orderId) { _, _ ->
+                                val latest = viewModel.allOrders.value.firstOrNull { it.orderId == order.orderId }
+                                val msg = if (latest?.isCreditAlertConfirmed == true ||
+                                    (latest != null && latest.cashlessState != CashlessEscrowState.UNPAID)
+                                ) {
+                                    "Escrow locked! 4-digit Delivery OTP issued."
+                                } else {
+                                    "Awaiting Admin confirmation of your bank alert for ${order.orderId}."
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                             }
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                         }
                     )
                     Spacer(modifier = Modifier.height(12.dp))
@@ -1531,6 +1534,14 @@ private fun PaymentConfirmedStatusStep(
                             adminOpayName = storeProfile.opayAccountName.ifBlank { storeProfile.storeName },
                             adminMoniepointNumber = storeProfile.moniepointAccountNumber,
                             adminMoniepointName = storeProfile.moniepointAccountName.ifBlank { storeProfile.storeName },
+                            onNotifyConventionalTransferSent = { ch ->
+                                viewModel.notifyAdminConventionalTransferSent(
+                                    orderId = order.orderId,
+                                    channelUsed = ch
+                                ) { _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
                             onCheckStatus = {
                                 if (order.paymentReference.isNotBlank()) {
                                     viewModel.verifyPaystackPayment(order.paymentReference, order.orderId) { _, msg ->
@@ -3285,6 +3296,16 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         adminOpayName = effectiveOpayName,
                         adminMoniepointNumber = storeProfile.moniepointAccountNumber,
                         adminMoniepointName = storeProfile.moniepointAccountName.ifBlank { storeProfile.storeName },
+                        onNotifyConventionalTransferSent = activePendingOrder?.let { pending ->
+                            { ch ->
+                                viewModel.notifyAdminConventionalTransferSent(
+                                    orderId = pending.orderId,
+                                    channelUsed = ch
+                                ) { _, msg ->
+                                    Toast.makeText(paystackContext, msg, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
                         onCheckStatus = {
                             if (oneTime.reference.isNotBlank()) {
                                 viewModel.verifyPaystackPayment(oneTime.reference, activePendingOrder?.orderId) { _, msg ->
@@ -3300,8 +3321,8 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         Spacer(modifier = Modifier.height(8.dp))
 
         PaymentOptionCard(
-            title = "OPay / Moniepoint → Admin Conventional Account (${storeProfile.storeName})",
-            subtitle = "Use when OPay or Moniepoint merchants do not accept Paystack-Titan • Held in 1-Hour Escrow after Delivery",
+            title = "OPay, Moniepoint & Any Bank → Admin Escrow (${storeProfile.storeName})",
+            subtitle = "Use OPay, Moniepoint or any conventional bank • Locked in Escrow & released to Shoppapp after 1 hour",
             brandColor = AccentGold,
             icon = Icons.Default.AccountBalance,
             isSelected = selectedCashlessMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT,
@@ -3310,7 +3331,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Pay directly into ${storeProfile.storeName}'s Admin Conventional Bank Account from OPay or Moniepoint (or any POS merchant). Verified payments lock under the exact same 4-digit Delivery OTP & 1-Hour Post-Delivery Escrow before release.",
+                    text = "Pay directly into ${storeProfile.storeName}'s Admin Conventional Bank Account from OPay, Moniepoint, POS, or any Nigerian bank app. Verified payments lock under the exact same 4-digit Delivery OTP & 1-Hour Escrow before release to Shoppapp.",
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -3330,7 +3351,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         {
                             viewModel.notifyAdminConventionalTransferSent(
                                 orderId = pending.orderId,
-                                channelUsed = "OPay / Moniepoint"
+                                channelUsed = "OPay / Moniepoint / Bank"
                             ) { _, msg ->
                                 Toast.makeText(paystackContext, msg, Toast.LENGTH_LONG).show()
                             }

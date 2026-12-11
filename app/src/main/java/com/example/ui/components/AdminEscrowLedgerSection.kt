@@ -143,7 +143,12 @@ fun AdminEscrowLedgerSection(
         orders.filter {
             it.cashlessState != CashlessEscrowState.UNPAID ||
                 it.escrowStatus != EscrowStatus.NONE ||
-                it.cashlessPaymentMode == com.example.data.model.CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT
+                it.cashlessPaymentMode == com.example.data.model.CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
+                it.paymentMethod == com.example.data.model.PaymentMethod.OPAY ||
+                it.paymentMethod == com.example.data.model.PaymentMethod.MONIEPOINT ||
+                it.paymentMethod == com.example.data.model.PaymentMethod.PALMPAY ||
+                it.paymentMethod == com.example.data.model.PaymentMethod.POS_TRANSFER ||
+                it.paymentReference.startsWith("CONV-", ignoreCase = true)
         }.forEach { ord ->
             val existing = byOrderId[ord.orderId]
             val amt = ord.escrowAmount.takeIf { it > 0.0 } ?: ord.totalAmount
