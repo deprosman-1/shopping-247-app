@@ -280,7 +280,7 @@ Deno.serve(async (req: Request) => {
       // 3. Authoritative Expected Kobo Verification
       const { data: existingOrder } = await supabase
         .from("orders")
-        .select("customer_id, customer_name, customer_phone, customer_email, total_amount, partner_id, partner_name, status_updates_json")
+        .select("customer_id, customer_name, customer_phone, customer_email, total_amount, partner_id, partner_name, partner_splits_json, status_updates_json")
         .eq("order_id", orderId)
         .maybeSingle();
 
@@ -290,19 +290,28 @@ Deno.serve(async (req: Request) => {
         : 0;
       const expectedKobo = expectedKoboFromEscrow > 0 ? expectedKoboFromEscrow : expectedKoboFromOrder;
 
-      if (expectedKobo > 0 && amountKobo < expectedKobo) {
+      // Enforce exact payable amount: decline BOTH underpayment (<) and overpayment (>)
+      if (expectedKobo > 0 && amountKobo !== expectedKobo) {
+        const isUnder = amountKobo < expectedKobo;
+        const mismatchReason = isUnder ? "underpayment" : "overpayment";
+        const declineNote = `Declined (${mismatchReason}): paid ₦${(amountKobo / 100).toLocaleString("en-NG")} does not match exact stated payable ₦${(expectedKobo / 100).toLocaleString("en-NG")}.`;
+        await supabase.from("orders").update({
+          payment_status: "failed",
+          cashless_state: "unpaid",
+          verification_note: declineNote,
+        }).eq("order_id", orderId);
         await supabase.from("audit_logs").insert({
-          id: `AUD-SHORTPAY-${Date.now()}`,
+          id: `AUD-MISMATCH-${Date.now()}`,
           order_id: orderId,
           actor_role: "PAYSTACK_WEBHOOK",
           actor_id: "paystack",
-          action: "REJECTED_UNDERPAYMENT",
-          details_json: { reference, paid_kobo: amountKobo, expected_kobo: expectedKobo },
+          action: isUnder ? "REJECTED_UNDERPAYMENT" : "REJECTED_OVERPAYMENT",
+          details_json: { reference, paid_kobo: amountKobo, expected_kobo: expectedKobo, reason: mismatchReason },
         });
         return new Response(
           JSON.stringify({
             received: true,
-            rejected: "underpayment",
+            rejected: mismatchReason,
             paid_kobo: amountKobo,
             expected_kobo: expectedKobo,
           }),
@@ -317,13 +326,28 @@ Deno.serve(async (req: Request) => {
       const partnerId = String(existingEscrow?.partner_id ?? data?.metadata?.partner_id ?? existingOrder?.partner_id ?? "").trim();
       const partnerName = String(existingEscrow?.partner_name ?? data?.metadata?.partner_name ?? existingOrder?.partner_name ?? "").trim();
       const subaccountCode = String(existingEscrow?.subaccount_code ?? data?.metadata?.subaccount_code ?? "").trim();
-      const partnerSplitKobo = Math.max(
+      const partnerSplitsJson = String(
+        existingEscrow?.partner_splits_json ??
+        data?.metadata?.partner_splits_json ??
+        existingOrder?.partner_splits_json ??
+        "[]",
+      ).trim() || "[]";
+      let partnerSplitKobo = Math.max(
         0,
         Math.min(
           amountKobo,
           Math.round(Number(existingEscrow?.partner_split_kobo ?? data?.metadata?.partner_split_kobo ?? 0)),
         ),
       );
+      if (partnerSplitKobo === 0 && partnerSplitsJson.startsWith("[")) {
+        try {
+          const arr = JSON.parse(partnerSplitsJson) as Array<Record<string, unknown>>;
+          const summed = arr.reduce((acc, s) => acc + Math.round(Number(s?.partner_net_amount ?? s?.partnerNetAmount ?? 0) * 100), 0);
+          if (summed > 0) partnerSplitKobo = Math.max(0, Math.min(amountKobo, summed));
+        } catch {
+          // ignore parse failure
+        }
+      }
       const adminSplitKobo = Math.max(0, amountKobo - partnerSplitKobo);
 
       const customerId = String(existingEscrow?.customer_id ?? existingOrder?.customer_id ?? data?.metadata?.customer_id ?? "guest").trim();
@@ -372,6 +396,7 @@ Deno.serve(async (req: Request) => {
           amount_kobo: amountKobo,
           admin_split_kobo: adminSplitKobo,
           partner_split_kobo: partnerSplitKobo,
+          partner_splits_json: partnerSplitsJson,
           currency: "NGN",
           escrow_status: "in_escrow_awaiting_delivery",
           delivery_otp_hash: deliveryOtpHash,
@@ -394,6 +419,7 @@ Deno.serve(async (req: Request) => {
           gross_amount: amountNaira,
           platform_fee_amount: adminSplitKobo / 100,
           vendor_payout_amount: partnerSplitKobo / 100,
+          partner_splits_json: partnerSplitsJson,
           payment_reference: reference,
           status: "HELD",
           held_at: nowMs,

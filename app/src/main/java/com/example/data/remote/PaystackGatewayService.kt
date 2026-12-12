@@ -54,7 +54,9 @@ data class PaystackVerifyResult(
     val channel: String = "",
     val message: String = "",
     val customerEmail: String = "",
-    val authorizationToken: PaystackAuthorizationToken? = null
+    val authorizationToken: PaystackAuthorizationToken? = null,
+    val isNetworkError: Boolean = false,
+    val isInconclusive: Boolean = false
 )
 
 data class EscrowActionResult(
@@ -692,6 +694,9 @@ class PaystackGatewayService {
         // 1. Poll live Paystack Verify Edge Function + Webhook Ledger (Transfer/USSD/OPay are async and can briefly stay 'pending' or 'ongoing')
         var lastObservedStatus = ""
         var lastObservedChannel = "paystack"
+        var lastObservedAmountNaira = 0.0
+        var anyHttpResponse = false
+        var hadNetworkException = false
         val maxAttempts = 3
         for (attempt in 1..maxAttempts) {
             try {
@@ -707,6 +712,7 @@ class PaystackGatewayService {
                         .build()
 
                     client.newCall(req).execute().use { resp ->
+                        anyHttpResponse = true
                         val raw = resp.body?.string().orEmpty()
                         if (resp.isSuccessful && raw.isNotBlank()) {
                             val json = JSONObject(raw)
@@ -714,6 +720,9 @@ class PaystackGatewayService {
                             val status = dataObj.optString("status", "").lowercase()
                             val amountKobo = dataObj.optDouble("amount", 0.0)
                             val channel = dataObj.optString("channel", "paystack")
+                            if (amountKobo > 0.0) {
+                                lastObservedAmountNaira = amountKobo / 100.0
+                            }
                             if (status == "success") {
                                 val authObj = dataObj.optJSONObject("authorization")
                                 val custEmail = dataObj.optJSONObject("customer")?.optString("email", "").orEmpty()
@@ -752,6 +761,7 @@ class PaystackGatewayService {
                     }
                 }
             } catch (_: Exception) {
+                hadNetworkException = true
             }
 
             // 2. Fallback check against paystack_transactions table updated by paystack-webhook
@@ -771,6 +781,7 @@ class PaystackGatewayService {
                         .get()
                         .build()
                     client.newCall(req).execute().use { resp ->
+                        anyHttpResponse = true
                         if (resp.isSuccessful) {
                             val arr = JSONArray(resp.body?.string().orEmpty().ifBlank { "[]" })
                             if (arr.length() > 0) {
@@ -778,6 +789,7 @@ class PaystackGatewayService {
                                 val st = row.optString("status").lowercase()
                                 val amt = row.optDouble("amount_naira", 0.0)
                                 val ch = row.optString("channel", "paystack")
+                                if (amt > 0.0) lastObservedAmountNaira = amt
                                 if (st == "success") {
                                     return@withContext PaystackVerifyResult(
                                         success = true,
@@ -788,11 +800,16 @@ class PaystackGatewayService {
                                         message = "Verified via Paystack Webhook Ledger ($ch)."
                                     )
                                 }
+                                if (st.isNotBlank() && lastObservedStatus.isBlank()) {
+                                    lastObservedStatus = st
+                                    lastObservedChannel = ch
+                                }
                             }
                         }
                     }
                 }
             } catch (_: Exception) {
+                hadNetworkException = true
             }
 
             val shouldRetry = lastObservedStatus in setOf("pending", "ongoing", "processing", "queued", "")
@@ -803,13 +820,29 @@ class PaystackGatewayService {
             }
         }
 
+        if (!anyHttpResponse && hadNetworkException) {
+            return@withContext PaystackVerifyResult(
+                success = false,
+                status = "network_error",
+                amountNaira = lastObservedAmountNaira,
+                reference = cleanRef,
+                channel = lastObservedChannel,
+                isNetworkError = true,
+                isInconclusive = false,
+                message = "Network disrupted Paystack payment verification ($cleanRef). Check internet and tap Verify Payment again."
+            )
+        }
+
+        val isPendingInconclusive = lastObservedStatus in setOf("pending", "ongoing", "processing", "queued", "")
         val hintMessage = when (lastObservedStatus) {
             "ongoing", "pending", "processing", "queued" ->
-                "Paystack is awaiting Bank Transfer / USSD / OPay confirmation ($cleanRef, status: $lastObservedStatus). Re-open Portal and tap Confirm/Sent inside Paystack, or tap Verify Payment again shortly."
+                "Paystack has not finalized your Bank Transfer / USSD / OPay confirmation yet ($cleanRef, status: $lastObservedStatus). Re-open Portal or tap Verify Payment shortly."
             "abandoned" ->
-                "Payment inside Paystack was not completed yet ($cleanRef, status: abandoned). Tap Re-Open Portal, select Card, OPay (under Bank), Transfer, or USSD, complete confirmation inside Paystack, then verify."
+                "Payment inside Paystack was cancelled or abandoned before completion ($cleanRef, status: abandoned)."
+            "failed", "reversed", "declined" ->
+                "Paystack reported a failed/declined transaction ($cleanRef, status: $lastObservedStatus)."
             "" ->
-                "Payment not yet confirmed credited on Paystack ($cleanRef). Complete checkout inside Paystack then tap Verify Payment."
+                "Payment confirmation is still inconclusive on Paystack ($cleanRef). Complete checkout inside Paystack then tap Verify Payment."
             else ->
                 "Paystack reports status '$lastObservedStatus' for $cleanRef ($lastObservedChannel)."
         }
@@ -817,9 +850,12 @@ class PaystackGatewayService {
         PaystackVerifyResult(
             success = false,
             status = lastObservedStatus.ifBlank { "pending" },
+            amountNaira = lastObservedAmountNaira,
             reference = cleanRef,
             channel = lastObservedChannel,
-            message = hintMessage
+            message = hintMessage,
+            isNetworkError = false,
+            isInconclusive = isPendingInconclusive
         )
     }
 
@@ -982,7 +1018,8 @@ class PaystackGatewayService {
                     status = st.ifBlank { "pending" },
                     reference = retRef,
                     channel = "card",
-                    message = json.optString("message").ifBlank { "Saved card charge was not completed (status: ${st.ifBlank { "pending" }})." }
+                    message = json.optString("message").ifBlank { "Saved card charge was not completed (status: ${st.ifBlank { "pending" }})." },
+                    isInconclusive = st in setOf("pending", "ongoing", "processing", "queued", "")
                 )
             }
         } catch (e: Exception) {
@@ -991,7 +1028,8 @@ class PaystackGatewayService {
                 status = "network_error",
                 reference = reference,
                 channel = "card",
-                message = e.message ?: "Network error during 1-click card charge."
+                message = e.message ?: "Network error during 1-click card charge.",
+                isNetworkError = true
             )
         }
     }
@@ -1071,6 +1109,7 @@ class PaystackGatewayService {
         partnerName: String = "",
         subaccountCode: String = "",
         partnerSplitNaira: Double = 0.0,
+        partnerSplits: List<com.example.data.model.PartnerOrderSplit> = emptyList(),
         referenceOverride: String = "",
         callbackUrl: String = "depros://paystack-callback"
     ): PaystackOneTimeAccountResult = withContext(Dispatchers.IO) {
@@ -1100,6 +1139,7 @@ class PaystackGatewayService {
             return@withContext PaystackOneTimeAccountResult(false, reference = ref, message = "Endpoint must use HTTPS.")
         }
 
+        val partnerSplitsJsonStr = com.example.data.model.PartnerOrderSplit.listToJsonString(partnerSplits)
         val payload = JSONObject().apply {
             put("order_id", orderId)
             put("customer_id", customerId)
@@ -1114,6 +1154,10 @@ class PaystackGatewayService {
             put("partner_name", partnerName)
             put("subaccount_code", subaccountCode)
             put("partner_split_kobo", partnerSplitKobo)
+            if (partnerSplitsJsonStr.isNotBlank()) {
+                put("partner_splits_json", partnerSplitsJsonStr)
+                put("partner_splits", JSONArray(partnerSplitsJsonStr))
+            }
             put("reference", ref)
             put("callback_url", sanitizeAndroidCallbackUrl(callbackUrl))
         }

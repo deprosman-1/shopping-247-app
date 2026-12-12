@@ -181,6 +181,7 @@ fun AuthScreen(
         CustomerAccountDestination.RATINGS_AND_REVIEWS -> "RATINGS AND REVIEWS"
         CustomerAccountDestination.VOUCHERS -> "VOUCHERS"
         CustomerAccountDestination.PARTNERSHIP -> "PARTNERSHIP"
+        CustomerAccountDestination.PARTNER_ESCROW_DASHBOARD -> "PARTNER ESCROW DASHBOARD"
         CustomerAccountDestination.FOLLOW_STORE -> "FOLLOW SHOPPAPP"
     }
 
@@ -524,6 +525,23 @@ fun AuthScreen(
                             accentColor = AccentGold,
                             onClick = { viewModel.selectCustomerAccountDestination(CustomerAccountDestination.PARTNERSHIP) },
                             testTag = "account_menu_partnership"
+                        )
+
+                        val mouActivationState by viewModel.partnerMouActivationState.collectAsState()
+                        CustomerAccountMenuItem(
+                            title = "PARTNER ESCROW DASHBOARD",
+                            subtitle = if (mouActivationState.isActive) {
+                                "${mouActivationState.matchedPartner?.businessName ?: "Partner"} • Sales, Locked Escrow & Payouts"
+                            } else {
+                                "Inactive • Complete & sign Partnership MOU to activate"
+                            },
+                            icon = if (mouActivationState.isActive) Icons.Default.Storefront else Icons.Default.Lock,
+                            accentColor = if (mouActivationState.isActive) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                            onClick = { viewModel.selectCustomerAccountDestination(CustomerAccountDestination.PARTNER_ESCROW_DASHBOARD) },
+                            testTag = "account_menu_partner_escrow_dashboard",
+                            statusBadgeText = if (mouActivationState.isActive) "ACTIVE" else "INACTIVE",
+                            statusBadgeColor = if (mouActivationState.isActive) SuccessGreen else AccentGold,
+                            isInactive = !mouActivationState.isActive
                         )
 
                         CustomerAccountMenuItem(
@@ -1041,6 +1059,7 @@ fun AuthScreen(
                     CustomerAccountDestination.RATINGS_AND_REVIEWS -> DeliveredRatingsAndReviewsPage(viewModel = viewModel)
                     CustomerAccountDestination.VOUCHERS -> CustomerVouchersPage(viewModel = viewModel)
                     CustomerAccountDestination.PARTNERSHIP -> CustomerPartnershipPage(viewModel = viewModel)
+                    CustomerAccountDestination.PARTNER_ESCROW_DASHBOARD -> PartnerEscrowDashboardPage(viewModel = viewModel)
                     CustomerAccountDestination.FOLLOW_STORE -> FollowStorePage(viewModel = viewModel, onShowQr = { showQrDialog = true })
                 }
             }
@@ -1156,13 +1175,25 @@ private fun CustomerAccountMenuItem(
     accentColor: Color,
     onClick: () -> Unit,
     testTag: String,
-    badgeCount: Int = 0
+    badgeCount: Int = 0,
+    statusBadgeText: String? = null,
+    statusBadgeColor: Color = SuccessGreen,
+    isInactive: Boolean = false
 ) {
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f)),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isInactive) {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            }
+        ),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isInactive) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f) else accentColor.copy(alpha = 0.4f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag)
@@ -1178,7 +1209,7 @@ private fun CustomerAccountMenuItem(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(accentColor.copy(alpha = 0.16f))
+                    .background(accentColor.copy(alpha = if (isInactive) 0.10f else 0.16f))
             ) {
                 Icon(icon, contentDescription = title, tint = accentColor, modifier = Modifier.size(21.dp))
             }
@@ -1188,7 +1219,7 @@ private fun CustomerAccountMenuItem(
                     text = title,
                     fontWeight = FontWeight.Black,
                     fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = if (isInactive) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = subtitle,
@@ -1196,6 +1227,21 @@ private fun CustomerAccountMenuItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
+            }
+            if (!statusBadgeText.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = statusBadgeColor.copy(alpha = 0.18f),
+                    modifier = Modifier.padding(end = 6.dp)
+                ) {
+                    Text(
+                        text = statusBadgeText,
+                        color = statusBadgeColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
             if (badgeCount > 0) {
                 Surface(

@@ -73,7 +73,9 @@ data class AdminRealTimeEscrowMetrics(
     val adminNetSplitEarnedNaira: Double,
     val partnerSplitsDisbursedNaira: Double,
     val activeDisputesNaira: Double,
-    val disputesCount: Int
+    val disputesCount: Int,
+    val balanceLeftInEscrowNaira: Double = lockedInEscrowNaira + activeDisputesNaira,
+    val totalReleasedAllTimeNaira: Double = autoReleasedTodayNaira
 )
 
 @Composable
@@ -133,6 +135,21 @@ fun AdminEscrowMetricsGrid(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EscrowDashboardMetricTile(
+                    title = "Balance Left in Escrow",
+                    amount = nairaFormat.format(metrics.balanceLeftInEscrowNaira),
+                    accent = AccentGold,
+                    modifier = Modifier.weight(1f).testTag("metric_balance_left_in_escrow")
+                )
+                EscrowDashboardMetricTile(
+                    title = "Total Released (${metrics.releasedCount})",
+                    amount = nairaFormat.format(metrics.totalReleasedAllTimeNaira),
+                    accent = SuccessGreen,
+                    modifier = Modifier.weight(1f).testTag("metric_total_released_all_time")
+                )
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

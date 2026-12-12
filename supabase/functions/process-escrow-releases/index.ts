@@ -151,7 +151,73 @@ async function releaseSingleEscrowOrder(
     }
   }
 
-  if (partnerSplitKobo > 0) {
+  let parsedSplits: Array<Record<string, unknown>> = [];
+  try {
+    const rawSplits = tx.partner_splits_json;
+    if (typeof rawSplits === "string" && rawSplits.trim().startsWith("[")) {
+      parsedSplits = JSON.parse(rawSplits);
+    } else if (Array.isArray(rawSplits)) {
+      parsedSplits = rawSplits as Array<Record<string, unknown>>;
+    }
+  } catch {
+    parsedSplits = [];
+  }
+
+  if (parsedSplits.length > 0) {
+    for (const split of parsedSplits) {
+      const splitPartnerId = String(split?.partner_id ?? split?.partnerId ?? "").trim();
+      if (!splitPartnerId) continue;
+      const splitPartnerName = String(split?.partner_name ?? split?.partnerName ?? splitPartnerId).trim();
+      const splitSubacct = String(split?.subaccount_code ?? split?.subaccountCode ?? "").trim();
+      const splitKobo = Math.max(0, Math.round(Number(split?.partner_net_amount ?? split?.partnerNetAmount ?? 0) * 100));
+      if (splitKobo <= 0) continue;
+
+      const partnerPayoutKey = `${orderId}::PARTNER::${splitPartnerId}`;
+      const { data: existingPartnerPayout } = await supabase
+        .from("escrow_payouts")
+        .select("id")
+        .eq("payout_key", partnerPayoutKey)
+        .maybeSingle();
+
+      if (!existingPartnerPayout) {
+        const { data: pRule } = await supabase
+          .from("partner_subaccounts")
+          .select("recipient_code")
+          .eq("partner_id", splitPartnerId)
+          .maybeSingle();
+        const pRecipientCode = String(pRule?.recipient_code ?? "").trim();
+
+        const xfer = isAdminConventional
+          ? {
+            ok: true,
+            transferRef: `SETTLED-CONVENTIONAL-PRT-${orderId}-${splitPartnerId}`,
+            status: "success",
+            message: `Partner (${splitPartnerName}) split released from 1-Hr Escrow`,
+          }
+          : await initiatePaystackTransfer(
+            paystackSecret,
+            splitKobo,
+            pRecipientCode,
+            `PRT-${orderId}-${splitPartnerId}`.slice(0, 48),
+            `Shoppapp Partner Split Payout (${splitPartnerName} • ${orderId})`,
+          );
+        await supabase.from("escrow_payouts").insert({
+          id: `PAY-${orderId}-PRT-${splitPartnerId}`,
+          payout_key: partnerPayoutKey,
+          order_id: orderId,
+          recipient_type: "PARTNER",
+          partner_id: splitPartnerId,
+          partner_name: splitPartnerName,
+          recipient_code: pRecipientCode,
+          subaccount_code: splitSubacct,
+          amount_kobo: splitKobo,
+          paystack_transfer_ref: xfer.transferRef,
+          status: xfer.status,
+          trigger_source: triggerSource,
+        });
+      }
+    }
+  } else if (partnerSplitKobo > 0) {
     const partnerPayoutKey = `${orderId}::PARTNER::${partnerId || "DEFAULT"}`;
     const { data: existingPartnerPayout } = await supabase
       .from("escrow_payouts")
@@ -180,6 +246,7 @@ async function releaseSingleEscrowOrder(
         order_id: orderId,
         recipient_type: "PARTNER",
         partner_id: partnerId,
+        partner_name: String(tx.partner_name ?? partnerId).trim(),
         recipient_code: partnerRecipientCode,
         subaccount_code: subaccountCode,
         amount_kobo: partnerSplitKobo,

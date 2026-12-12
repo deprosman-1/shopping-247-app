@@ -66,6 +66,28 @@ enum class EscrowStatus(val label: String) {
     DISPUTED("Disputed Hold — Auto-Release Halted")
 }
 
+enum class CheckoutPaymentOutcome(val title: String) {
+    AWAITING_PAYMENT("Awaiting Payment"),
+    PAYMENT_COMPLETED("Payment Completed"),
+    PAYMENT_INCONCLUSIVE("Payment Inconclusive"),
+    FAILED_TRANSACTION("Failed Transaction")
+}
+
+@Immutable
+data class CheckoutPaymentOutcomeState(
+    val orderId: String = "",
+    val outcome: CheckoutPaymentOutcome = CheckoutPaymentOutcome.AWAITING_PAYMENT,
+    val headline: String = "",
+    val detailMessage: String = "",
+    val reference: String = "",
+    val expectedNaira: Double = 0.0,
+    val paidNaira: Double = 0.0,
+    val channel: String = "",
+    val isAmountMismatch: Boolean = false,
+    val isNetworkDisruption: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 @Immutable
 data class PayOnArrivalEligibilityConfig(
     val minNaira: Double = 2000.0,
@@ -165,21 +187,30 @@ data class PartnerOrderSplit(
     val partnerId: String,
     val partnerName: String = "",
     val grossAmount: Double = 0.0,
+    val commissionPercent: Double = 10.0,
     val adminCommissionAmount: Double = 0.0,
     val partnerNetAmount: Double = 0.0,
-    val commissionPercent: Double = 10.0,
-    val itemCount: Int = 0,
-    val itemsSummary: String = ""
+    val unitsCount: Int = 1,
+    val subaccountCode: String = "",
+    val recipientCode: String = "",
+    val itemsLabel: String = ""
 ) {
+    val itemCount: Int get() = unitsCount
+    val itemsSummary: String get() = itemsLabel
+
     fun toJsonObject(): org.json.JSONObject = org.json.JSONObject().apply {
         put("partnerId", partnerId)
         put("partnerName", partnerName)
         put("grossAmount", grossAmount)
+        put("commissionPercent", commissionPercent)
         put("adminCommissionAmount", adminCommissionAmount)
         put("partnerNetAmount", partnerNetAmount)
-        put("commissionPercent", commissionPercent)
-        put("itemCount", itemCount)
-        put("itemsSummary", itemsSummary)
+        put("unitsCount", unitsCount)
+        put("itemCount", unitsCount)
+        put("subaccountCode", subaccountCode)
+        put("recipientCode", recipientCode)
+        put("itemsLabel", itemsLabel)
+        put("itemsSummary", itemsLabel)
     }
 
     companion object {
@@ -199,15 +230,25 @@ data class PartnerOrderSplit(
                     val o = arr.optJSONObject(i) ?: return@mapNotNull null
                     val pid = o.optString("partnerId", o.optString("partner_id", "")).trim()
                     if (pid.isBlank()) return@mapNotNull null
+                    val units = o.optInt(
+                        "unitsCount",
+                        o.optInt("itemCount", o.optInt("item_count", 1))
+                    ).coerceAtLeast(1)
+                    val label = o.optString(
+                        "itemsLabel",
+                        o.optString("itemsSummary", o.optString("items_summary", ""))
+                    )
                     PartnerOrderSplit(
                         partnerId = pid,
                         partnerName = o.optString("partnerName", o.optString("partner_name", pid)).trim(),
                         grossAmount = o.optDouble("grossAmount", o.optDouble("gross_amount", 0.0)),
+                        commissionPercent = o.optDouble("commissionPercent", o.optDouble("commission_percent", 10.0)),
                         adminCommissionAmount = o.optDouble("adminCommissionAmount", o.optDouble("admin_commission_amount", 0.0)),
                         partnerNetAmount = o.optDouble("partnerNetAmount", o.optDouble("partner_net_amount", 0.0)),
-                        commissionPercent = o.optDouble("commissionPercent", o.optDouble("commission_percent", 10.0)),
-                        itemCount = o.optInt("itemCount", o.optInt("item_count", 0)),
-                        itemsSummary = o.optString("itemsSummary", o.optString("items_summary", ""))
+                        unitsCount = units,
+                        subaccountCode = o.optString("subaccountCode", o.optString("subaccount_code", "")).trim(),
+                        recipientCode = o.optString("recipientCode", o.optString("recipient_code", "")).trim(),
+                        itemsLabel = label
                     )
                 }
             }.getOrDefault(emptyList())
@@ -219,61 +260,59 @@ data class PartnerOrderSplit(
 data class PartnerEscrowTransactionRow(
     val orderId: String,
     val partnerId: String,
-    val partnerName: String,
-    val itemsSummary: String,
-    val itemCount: Int,
-    val grossSoldNaira: Double,
-    val shoppappCommissionNaira: Double,
-    val partnerNetNaira: Double,
-    val cashlessState: CashlessEscrowState,
-    val escrowStatus: EscrowStatus,
-    val paymentModeLabel: String,
-    val paymentReference: String,
-    val payoutRecord: EscrowPayoutRecord? = null,
-    val createdAt: Long = 0L,
-    val releasedAt: Long = 0L,
-    val escrowExpiresAtMs: Long = 0L,
-    val disputeFlag: Boolean = false
+    val partnerName: String = "",
+    val customerName: String = "",
+    val itemsSummary: String = "",
+    val unitsCount: Int = 1,
+    val grossAmount: Double = 0.0,
+    val adminCommissionAmount: Double = 0.0,
+    val partnerNetAmount: Double = 0.0,
+    val escrowStatus: EscrowStatus = EscrowStatus.NONE,
+    val cashlessState: CashlessEscrowState = CashlessEscrowState.UNPAID,
+    val paymentModeLabel: String = "",
+    val paymentReference: String = "",
+    val payoutStatus: String = "",
+    val payoutRef: String = "",
+    val heldAt: Long = 0L,
+    val releaseAfterAt: Long = 0L,
+    val releasedAt: Long = 0L
 )
 
 @Immutable
 data class PartnerEscrowDashboardSummary(
-    val partnerId: String,
-    val partnerName: String,
-    val partnerIdentifierLabel: String = "",
-    val partnerIdentifierIcon: String = "🏷️",
-    val payoutAccountLabel: String = "",
-    val commissionPercent: Double = 10.0,
-    val totalProductsSoldGrossNaira: Double = 0.0,
-    val totalUnitsSold: Int = 0,
+    val partnerId: String = "",
+    val partnerName: String = "",
+    val subaccountCode: String = "",
+    val recipientCode: String = "",
     val totalOrdersCount: Int = 0,
-    val totalShoppappCommissionNaira: Double = 0.0,
+    val totalUnitsSold: Int = 0,
+    val grossSalesNaira: Double = 0.0,
+    val adminCommissionNaira: Double = 0.0,
     val lockedInEscrowNaira: Double = 0.0,
-    val lockedOrdersCount: Int = 0,
-    val releasedToPartnerAccountNaira: Double = 0.0,
-    val releasedOrdersCount: Int = 0,
-    val pendingPaymentNaira: Double = 0.0,
+    val releasedToPartnerNaira: Double = 0.0,
     val disputedHoldNaira: Double = 0.0,
     val refundedNaira: Double = 0.0,
+    val awaitingPaymentNaira: Double = 0.0,
+    val lastReleasedAt: Long = 0L,
     val transactions: List<PartnerEscrowTransactionRow> = emptyList(),
     val payouts: List<EscrowPayoutRecord> = emptyList()
 )
 
 enum class PartnerMouActivationStatus {
-    NO_MOU_SUBMITTED,
-    AWAITING_PARTNER_SIGNATURE,
-    AWAITING_ADMIN_COUNTERSIGNATURE,
-    SUSPENDED_OR_TERMINATED,
-    ACTIVE_SIGNED
+    INACTIVE_NO_CUSTOMER,
+    INACTIVE_NO_MOU,
+    INACTIVE_MOU_PENDING,
+    ACTIVE_MOU_FINALIZED
 }
 
 @Immutable
 data class PartnerMouActivationState(
-    val status: PartnerMouActivationStatus = PartnerMouActivationStatus.NO_MOU_SUBMITTED,
+    val status: PartnerMouActivationStatus = PartnerMouActivationStatus.INACTIVE_NO_CUSTOMER,
     val isActive: Boolean = false,
-    val partnerOrganizations: List<PartnerOrganization> = emptyList(),
-    val pendingOrganization: PartnerOrganization? = null,
-    val statusLabel: String = "Inactive — Partnership MOU not signed yet"
+    val matchedPartner: PartnerOrganization? = null,
+    val allMatchedPartners: List<PartnerOrganization> = emptyList(),
+    val statusLabel: String = "Inactive — Partnership MOU not signed yet",
+    val helperMessage: String = ""
 )
 
 @Immutable

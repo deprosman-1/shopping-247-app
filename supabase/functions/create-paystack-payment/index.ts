@@ -105,6 +105,33 @@ Deno.serve(async (req: Request) => {
     let partnerSplitKobo = Math.max(0, Math.min(amountKobo, Math.round(Number(body.partner_split_kobo ?? 0))));
     const callbackUrl = String(body.callback_url ?? "depros://paystack-callback").trim() || "depros://paystack-callback";
 
+    // Parse optional multi-partner splits array/JSON
+    let partnerSplitsJson = "[]";
+    let parsedSplits: Array<Record<string, unknown>> = [];
+    try {
+      const rawSplits = body.partner_splits_json ?? body.partner_splits ?? "[]";
+      if (typeof rawSplits === "string" && rawSplits.trim().startsWith("[")) {
+        parsedSplits = JSON.parse(rawSplits);
+        partnerSplitsJson = rawSplits.trim();
+      } else if (Array.isArray(rawSplits)) {
+        parsedSplits = rawSplits as Array<Record<string, unknown>>;
+        partnerSplitsJson = JSON.stringify(parsedSplits);
+      }
+    } catch {
+      parsedSplits = [];
+      partnerSplitsJson = "[]";
+    }
+
+    if (parsedSplits.length > 0 && partnerSplitKobo === 0) {
+      const summed = parsedSplits.reduce((acc, s) => {
+        const netNaira = Number(s?.partner_net_amount ?? s?.partnerNetAmount ?? 0);
+        return acc + (Number.isFinite(netNaira) ? Math.round(netNaira * 100) : 0);
+      }, 0);
+      if (summed > 0) {
+        partnerSplitKobo = Math.max(0, Math.min(amountKobo, summed));
+      }
+    }
+
     // Look up authoritative partner subaccount & split rule if present in DB
     if (partnerId) {
       const { data: rule } = await supabase
@@ -147,6 +174,7 @@ Deno.serve(async (req: Request) => {
       expected_amount_kobo: amountKobo,
       admin_split_kobo: adminSplitKobo,
       partner_split_kobo: partnerSplitKobo,
+      partner_splits_json: partnerSplitsJson,
       admin_settlement_target: "SHOPPAPP_ADMIN_CONVENTIONAL",
       escrow_hold_minutes: 60,
       cashless_only: true,
@@ -348,6 +376,7 @@ Deno.serve(async (req: Request) => {
         amount_kobo: amountKobo,
         admin_split_kobo: adminSplitKobo,
         partner_split_kobo: partnerSplitKobo,
+        partner_splits_json: partnerSplitsJson,
         currency: "NGN",
         escrow_status: "unpaid",
         note: escrowInitNote,
@@ -364,6 +393,7 @@ Deno.serve(async (req: Request) => {
       virtual_account_name: accountName,
       virtual_account_expires_at: expiresAtMs,
       doorstep_qr_payload: doorstepQrPayload,
+      partner_splits_json: partnerSplitsJson,
     };
     const { error: orderUpdErr } = await supabase
       .from("orders")

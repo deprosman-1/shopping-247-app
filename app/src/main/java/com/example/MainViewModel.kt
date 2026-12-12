@@ -36,8 +36,15 @@ import com.example.data.model.SavedPaymentCard
 import com.example.data.model.UserWallet
 import com.example.data.model.WalletTransaction
 import com.example.data.model.WalletTransactionType
+import com.example.data.model.CheckoutPaymentOutcome
+import com.example.data.model.CheckoutPaymentOutcomeState
 import com.example.data.model.PartnerAgreementStatus
+import com.example.data.model.PartnerEscrowDashboardSummary
+import com.example.data.model.PartnerEscrowTransactionRow
 import com.example.data.model.PartnerFolderTransaction
+import com.example.data.model.PartnerMouActivationState
+import com.example.data.model.PartnerMouActivationStatus
+import com.example.data.model.PartnerOrderSplit
 import com.example.data.model.PartnerOrganization
 import com.example.data.model.PartnerProductSubmission
 import com.example.data.model.PartnerSubmissionStatus
@@ -125,6 +132,7 @@ enum class CustomerAccountDestination {
     RATINGS_AND_REVIEWS,
     VOUCHERS,
     PARTNERSHIP,
+    PARTNER_ESCROW_DASHBOARD,
     FOLLOW_STORE
 }
 
@@ -818,7 +826,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val disputeFlag: Boolean = false,
         val disputeCategory: String = "",
         val disputeReason: String = "",
-        val disputePhotoUri: String = ""
+        val disputePhotoUri: String = "",
+        val partnerSplits: List<PartnerOrderSplit> = emptyList()
     )
 
     private fun loadOrderEscrowMetaMap(): Map<String, OrderEscrowMeta> {
@@ -858,7 +867,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     disputeFlag = o.optBoolean("disputeFlag", false),
                     disputeCategory = o.optString("disputeCategory", ""),
                     disputeReason = o.optString("disputeReason", ""),
-                    disputePhotoUri = o.optString("disputePhotoUri", "")
+                    disputePhotoUri = o.optString("disputePhotoUri", ""),
+                    partnerSplits = PartnerOrderSplit.listFromJsonString(o.optString("partnerSplitsJson", ""))
                 )
             }
             out
@@ -895,6 +905,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("disputeCategory", m.disputeCategory)
                 put("disputeReason", m.disputeReason)
                 put("disputePhotoUri", m.disputePhotoUri)
+                if (m.partnerSplits.isNotEmpty()) {
+                    put("partnerSplitsJson", PartnerOrderSplit.listToJsonString(m.partnerSplits))
+                }
             })
         }
         adminPrefs.edit().putString("order_escrow_meta_json", root.toString()).apply()
@@ -907,6 +920,215 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         next[orderId] = meta
         _orderEscrowMetaMap.value = next
         persistOrderEscrowMetaMap(next)
+    }
+
+    private val _checkoutPaymentOutcomes = MutableStateFlow<Map<String, CheckoutPaymentOutcomeState>>(emptyMap())
+    val checkoutPaymentOutcomes: StateFlow<Map<String, CheckoutPaymentOutcomeState>> = _checkoutPaymentOutcomes.asStateFlow()
+
+    fun setOrderPaymentOutcome(orderId: String, state: CheckoutPaymentOutcomeState) {
+        if (orderId.isBlank()) return
+        val next = _checkoutPaymentOutcomes.value.toMutableMap()
+        next[orderId] = state.copy(orderId = orderId)
+        _checkoutPaymentOutcomes.value = next
+    }
+
+    fun validateExactPayableAmount(expectedNaira: Double, paidNaira: Double): Pair<Boolean, String> {
+        val expectedKobo = Math.round(expectedNaira * 100.0)
+        val paidKobo = Math.round(paidNaira * 100.0)
+        val fmtExpected = "₦${String.format(Locale.US, "%,.0f", expectedNaira)}"
+        val fmtPaid = "₦${String.format(Locale.US, "%,.0f", paidNaira)}"
+        return when {
+            expectedKobo <= 0L -> true to "Payable validated"
+            paidKobo < expectedKobo ->
+                false to "Payment declined: paid $fmtPaid is LESS THAN the stated Final Payable $fmtExpected."
+            paidKobo > expectedKobo ->
+                false to "Payment declined: paid $fmtPaid is ABOVE the stated Final Payable $fmtExpected."
+            else ->
+                true to "Exact Final Payable $fmtExpected matched ($paidKobo kobo)."
+        }
+    }
+
+    fun markCheckoutPaymentFailedForNetworkOrDecline(
+        orderId: String,
+        reason: String,
+        isNetworkDisruption: Boolean = false,
+        paidNaira: Double = 0.0,
+        expectedNaira: Double = 0.0,
+        reference: String = "",
+        channel: String = ""
+    ) {
+        val ord = allOrders.value.find { it.orderId == orderId }
+        val resolvedExpected = if (expectedNaira > 0.0) expectedNaira else (ord?.totalAmount ?: 0.0)
+        if (orderId.isNotBlank()) {
+            setOrderCreditState(
+                orderId = orderId,
+                confirmed = false,
+                status = if (isNetworkDisruption) {
+                    CreditVerificationStatus.NETWORK_DELAYED_PENDING
+                } else {
+                    CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED
+                }
+            )
+            val isMismatch = paidNaira > 0.0 && resolvedExpected > 0.0 &&
+                Math.round(paidNaira * 100.0) != Math.round(resolvedExpected * 100.0)
+            setOrderPaymentOutcome(
+                orderId,
+                CheckoutPaymentOutcomeState(
+                    orderId = orderId,
+                    outcome = CheckoutPaymentOutcome.FAILED_TRANSACTION,
+                    headline = if (isNetworkDisruption) {
+                        "Failed Transaction — Network Disruption"
+                    } else if (isMismatch) {
+                        "Failed Transaction — Amount Mismatch Declined"
+                    } else {
+                        "Failed Transaction"
+                    },
+                    detailMessage = reason,
+                    reference = reference.ifBlank { ord?.paymentReference.orEmpty() },
+                    expectedNaira = resolvedExpected,
+                    paidNaira = paidNaira,
+                    channel = channel,
+                    isAmountMismatch = isMismatch,
+                    isNetworkDisruption = isNetworkDisruption
+                )
+            )
+        }
+    }
+
+    fun markCheckoutPaymentInconclusive(
+        orderId: String,
+        reason: String,
+        reference: String = "",
+        channel: String = ""
+    ) {
+        val ord = allOrders.value.find { it.orderId == orderId }
+        if (orderId.isNotBlank()) {
+            setOrderCreditState(
+                orderId = orderId,
+                confirmed = false,
+                status = CreditVerificationStatus.NETWORK_DELAYED_PENDING
+            )
+            setOrderPaymentOutcome(
+                orderId,
+                CheckoutPaymentOutcomeState(
+                    orderId = orderId,
+                    outcome = CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE,
+                    headline = "Payment Inconclusive — Awaiting Paystack Confirmation",
+                    detailMessage = reason,
+                    reference = reference.ifBlank { ord?.paymentReference.orEmpty() },
+                    expectedNaira = ord?.totalAmount ?: 0.0,
+                    channel = channel,
+                    isNetworkDisruption = false
+                )
+            )
+        }
+    }
+
+    fun resolveOrderPaymentOutcome(
+        order: Order?,
+        paystackState: com.example.data.remote.PaystackCheckoutUiState = _paystackCheckoutState.value
+    ): CheckoutPaymentOutcomeState {
+        if (order == null) {
+            return CheckoutPaymentOutcomeState(
+                outcome = CheckoutPaymentOutcome.AWAITING_PAYMENT,
+                headline = "Awaiting Payment",
+                detailMessage = "Select your payment method to complete checkout."
+            )
+        }
+        val isConfirmedInEscrow = order.isCreditAlertConfirmed ||
+            order.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY ||
+            order.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION ||
+            order.cashlessState == CashlessEscrowState.RELEASED ||
+            order.escrowStatus == EscrowStatus.HELD ||
+            order.escrowStatus == EscrowStatus.DELIVERY_CONFIRMED ||
+            order.escrowStatus == EscrowStatus.RELEASED
+        if (isConfirmedInEscrow) {
+            return CheckoutPaymentOutcomeState(
+                orderId = order.orderId,
+                outcome = CheckoutPaymentOutcome.PAYMENT_COMPLETED,
+                headline = if (order.escrowStatus == EscrowStatus.RELEASED) {
+                    "Payment Completed & Settled"
+                } else {
+                    "Payment Completed & Locked in Escrow"
+                },
+                detailMessage = "Paystack & Shoppapp received and processed order ${order.orderId} for ₦${String.format(Locale.US, "%,.0f", order.totalAmount)}.",
+                reference = order.paymentReference,
+                expectedNaira = order.totalAmount,
+                paidNaira = order.totalAmount,
+                channel = order.paymentMethod.title
+            )
+        }
+        val explicit = _checkoutPaymentOutcomes.value[order.orderId]
+        if (explicit != null && explicit.outcome != CheckoutPaymentOutcome.AWAITING_PAYMENT) {
+            return explicit
+        }
+        return when (order.creditVerificationStatus) {
+            CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED -> CheckoutPaymentOutcomeState(
+                orderId = order.orderId,
+                outcome = CheckoutPaymentOutcome.FAILED_TRANSACTION,
+                headline = "Failed Transaction",
+                detailMessage = paystackState.statusMessage.ifBlank {
+                    order.verificationNote.ifBlank {
+                        "Payment could not be completed or was declined by Paystack. Please retry."
+                    }
+                },
+                reference = order.paymentReference,
+                expectedNaira = order.totalAmount,
+                channel = order.paymentMethod.title
+            )
+            CreditVerificationStatus.NETWORK_DELAYED_PENDING -> {
+                val msg = paystackState.statusMessage
+                val looksLikeNetworkDisruption = msg.contains("Network disrupted", ignoreCase = true) ||
+                    msg.contains("timeout", ignoreCase = true) ||
+                    msg.contains("disrupt", ignoreCase = true) ||
+                    msg.contains("network_error", ignoreCase = true)
+                if (looksLikeNetworkDisruption) {
+                    CheckoutPaymentOutcomeState(
+                        orderId = order.orderId,
+                        outcome = CheckoutPaymentOutcome.FAILED_TRANSACTION,
+                        headline = "Failed Transaction — Network Delay / Disruption",
+                        detailMessage = msg,
+                        reference = order.paymentReference,
+                        expectedNaira = order.totalAmount,
+                        isNetworkDisruption = true,
+                        channel = order.paymentMethod.title
+                    )
+                } else {
+                    CheckoutPaymentOutcomeState(
+                        orderId = order.orderId,
+                        outcome = CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE,
+                        headline = "Payment Inconclusive — Processing",
+                        detailMessage = msg.ifBlank {
+                            "Your order ${order.orderId} is saved while Paystack finishes confirming your transfer/payment."
+                        },
+                        reference = order.paymentReference,
+                        expectedNaira = order.totalAmount,
+                        channel = order.paymentMethod.title
+                    )
+                }
+            }
+            CreditVerificationStatus.CONFIRMED_CREDITED -> CheckoutPaymentOutcomeState(
+                orderId = order.orderId,
+                outcome = CheckoutPaymentOutcome.PAYMENT_COMPLETED,
+                headline = "Payment Completed & Locked in Escrow",
+                detailMessage = "Paystack received & processed your payment.",
+                reference = order.paymentReference,
+                expectedNaira = order.totalAmount,
+                paidNaira = order.totalAmount,
+                channel = order.paymentMethod.title
+            )
+            CreditVerificationStatus.PENDING_CREDIT -> CheckoutPaymentOutcomeState(
+                orderId = order.orderId,
+                outcome = CheckoutPaymentOutcome.AWAITING_PAYMENT,
+                headline = "Awaiting Payment Confirmation",
+                detailMessage = paystackState.statusMessage.ifBlank {
+                    "Complete payment and tap Verify Payment to lock funds in 1-Hour Escrow."
+                },
+                reference = order.paymentReference,
+                expectedNaira = order.totalAmount,
+                channel = order.paymentMethod.title
+            )
+        }
     }
 
     private fun resolveGuestStableId(): String {
@@ -1117,7 +1339,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     releaseAfterAt = o.optLong("releaseAfterAt", 0L),
                     releasedAt = o.optLong("releasedAt", 0L),
                     refundedAt = o.optLong("refundedAt", 0L),
-                    note = o.optString("note", o.optString("notes", ""))
+                    note = o.optString("note", o.optString("notes", "")),
+                    partnerSplits = PartnerOrderSplit.listFromJsonString(o.optString("partnerSplitsJson", ""))
                 )
             }
         } catch (_: Exception) {
@@ -1145,6 +1368,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("releasedAt", e.releasedAt)
                 put("refundedAt", e.refundedAt)
                 put("note", e.note)
+                if (e.partnerSplits.isNotEmpty()) {
+                    put("partnerSplitsJson", PartnerOrderSplit.listToJsonString(e.partnerSplits))
+                }
             })
         }
         adminPrefs.edit().putString("escrow_ledger_json", arr.toString()).apply()
@@ -1206,7 +1432,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 disputeFlag = esc.disputeFlag || creditedOrd.disputeFlag,
                 disputeCategory = esc.disputeCategory.ifBlank { creditedOrd.disputeCategory },
                 disputeReason = esc.disputeReason.ifBlank { creditedOrd.disputeReason },
-                disputePhotoUri = esc.disputePhotoUri.ifBlank { creditedOrd.disputePhotoUri }
+                disputePhotoUri = esc.disputePhotoUri.ifBlank { creditedOrd.disputePhotoUri },
+                partnerSplits = esc.partnerSplits.ifEmpty { creditedOrd.partnerSplits }
             )
         } else {
             creditedOrd
@@ -4506,6 +4733,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         senderName: String,
         deliveryConditionTitle: String,
         deliveryFeeAmount: Double,
+        vatAmount: Double = 0.0,
         receiptImageUrl: String = "",
         customBargainTotal: Double? = null,
         appliedCouponCode: String = "",
@@ -4537,11 +4765,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val safeCouponDiscount = couponDiscountAmount.coerceIn(0.0, subtotal)
             val safeLoyaltyDiscount = loyaltyDiscountAmount.coerceIn(0.0, (subtotal - safeCouponDiscount).coerceAtLeast(0.0))
             val discountedSubtotal = (subtotal - safeCouponDiscount - safeLoyaltyDiscount).coerceAtLeast(0.0)
-            val deliveryFee = deliveryFeeAmount
-            val total = customBargainTotal ?: (discountedSubtotal + deliveryFee)
+            val deliveryFee = deliveryFeeAmount.coerceAtLeast(0.0)
+            val safeVat = vatAmount.coerceAtLeast(0.0)
+            val total = customBargainTotal ?: (discountedSubtotal + deliveryFee + safeVat)
             val safeWalletUsed = walletAmountUsed.coerceIn(0.0, minOf(_userWallet.value.balanceNaira, total))
             val effectiveMerchandiseTotal = customBargainTotal
-                ?.let { (it - deliveryFee).coerceAtLeast(0.0) }
+                ?.let { (it - deliveryFee - safeVat).coerceAtLeast(0.0) }
                 ?: discountedSubtotal
             val discountFactor = if (subtotal > 0.0) {
                 (effectiveMerchandiseTotal / subtotal).coerceIn(0.0, 1.0)
@@ -4550,7 +4779,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val calculatedItemProfits = items.sumOf { (it.unitPrice - it.product.costPrice) * it.quantity }
             val profit = if (customBargainTotal != null) {
-                val bargainDeduction = (subtotal - customBargainTotal).coerceAtLeast(0.0)
+                val bargainDeduction = (subtotal - effectiveMerchandiseTotal).coerceAtLeast(0.0)
                 (calculatedItemProfits - bargainDeduction).coerceAtLeast(customBargainTotal * 0.10)
             } else {
                 (calculatedItemProfits - safeCouponDiscount - safeLoyaltyDiscount).coerceAtLeast(discountedSubtotal * 0.15)
@@ -4570,18 +4799,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else ""
 
             val partnerItems = items.filter { it.product.partnerId.isNotBlank() }
-            val primaryPartnerId = partnerItems.firstOrNull()?.product?.partnerId ?: ""
-            val primaryPartnerName = partnerItems.firstOrNull()?.product?.partnerName ?: ""
-            val totalPartnerCommissionAmt = partnerItems.sumOf { item ->
-                val gross = (item.unitPrice * item.quantity) * discountFactor
-                val pct = item.product.partnerCommissionPercent.coerceIn(0.0, 95.0)
-                gross * (pct / 100.0)
+            val partnerSplits = computePartnerOrderSplits(items, discountFactor)
+            val primaryPartnerId = partnerSplits.firstOrNull()?.partnerId
+                ?: partnerItems.firstOrNull()?.product?.partnerId
+                ?: ""
+            val primaryPartnerName = if (partnerSplits.size > 1) {
+                partnerSplits.joinToString(", ") { it.partnerName }
+            } else {
+                partnerSplits.firstOrNull()?.partnerName ?: partnerItems.firstOrNull()?.product?.partnerName ?: ""
             }
-            val totalPartnerNetAmt = partnerItems.sumOf { item ->
-                val gross = (item.unitPrice * item.quantity) * discountFactor
-                val pct = item.product.partnerCommissionPercent.coerceIn(0.0, 95.0)
-                val share247 = gross * (pct / 100.0)
-                (gross - share247).coerceAtLeast(0.0)
+            val totalPartnerCommissionAmt = if (partnerSplits.isNotEmpty()) {
+                partnerSplits.sumOf { it.adminCommissionAmount }
+            } else {
+                partnerItems.sumOf { item ->
+                    val gross = (item.unitPrice * item.quantity) * discountFactor
+                    val pct = item.product.partnerCommissionPercent.coerceIn(0.0, 95.0)
+                    gross * (pct / 100.0)
+                }
+            }
+            val totalPartnerNetAmt = if (partnerSplits.isNotEmpty()) {
+                partnerSplits.sumOf { it.partnerNetAmount }
+            } else {
+                partnerItems.sumOf { item ->
+                    val gross = (item.unitPrice * item.quantity) * discountFactor
+                    val pct = item.product.partnerCommissionPercent.coerceIn(0.0, 95.0)
+                    val share247 = gross * (pct / 100.0)
+                    (gross - share247).coerceAtLeast(0.0)
+                }
             }
 
             val (linkedCustomerId, linkedEmail, linkedPhone) = resolveOrLinkCheckoutCustomerProfile(
@@ -4634,7 +4878,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 escrowAmount = if (isEscrowEligible) total else 0.0,
                 escrowReleaseAt = if (isEscrowEligible) nowMs + oneDayMs else 0L,
                 walletAmountUsed = safeWalletUsed,
-                savedCardLast4 = savedCardLast4
+                savedCardLast4 = savedCardLast4,
+                partnerSplits = partnerSplits
             )
 
             val result = repository.createOrder(newOrder)
@@ -4646,7 +4891,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     escrowAmount = newOrder.escrowAmount,
                     escrowReleaseAt = newOrder.escrowReleaseAt,
                     walletAmountUsed = safeWalletUsed,
-                    savedCardLast4 = savedCardLast4
+                    savedCardLast4 = savedCardLast4,
+                    partnerSplits = partnerSplits
                 )
                 setOrderCreditState(
                     orderId = savedOrder.orderId,
@@ -4660,9 +4906,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         escrowAmount = savedOrder.escrowAmount,
                         escrowReleaseAt = savedOrder.escrowReleaseAt,
                         walletAmountUsed = safeWalletUsed,
-                        savedCardLast4 = savedCardLast4
+                        savedCardLast4 = savedCardLast4,
+                        partnerSplits = partnerSplits
                     )
                 )
+                if (isCreditAlertReceived) {
+                    setOrderPaymentOutcome(
+                        savedOrder.orderId,
+                        CheckoutPaymentOutcomeState(
+                            orderId = savedOrder.orderId,
+                            outcome = CheckoutPaymentOutcome.PAYMENT_COMPLETED,
+                            headline = "Payment Completed & Locked in Escrow",
+                            detailMessage = "Paystack/Shoppapp processed order ${savedOrder.orderId} for ₦${String.format(Locale.US, "%,.0f", savedOrder.totalAmount)}.",
+                            reference = savedOrder.paymentReference,
+                            expectedNaira = savedOrder.totalAmount,
+                            paidNaira = savedOrder.totalAmount,
+                            channel = savedOrder.paymentMethod.title
+                        )
+                    )
+                }
                 if (safeWalletUsed > 0.0) {
                     debitWalletForOrderInternal(
                         customerId = linkedCustomerId,
@@ -5643,6 +5905,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     onResult(true, "✅ Monthly Hosting Fee verified via Paystack (${verifyRes.channel})! Catalog active.")
                 } else {
+                    val expectedPayable = matchedOrder?.totalAmount ?: 0.0
+                    val paidAmt = verifyRes.amountNaira
+                    if (expectedPayable > 0.0 && paidAmt > 0.0) {
+                        val (exactMatch, mismatchMsg) = validateExactPayableAmount(expectedPayable, paidAmt)
+                        if (!exactMatch) {
+                            recordEscrowAuditLog(
+                                orderId = targetOrderId,
+                                actorRole = "PAYMENT_VERIFIER",
+                                actorId = "paystack",
+                                action = "PAYMENT_AMOUNT_MISMATCH_BLOCKED",
+                                summary = mismatchMsg
+                            )
+                            if (targetOrderId.isNotBlank()) {
+                                markCheckoutPaymentFailedForNetworkOrDecline(
+                                    orderId = targetOrderId,
+                                    reason = mismatchMsg,
+                                    isNetworkDisruption = false,
+                                    paidNaira = paidAmt,
+                                    expectedNaira = expectedPayable,
+                                    reference = cleanRef,
+                                    channel = verifyRes.channel
+                                )
+                                ShopNotificationHelper.notifyPaymentFailedUncredited(
+                                    context = getApplication(),
+                                    orderId = targetOrderId,
+                                    portalTitle = "Paystack (${verifyRes.channel})",
+                                    amountText = "₦${String.format(java.util.Locale.US, "%,.0f", paidAmt)}",
+                                    isNetworkDelay = false
+                                )
+                            }
+                            _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
+                                isLoading = false,
+                                isVerifiedPaid = false,
+                                statusMessage = mismatchMsg
+                            )
+                            onResult(false, mismatchMsg)
+                            return@launch
+                        }
+                    }
+
                     if (targetOrderId.isNotBlank()) {
                         recordOrderCreditAlertReceived(
                             orderId = targetOrderId,
@@ -5676,6 +5978,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         !isWithinFailedNetworkCureWindow(updatedOrdAfterVerify)
                     ) {
                         val expiredMsg = "Payment declined: 1-hour network cure window expired. Funds excluded from Escrow."
+                        markCheckoutPaymentFailedForNetworkOrDecline(
+                            orderId = targetOrderId,
+                            reason = expiredMsg,
+                            isNetworkDisruption = false,
+                            reference = cleanRef,
+                            channel = verifyRes.channel
+                        )
                         _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
                             isLoading = false,
                             isVerifiedPaid = false,
@@ -5683,6 +5992,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                         onResult(false, expiredMsg)
                     } else {
+                        setOrderPaymentOutcome(
+                            targetOrderId,
+                            CheckoutPaymentOutcomeState(
+                                orderId = targetOrderId,
+                                outcome = CheckoutPaymentOutcome.PAYMENT_COMPLETED,
+                                headline = "Payment Completed & Locked in Escrow",
+                                detailMessage = "Paystack received & processed exact payment (${verifyRes.channel}) for order $targetOrderId.",
+                                reference = cleanRef,
+                                expectedNaira = expectedPayable,
+                                paidNaira = paidAmt.takeIf { it > 0.0 } ?: expectedPayable,
+                                channel = verifyRes.channel
+                            )
+                        )
                         _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
                             isLoading = false,
                             isVerifiedPaid = true,
@@ -5693,7 +6015,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } else {
                 val normalizedGatewayStatus = verifyRes.status.lowercase(java.util.Locale.US)
-                val isHardFailure = normalizedGatewayStatus in setOf("failed", "abandoned", "reversed")
+                val isHardFailure = verifyRes.isNetworkError || normalizedGatewayStatus in setOf("failed", "abandoned", "reversed", "declined", "network_error")
                 val adviceSuffix = " Please try again via Paystack One-Time Account, OPay, Moniepoint, or any bank transfer."
                 val updatedMsg = if (verifyRes.message.contains("Paystack One-Time Account", ignoreCase = true)) {
                     verifyRes.message
@@ -5701,23 +6023,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "${verifyRes.message}$adviceSuffix"
                 }
                 if (!isHostingPayment && targetOrderId.isNotBlank()) {
-                    val creditState = if (isHardFailure) {
-                        CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED
+                    if (isHardFailure) {
+                        markCheckoutPaymentFailedForNetworkOrDecline(
+                            orderId = targetOrderId,
+                            reason = updatedMsg,
+                            isNetworkDisruption = verifyRes.isNetworkError || normalizedGatewayStatus == "network_error",
+                            reference = cleanRef,
+                            channel = verifyRes.channel
+                        )
                     } else {
-                        CreditVerificationStatus.NETWORK_DELAYED_PENDING
+                        markCheckoutPaymentInconclusive(
+                            orderId = targetOrderId,
+                            reason = updatedMsg,
+                            reference = cleanRef,
+                            channel = verifyRes.channel
+                        )
                     }
-                    setOrderCreditState(
-                        orderId = targetOrderId,
-                        confirmed = false,
-                        status = creditState
-                    )
                     val amtVal = matchedOrder?.totalAmount ?: 0.0
                     ShopNotificationHelper.notifyPaymentFailedUncredited(
                         context = getApplication(),
                         orderId = targetOrderId,
                         portalTitle = "Paystack (${verifyRes.channel})",
                         amountText = if (amtVal > 0.0) "₦${String.format(java.util.Locale.US, "%,.0f", amtVal)}" else "Pending Amount",
-                        isNetworkDelay = !isHardFailure
+                        isNetworkDelay = !isHardFailure || verifyRes.isNetworkError
                     )
                 }
                 _paystackCheckoutState.value = _paystackCheckoutState.value.copy(
@@ -6409,7 +6737,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             customerDeliveryOtpPlain = otpPlain
                         )
                     )
-                    val partnerNet = if (matchingOrder.partnerId.isNotBlank()) matchingOrder.partnerNetPayout.coerceAtLeast(0.0) else 0.0
+                    val resolvedSplits = resolvePartnerSplitsForOrder(matchingOrder)
+                    val partnerNet = if (resolvedSplits.isNotEmpty()) {
+                        resolvedSplits.sumOf { it.partnerNetAmount }
+                    } else if (matchingOrder.partnerId.isNotBlank()) {
+                        matchingOrder.partnerNetPayout.coerceAtLeast(0.0)
+                    } else 0.0
                     val adminNet = (matchingOrder.totalAmount - partnerNet).coerceAtLeast(0.0)
                     val updatedEntry = (existingEntry ?: EscrowLedgerEntry(
                         id = "ESC-${orderId.removePrefix("ORD-")}-${UUID.randomUUID().toString().take(4).uppercase()}",
@@ -6422,7 +6755,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         platformFeeAmount = adminNet,
                         vendorPayoutAmount = partnerNet,
                         paymentReference = matchingOrder.paymentReference.ifBlank { "CONV-$orderId" },
-                        heldAt = nowDelivMs
+                        heldAt = nowDelivMs,
+                        partnerSplits = resolvedSplits
                     )).copy(
                         paymentMode = resolvedMode.name,
                         cashlessState = CashlessEscrowState.IN_ESCROW_1HR_INSPECTION,
@@ -6430,7 +6764,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         deliveredAt = nowDelivMs,
                         otpVerifiedAt = (existingEntry?.otpVerifiedAt?.takeIf { it > 0L }) ?: nowDelivMs,
                         releaseAfterAt = windowCap,
-                        note = delivNote
+                        note = delivNote,
+                        partnerSplits = existingEntry?.partnerSplits?.ifEmpty { resolvedSplits } ?: resolvedSplits
                     )
                     val nextLedger = listOf(updatedEntry) + _escrowLedger.value.filterNot { it.orderId == orderId }
                     _escrowLedger.value = nextLedger
@@ -7267,6 +7602,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     totalAutoPartnerNetDeposited = obj.optDouble("totalAutoPartnerNetDeposited", 0.0),
                     totalAccruedOfflinePenalty = obj.optDouble("totalAccruedOfflinePenalty", 0.0),
                     paystackSubaccountCode = obj.optString("paystackSubaccountCode", ""),
+                    paystackRecipientCode = obj.optString("paystackRecipientCode", ""),
                     paystackBankCode = obj.optString("paystackBankCode", ""),
                     paystackAccountNumber = obj.optString("paystackAccountNumber", ""),
                     paystackAccountName = obj.optString("paystackAccountName", ""),
@@ -9084,6 +9420,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         partnerPayoutText = naira.format(netAmt),
                         paymentAccount = confirmedTxn.paymentAccount
                     )
+                }
+            }
+        } else if (orderFallback != null && orderFallback.partnerSplits.isNotEmpty()) {
+            orderFallback.partnerSplits.forEach { sp ->
+                val partnerId = sp.partnerId
+                if (partnerId.isBlank()) return@forEach
+                val partnerOrg = currentOrgs.find { it.id == partnerId }
+                val commPct = sp.commissionPercent
+                val shareAmt = sp.adminCommissionAmount
+                val netAmt = sp.partnerNetAmount
+                if (markPartnerOrderKeyCredited(orderId, partnerId)) {
+                    currentOrgs = currentOrgs.map { org ->
+                        if (org.id == partnerId) {
+                            org.copy(
+                                totalAutoDeducted247Share = org.totalAutoDeducted247Share + shareAmt,
+                                totalAutoPartnerNetDeposited = org.totalAutoPartnerNetDeposited + netAmt
+                            )
+                        } else org
+                    }
+                    orgsChanged = true
+                }
+                val alreadyConfirmedSale = _partnerTransactions.value.any {
+                    it.orderId == orderId &&
+                        it.partnerId == partnerId &&
+                        it.type == PartnerTransactionType.ORDER_CONFIRMED_SALE
+                }
+                if (!alreadyConfirmedSale) {
+                    val confirmedTxn = PartnerFolderTransaction(
+                        partnerId = partnerId,
+                        partnerName = sp.partnerName.ifBlank { partnerOrg?.businessName ?: "Partner" },
+                        type = PartnerTransactionType.ORDER_CONFIRMED_SALE,
+                        productName = sp.itemsSummary.ifBlank { orderFallback.itemsSummary.replace("\n", " | ") }.take(120),
+                        category = partnerOrg?.primaryCategory ?: "",
+                        quantity = sp.itemCount.coerceAtLeast(1),
+                        grossAmount = sp.grossAmount,
+                        commissionPercent = commPct,
+                        commissionProfitAmount = shareAmt,
+                        partnerNetAmount = netAmt,
+                        orderId = orderFallback.orderId,
+                        customerName = orderFallback.customerName,
+                        customerPhone = orderFallback.customerPhone,
+                        paymentMethod = orderFallback.paymentMethod.title,
+                        paymentAccount = orderFallback.paymentAccount,
+                        paymentReference = portalRef.ifBlank { orderFallback.paymentReference },
+                        receiptImageUrl = orderFallback.receiptImageUrl,
+                        alertSentToAdmin = true,
+                        alertSentToPartner = true,
+                        note = "Confirmed Sale Settlement: ${portalRef.ifBlank { "Payment Confirmed" }}"
+                    )
+                    appendPartnerTransaction(confirmedTxn)
+                    _latestPartnerPaymentAlert.value = confirmedTxn
                 }
             }
         } else if (orderFallback != null && orderFallback.partnerId.isNotBlank()) {
@@ -12404,6 +12791,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         deliveryAddress: String,
         deliveryConditionTitle: String,
         deliveryFeeAmount: Double,
+        vatAmount: Double = 0.0,
         customBargainTotal: Double? = null,
         appliedCouponCode: String = "",
         couponDiscountAmount: Double = 0.0,
@@ -12429,7 +12817,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val subtotal = items.sumOf { it.unitPrice * it.quantity }
             val safeCoup = couponDiscountAmount.coerceIn(0.0, subtotal)
             val safeLoy = loyaltyDiscountAmount.coerceIn(0.0, (subtotal - safeCoup).coerceAtLeast(0.0))
-            val total = customBargainTotal ?: ((subtotal - safeCoup - safeLoy).coerceAtLeast(0.0) + deliveryFeeAmount)
+            val safeVat = vatAmount.coerceAtLeast(0.0)
+            val total = customBargainTotal ?: ((subtotal - safeCoup - safeLoy).coerceAtLeast(0.0) + deliveryFeeAmount.coerceAtLeast(0.0) + safeVat)
             val effectiveWalletAmt = if (useWalletBalance) {
                 walletAppliedNaira.coerceIn(0.0, minOf(_userWallet.value.balanceNaira, total))
             } else 0.0
@@ -12447,6 +12836,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 senderName = customerName,
                 deliveryConditionTitle = deliveryConditionTitle,
                 deliveryFeeAmount = deliveryFeeAmount,
+                vatAmount = safeVat,
                 receiptImageUrl = "",
                 customBargainTotal = customBargainTotal,
                 appliedCouponCode = appliedCouponCode,
@@ -12461,6 +12851,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 savedCardLast4 = savedCard.last4,
                 onSuccess = { createdOrder ->
                     if (remainderToCharge <= 0.5) {
+                        setOrderPaymentOutcome(
+                            createdOrder.orderId,
+                            CheckoutPaymentOutcomeState(
+                                orderId = createdOrder.orderId,
+                                outcome = CheckoutPaymentOutcome.PAYMENT_COMPLETED,
+                                headline = "Payment Completed & Locked in Escrow",
+                                detailMessage = "Shoppapp Wallet settled order ${createdOrder.orderId}.",
+                                reference = createdOrder.paymentReference,
+                                expectedNaira = createdOrder.totalAmount,
+                                paidNaira = createdOrder.totalAmount,
+                                channel = "Shoppapp Wallet"
+                            )
+                        )
                         clearCheckoutSnapshot()
                         onResult(true, createdOrder, "✅ ORDER & PAYMENT CONFIRMED via Shoppapp Wallet!")
                         return@placeOrder
@@ -12482,20 +12885,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             reference = ref
                         )
                         if (chargeRes.success) {
+                            if (chargeRes.amountNaira > 0.0) {
+                                val (exactOk, mismatchMsg) = validateExactPayableAmount(remainderToCharge, chargeRes.amountNaira)
+                                if (!exactOk) {
+                                    markCheckoutPaymentFailedForNetworkOrDecline(
+                                        orderId = createdOrder.orderId,
+                                        reason = mismatchMsg,
+                                        isNetworkDisruption = false,
+                                        paidNaira = chargeRes.amountNaira,
+                                        expectedNaira = remainderToCharge,
+                                        reference = chargeRes.reference,
+                                        channel = "card"
+                                    )
+                                    onResult(false, createdOrder, mismatchMsg)
+                                    return@launch
+                                }
+                            }
                             recordOrderCreditAlertReceived(
                                 orderId = createdOrder.orderId,
                                 portalRef = "1-Click Saved Card (${savedCard.cardBrand} •••• ${savedCard.last4} • ${chargeRes.reference})"
+                            )
+                            setOrderPaymentOutcome(
+                                createdOrder.orderId,
+                                CheckoutPaymentOutcomeState(
+                                    orderId = createdOrder.orderId,
+                                    outcome = CheckoutPaymentOutcome.PAYMENT_COMPLETED,
+                                    headline = "Payment Completed & Locked in Escrow",
+                                    detailMessage = "Paystack processed 1-click saved card payment for order ${createdOrder.orderId}.",
+                                    reference = chargeRes.reference,
+                                    expectedNaira = createdOrder.totalAmount,
+                                    paidNaira = createdOrder.totalAmount,
+                                    channel = "Saved Card (${savedCard.cardBrand})"
+                                )
                             )
                             clearCheckoutSnapshot()
                             val updatedOrd = allOrders.value.find { it.orderId == createdOrder.orderId } ?: createdOrder
                             onResult(true, updatedOrd, chargeRes.message)
                         } else {
-                            val isHardFail = chargeRes.status.lowercase(Locale.US) in setOf("failed", "declined", "abandoned", "reversed")
-                            setOrderCreditState(
-                                orderId = createdOrder.orderId,
-                                confirmed = false,
-                                status = if (isHardFail) CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED else CreditVerificationStatus.PENDING_CREDIT
-                            )
+                            val lowStatus = chargeRes.status.lowercase(Locale.US)
+                            val isHardFail = chargeRes.isNetworkError || lowStatus in setOf("failed", "declined", "abandoned", "reversed", "network_error")
+                            if (isHardFail) {
+                                markCheckoutPaymentFailedForNetworkOrDecline(
+                                    orderId = createdOrder.orderId,
+                                    reason = chargeRes.message,
+                                    isNetworkDisruption = chargeRes.isNetworkError || lowStatus == "network_error",
+                                    reference = chargeRes.reference,
+                                    channel = "card"
+                                )
+                            } else {
+                                markCheckoutPaymentInconclusive(
+                                    orderId = createdOrder.orderId,
+                                    reason = chargeRes.message,
+                                    reference = chargeRes.reference,
+                                    channel = "card"
+                                )
+                            }
                             onResult(false, createdOrder, chargeRes.message)
                         }
                     }
@@ -12566,8 +13010,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val holdWindowMs = escrowHoldWindowMsFor(order.paymentMethod)
         val releaseAt = order.escrowReleaseAt.takeIf { it > now && (!isPodOrder || it <= now + holdWindowMs) }
             ?: (now + holdWindowMs)
-        val fee = order.partnerCommissionAmount.coerceAtLeast(0.0)
-        val netVendor = if (order.partnerId.isNotBlank()) order.partnerNetPayout.coerceAtLeast(0.0) else (order.totalAmount - fee).coerceAtLeast(0.0)
+        val resolvedSplits = resolvePartnerSplitsForOrder(order)
+        val fee = if (resolvedSplits.isNotEmpty()) {
+            resolvedSplits.sumOf { it.adminCommissionAmount }
+        } else {
+            order.partnerCommissionAmount.coerceAtLeast(0.0)
+        }
+        val netVendor = if (resolvedSplits.isNotEmpty()) {
+            resolvedSplits.sumOf { it.partnerNetAmount }
+        } else if (order.partnerId.isNotBlank()) {
+            order.partnerNetPayout.coerceAtLeast(0.0)
+        } else {
+            0.0
+        }
+        val adminShareAmount = (order.totalAmount - netVendor).coerceAtLeast(0.0)
 
         val prevMeta = _orderEscrowMetaMap.value[order.orderId] ?: OrderEscrowMeta()
         val resolvedMode = when {
@@ -12602,6 +13058,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val existing = _escrowLedger.value.find { it.orderId == order.orderId }
         if (existing != null && existing.status != EscrowStatus.NONE) {
+            val effectiveSplits = existing.partnerSplits.ifEmpty { resolvedSplits }
             setOrderEscrowMeta(
                 order.orderId,
                 prevMeta.copy(
@@ -12611,10 +13068,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     cashlessState = if (existing.cashlessState != CashlessEscrowState.UNPAID) existing.cashlessState else targetCashlessState,
                     cashlessPaymentMode = resolvedMode,
                     deliveryOtpHash = otpHash,
-                    customerDeliveryOtpPlain = otpPlain
+                    customerDeliveryOtpPlain = otpPlain,
+                    partnerSplits = effectiveSplits
                 )
             )
             return
+        }
+
+        val resolvedPartnerDisplayName = when {
+            resolvedSplits.size > 1 -> resolvedSplits.joinToString(", ") { it.partnerName }
+            resolvedSplits.size == 1 -> resolvedSplits.first().partnerName
+            order.partnerName.isNotBlank() -> order.partnerName
+            else -> _storeProfile.value.storeName
         }
 
         val entry = EscrowLedgerEntry(
@@ -12623,9 +13088,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             customerId = order.customerId,
             customerPhone = order.customerPhone,
             partnerId = order.partnerId,
-            partnerName = order.partnerName.ifBlank { _storeProfile.value.storeName },
+            partnerName = resolvedPartnerDisplayName,
             grossAmount = order.totalAmount,
-            platformFeeAmount = fee,
+            platformFeeAmount = adminShareAmount,
             vendorPayoutAmount = netVendor,
             paymentReference = order.paymentReference,
             paymentMode = resolvedMode.name,
@@ -12638,7 +13103,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "Locked in 1-Hour Post-Delivery Product Inspection Escrow after doorstep Paystack verification & OTP handover"
             } else {
                 "Locked in 1-Hour Shoppapp Escrow (${resolvedMode.title}) until delivery & 60-minute inspection release"
-            }
+            },
+            partnerSplits = resolvedSplits
         )
         val nextLedger = listOf(entry) + _escrowLedger.value.filterNot { it.orderId == order.orderId }
         _escrowLedger.value = nextLedger
@@ -12657,7 +13123,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cashlessState = targetCashlessState,
                 cashlessPaymentMode = resolvedMode,
                 deliveryOtpHash = otpHash,
-                customerDeliveryOtpPlain = otpPlain
+                customerDeliveryOtpPlain = otpPlain,
+                partnerSplits = resolvedSplits
             )
         )
 
@@ -12705,15 +13172,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val now = System.currentTimeMillis()
             val curLedger = _escrowLedger.value
-            val nextLedger = curLedger.map { entry ->
-                if (entry.orderId == orderId) {
-                    entry.copy(
-                        status = EscrowStatus.RELEASED,
-                        releasedAt = now,
-                        note = "Buyer confirmed delivery — Payout released"
-                    )
-                } else entry
-            }
+            val existingEntry = curLedger.find { it.orderId == orderId }
+            val resolvedSplits = existingEntry?.partnerSplits?.ifEmpty { resolvePartnerSplitsForOrder(ord) }
+                ?: resolvePartnerSplitsForOrder(ord)
+            val partnerNet = if (resolvedSplits.isNotEmpty()) {
+                resolvedSplits.sumOf { it.partnerNetAmount }
+            } else if (ord.partnerId.isNotBlank()) {
+                ord.partnerNetPayout.coerceAtLeast(0.0)
+            } else 0.0
+            val adminNet = (ord.totalAmount - partnerNet).coerceAtLeast(0.0)
+
+            val releasedEntry = (existingEntry ?: EscrowLedgerEntry(
+                id = "ESC-$orderId",
+                orderId = orderId,
+                customerId = ord.customerId,
+                customerPhone = ord.customerPhone,
+                partnerId = ord.partnerId,
+                partnerName = ord.partnerName.ifBlank { _storeProfile.value.storeName },
+                grossAmount = ord.totalAmount,
+                platformFeeAmount = adminNet,
+                vendorPayoutAmount = partnerNet,
+                paymentReference = ord.paymentReference,
+                heldAt = ord.createdAt
+            )).copy(
+                status = EscrowStatus.RELEASED,
+                cashlessState = CashlessEscrowState.RELEASED,
+                deliveredAt = existingEntry?.deliveredAt?.takeIf { it > 0L } ?: now,
+                releasedAt = now,
+                note = "Buyer confirmed delivery — Payout released",
+                partnerSplits = resolvedSplits
+            )
+            val nextLedger = listOf(releasedEntry) + curLedger.filterNot { it.orderId == orderId }
             _escrowLedger.value = nextLedger
             persistEscrowLedger(nextLedger)
 
@@ -12722,10 +13211,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 orderId,
                 prevMeta.copy(
                     escrowStatus = EscrowStatus.RELEASED,
+                    cashlessState = CashlessEscrowState.RELEASED,
                     escrowAmount = prevMeta.escrowAmount.takeIf { it > 0.0 } ?: ord.totalAmount,
-                    buyerConfirmedDeliveryAt = now
+                    buyerConfirmedDeliveryAt = now,
+                    partnerSplits = resolvedSplits
                 )
             )
+            recordSplitPayoutRecordsForOrder(
+                orderId = orderId,
+                grossAmount = ord.totalAmount,
+                adminSplit = adminNet,
+                partnerId = ord.partnerId,
+                partnerName = ord.partnerName,
+                partnerSplit = partnerNet,
+                triggerSource = "buyer_confirm",
+                partnerSplits = resolvedSplits
+            )
+            creditPendingPartnerSharesForOrder(orderId = ord.orderId, portalRef = ord.paymentReference, orderFallback = ord)
             repository.updateOrderStatus(
                 orderId,
                 OrderStatus.DELIVERED,
@@ -12733,13 +13235,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
 
             val updatedWallet = _userWallet.value.copy(
-                lockedEscrowNaira = nextLedger.filter { it.status == EscrowStatus.HELD }.sumOf { it.grossAmount },
+                lockedEscrowNaira = nextLedger.filter {
+                    it.status == EscrowStatus.HELD || it.status == EscrowStatus.DELIVERY_CONFIRMED
+                }.sumOf { it.grossAmount },
                 updatedAt = now
             )
             _userWallet.value = updatedWallet
             persistUserWallet(updatedWallet)
 
             if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                repository.supabaseSync.upsertEscrowEntryToCloud(releasedEntry)
                 val sbCfg = repository.supabaseSync.getConfig()
                 val profile = _storeProfile.value
                 paystackGateway.callEscrowEndpoint(
@@ -12763,7 +13268,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 context = getApplication(),
                 dedupKey = "escrow_rel_$orderId",
                 title = "Delivery Confirmed & Escrow Released ($orderId)",
-                body = "Thank you for confirming delivery! Funds for $orderId have been released from Shoppapp Buyer-Protection Escrow to Shoppapp main account.",
+                body = "Thank you for confirming delivery! Funds for $orderId have been released from Shoppapp Buyer-Protection Escrow to Shoppapp & Partner settlement accounts.",
                 referenceId = orderId
             )
             onResult(true, "✅ Delivery confirmed & escrow released for $orderId!")
@@ -13079,23 +13584,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val now = System.currentTimeMillis()
             val cleanReason = reason.trim().ifBlank { "Admin verified delivery — Escrow released to merchant" }
+            val resolvedSplits = entry?.partnerSplits?.ifEmpty { ord?.let { resolvePartnerSplitsForOrder(it) } ?: emptyList() }
+                ?: ord?.let { resolvePartnerSplitsForOrder(it) }
+                ?: emptyList()
+            val grossAmt = entry?.grossAmount?.takeIf { it > 0.0 } ?: ord?.totalAmount ?: 0.0
+            val partnerNet = if (resolvedSplits.isNotEmpty()) {
+                resolvedSplits.sumOf { it.partnerNetAmount }
+            } else {
+                entry?.vendorPayoutAmount?.takeIf { it > 0.0 }
+                    ?: if (!ord?.partnerId.isNullOrBlank()) (ord?.partnerNetPayout ?: 0.0).coerceAtLeast(0.0) else 0.0
+            }
+            val adminNet = (grossAmt - partnerNet).coerceAtLeast(0.0)
             val baseEntry = entry ?: EscrowLedgerEntry(
                 id = "ESC-$orderId",
                 orderId = orderId,
                 customerId = ord?.customerId ?: "guest",
                 customerPhone = ord?.customerPhone.orEmpty(),
-                grossAmount = ord?.totalAmount ?: 0.0,
-                vendorPayoutAmount = ord?.totalAmount ?: 0.0,
+                partnerId = ord?.partnerId.orEmpty(),
+                partnerName = ord?.partnerName?.ifBlank { _storeProfile.value.storeName } ?: _storeProfile.value.storeName,
+                grossAmount = grossAmt,
+                platformFeeAmount = adminNet,
+                vendorPayoutAmount = partnerNet,
                 paymentReference = ord?.paymentReference.orEmpty(),
                 status = EscrowStatus.RELEASED,
                 heldAt = ord?.createdAt ?: now,
                 releasedAt = now,
-                note = cleanReason
+                note = cleanReason,
+                partnerSplits = resolvedSplits
             )
             val releasedEntry = baseEntry.copy(
                 status = EscrowStatus.RELEASED,
+                cashlessState = CashlessEscrowState.RELEASED,
+                deliveredAt = baseEntry.deliveredAt.takeIf { it > 0L } ?: now,
                 releasedAt = now,
-                note = cleanReason
+                note = cleanReason,
+                partnerSplits = resolvedSplits
             )
             val nextLedger = listOf(releasedEntry) + _escrowLedger.value.filterNot { it.orderId == orderId }
             _escrowLedger.value = nextLedger
@@ -13106,15 +13629,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 orderId,
                 prevMeta.copy(
                     escrowStatus = EscrowStatus.RELEASED,
+                    cashlessState = CashlessEscrowState.RELEASED,
                     escrowAmount = releasedEntry.grossAmount.takeIf { it > 0.0 } ?: prevMeta.escrowAmount,
-                    buyerConfirmedDeliveryAt = now
+                    buyerConfirmedDeliveryAt = now,
+                    partnerSplits = resolvedSplits
                 )
             )
+            recordSplitPayoutRecordsForOrder(
+                orderId = orderId,
+                grossAmount = grossAmt,
+                adminSplit = adminNet,
+                partnerId = releasedEntry.partnerId,
+                partnerName = releasedEntry.partnerName,
+                partnerSplit = partnerNet,
+                triggerSource = "admin_release",
+                partnerSplits = resolvedSplits
+            )
             if (ord != null) {
+                creditPendingPartnerSharesForOrder(orderId = ord.orderId, portalRef = ord.paymentReference, orderFallback = ord)
                 repository.updateOrderStatus(orderId, OrderStatus.DELIVERED, cleanReason)
             }
             val updatedWallet = _userWallet.value.copy(
-                lockedEscrowNaira = nextLedger.filter { it.status == EscrowStatus.HELD }.sumOf { it.grossAmount },
+                lockedEscrowNaira = nextLedger.filter {
+                    it.status == EscrowStatus.HELD || it.status == EscrowStatus.DELIVERY_CONFIRMED
+                }.sumOf { it.grossAmount },
                 updatedAt = now
             )
             _userWallet.value = updatedWallet
@@ -13245,37 +13783,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         entry.status == EscrowStatus.DELIVERY_CONFIRMED) &&
                     entry.releaseAfterAt in 1L..nowMillis
                 if (isEligible) {
+                    val ord = ordersById[entry.orderId]
+                    val resolvedSplits = entry.partnerSplits.ifEmpty {
+                        ord?.let { resolvePartnerSplitsForOrder(it) } ?: emptyList()
+                    }
                     val prevMeta = _orderEscrowMetaMap.value[entry.orderId] ?: OrderEscrowMeta()
                     setOrderEscrowMeta(
                         entry.orderId,
                         prevMeta.copy(
                             escrowStatus = EscrowStatus.RELEASED,
                             cashlessState = CashlessEscrowState.RELEASED,
-                            buyerConfirmedDeliveryAt = nowMillis
+                            buyerConfirmedDeliveryAt = nowMillis,
+                            partnerSplits = resolvedSplits
                         )
                     )
-                    val ord = ordersById[entry.orderId]
+                    val partnerNet = if (resolvedSplits.isNotEmpty()) {
+                        resolvedSplits.sumOf { it.partnerNetAmount }
+                    } else entry.vendorPayoutAmount
+                    val adminNet = entry.platformFeeAmount.takeIf { it > 0.0 }
+                        ?: (entry.grossAmount - partnerNet).coerceAtLeast(0.0)
                     recordSplitPayoutRecordsForOrder(
                         orderId = entry.orderId,
                         grossAmount = entry.grossAmount,
-                        adminSplit = entry.platformFeeAmount.takeIf { it > 0.0 } ?: (entry.grossAmount - entry.vendorPayoutAmount).coerceAtLeast(0.0),
+                        adminSplit = adminNet,
                         partnerId = entry.partnerId,
                         partnerName = entry.partnerName,
-                        partnerSplit = entry.vendorPayoutAmount,
-                        triggerSource = "cron"
+                        partnerSplit = partnerNet,
+                        triggerSource = "cron",
+                        partnerSplits = resolvedSplits
                     )
+                    if (ord != null) {
+                        creditPendingPartnerSharesForOrder(orderId = ord.orderId, portalRef = ord.paymentReference, orderFallback = ord)
+                    }
                     recordEscrowAuditLog(
                         orderId = entry.orderId,
                         actorRole = "CRON",
                         actorId = "1hr_auto_release",
                         action = "ESCROW_AUTO_RELEASED_1HR_EXPIRY",
-                        summary = "1-hour Escrow timer expired — auto-released ₦${entry.grossAmount.toInt()} (${ord?.paymentMethod?.title ?: entry.paymentMode}) to Shoppapp account."
+                        summary = "1-hour Escrow timer expired — auto-released ₦${entry.grossAmount.toInt()} (${ord?.paymentMethod?.title ?: entry.paymentMode}) across ${resolvedSplits.size.coerceAtLeast(1)} settlement split(s)."
                     )
                     val releasedEntry = entry.copy(
                         status = EscrowStatus.RELEASED,
                         cashlessState = CashlessEscrowState.RELEASED,
                         releasedAt = nowMillis,
-                        note = "Auto-released & split-settled to Shoppapp account after 1-hour Escrow window expired"
+                        note = "Auto-released & split-settled to Shoppapp & partner accounts after 1-hour Escrow window expired",
+                        partnerSplits = resolvedSplits
                     )
                     releasedEntriesForCloud.add(releasedEntry)
                     releasedEntry
@@ -13298,7 +13850,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     repository.updateOrderStatus(
                         rel.orderId,
                         targetSt,
-                        "1-Hour Escrow auto-released & split-settled to Shoppapp account"
+                        "1-Hour Escrow auto-released & split-settled to Shoppapp & Partner accounts"
                     )
                 }
             }
@@ -13509,10 +14061,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         partnerId: String,
         partnerName: String,
         partnerSplit: Double,
-        triggerSource: String
+        triggerSource: String,
+        partnerSplits: List<PartnerOrderSplit> = emptyList()
     ) {
+        val now = System.currentTimeMillis()
         val existingKeys = _escrowPayouts.value.map { it.payoutKey }.toHashSet()
         val added = mutableListOf<EscrowPayoutRecord>()
+
+        val effectivePartnerSplits = when {
+            partnerSplits.isNotEmpty() -> partnerSplits.filter { it.partnerId.isNotBlank() && it.partnerNetAmount > 0.0 }
+            partnerId.isNotBlank() && partnerSplit > 0.0 -> listOf(
+                PartnerOrderSplit(
+                    partnerId = partnerId,
+                    partnerName = partnerName,
+                    partnerNetAmount = partnerSplit
+                )
+            )
+            else -> emptyList()
+        }
+
+        val resolvedAdminSplit = if (adminSplit > 0.0) {
+            adminSplit
+        } else {
+            (grossAmount - effectivePartnerSplits.sumOf { it.partnerNetAmount }).coerceAtLeast(0.0)
+        }
+
         val adminKey = "$orderId::ADMIN"
         if (adminKey !in existingKeys) {
             added.add(
@@ -13521,40 +14094,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     payoutKey = adminKey,
                     orderId = orderId,
                     recipientType = "ADMIN",
-                    amountNaira = adminSplit.coerceAtLeast(0.0),
+                    amountNaira = resolvedAdminSplit.coerceAtLeast(0.0),
                     paystackTransferRef = "ADM-SPLIT-$orderId",
                     status = "success",
-                    triggerSource = triggerSource
+                    triggerSource = triggerSource,
+                    createdAt = now
                 )
             )
         }
-        if (partnerId.isNotBlank() && partnerSplit > 0.0) {
-            val partnerKey = "$orderId::PARTNER::$partnerId"
-            if (partnerKey !in existingKeys) {
-                val rule = _partnerSubaccountRules.value.find { it.partnerId == partnerId }
-                val org = _partnerOrganizations.value.find { it.id == partnerId }
+
+        effectivePartnerSplits.forEach { split ->
+            val pId = split.partnerId.trim()
+            val pKey = "$orderId::PARTNER::$pId"
+            if (pId.isNotBlank() && split.partnerNetAmount > 0.0 && pKey !in existingKeys) {
+                val rule = _partnerSubaccountRules.value.find { it.partnerId == pId }
+                val org = _partnerOrganizations.value.find { it.id == pId }
                 added.add(
                     EscrowPayoutRecord(
-                        id = "PAY-PTR-$orderId-$partnerId",
-                        payoutKey = partnerKey,
+                        id = "PAY-PTR-$orderId-$pId",
+                        payoutKey = pKey,
                         orderId = orderId,
                         recipientType = "PARTNER",
-                        partnerId = partnerId,
-                        partnerName = partnerName.ifBlank { org?.businessName.orEmpty() },
+                        partnerId = pId,
+                        partnerName = split.partnerName.ifBlank { org?.businessName.orEmpty() },
                         recipientCode = rule?.recipientCode?.ifBlank { org?.paystackRecipientCode.orEmpty() }.orEmpty(),
                         subaccountCode = rule?.subaccountCode?.ifBlank { org?.paystackSubaccountCode.orEmpty() }.orEmpty(),
-                        amountNaira = partnerSplit.coerceAtLeast(0.0),
-                        paystackTransferRef = "PTR-$orderId-${partnerId.takeLast(4)}",
+                        amountNaira = split.partnerNetAmount.coerceAtLeast(0.0),
+                        paystackTransferRef = "PTR-$orderId-${pId.takeLast(4)}",
                         status = "success",
-                        triggerSource = triggerSource
+                        triggerSource = triggerSource,
+                        createdAt = now
                     )
                 )
             }
         }
+
         if (added.isNotEmpty()) {
             val next = added + _escrowPayouts.value
             _escrowPayouts.value = next
             persistEscrowPayouts(next)
+            viewModelScope.launch {
+                if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                    repository.supabaseSync.upsertEscrowPayoutsToCloud(added)
+                }
+            }
         }
     }
 
@@ -13585,6 +14168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cashlessMode: CashlessPaymentMode,
         deliveryConditionTitle: String,
         deliveryFeeAmount: Double,
+        vatAmount: Double = 0.0,
         customBargainTotal: Double? = null,
         appliedCouponCode: String = "",
         couponDiscountAmount: Double = 0.0,
@@ -13605,7 +14189,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val subtotal = items.sumOf { it.unitPrice * it.quantity }
             val safeCoupon = couponDiscountAmount.coerceIn(0.0, subtotal)
             val safeLoyalty = loyaltyDiscountAmount.coerceIn(0.0, (subtotal - safeCoupon).coerceAtLeast(0.0))
-            val expectedTotal = customBargainTotal ?: ((subtotal - safeCoupon - safeLoyalty).coerceAtLeast(0.0) + deliveryFeeAmount)
+            val safeVat = vatAmount.coerceAtLeast(0.0)
+            val expectedTotal = customBargainTotal ?: ((subtotal - safeCoupon - safeLoyalty).coerceAtLeast(0.0) + deliveryFeeAmount.coerceAtLeast(0.0) + safeVat)
 
             if (cashlessMode.isDoorstep) {
                 val (eligible, reason) = checkPayOnArrivalEligibility(expectedTotal, deliveryZoneLabel.ifBlank { deliveryAddress })
@@ -13673,6 +14258,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 senderName = customerName,
                 deliveryConditionTitle = deliveryConditionTitle,
                 deliveryFeeAmount = deliveryFeeAmount,
+                vatAmount = safeVat,
                 receiptImageUrl = "",
                 customBargainTotal = customBargainTotal,
                 appliedCouponCode = appliedCouponCode,
@@ -13805,7 +14391,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 repository.supabaseSync.syncOrderToCloud(enrichedForSync)
                                 val sbCfg = repository.supabaseSync.getConfig()
                                 val rule = _partnerSubaccountRules.value.find { it.partnerId == createdOrder.partnerId }
-                                val splitPartnerNaira = if (createdOrder.partnerNetPayout > 0.0) createdOrder.partnerNetPayout else 0.0
+                                val orderSplits = createdOrder.partnerSplits
+                                val splitPartnerNaira = if (orderSplits.isNotEmpty()) {
+                                    orderSplits.sumOf { it.partnerNetAmount }
+                                } else {
+                                    createdOrder.partnerNetPayout.coerceAtLeast(0.0)
+                                }
                                 paystackGateway.createCashlessPaystackPayment(
                                     supabaseUrl = sbCfg.url,
                                     supabaseAnonKey = sbCfg.anonKey,
@@ -13822,6 +14413,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     partnerName = createdOrder.partnerName,
                                     subaccountCode = rule?.subaccountCode.orEmpty(),
                                     partnerSplitNaira = splitPartnerNaira,
+                                    partnerSplits = orderSplits,
                                     referenceOverride = "CONV-${createdOrder.orderId}",
                                     callbackUrl = profileSnapshot.paystackCallbackUrl
                                 )
@@ -13844,7 +14436,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val profile = _storeProfile.value
                         val remainder = (createdOrder.totalAmount - effectiveWalletAmt).coerceAtLeast(1.0)
                         val rule = _partnerSubaccountRules.value.find { it.partnerId == createdOrder.partnerId }
-                        val splitPartnerNaira = if (createdOrder.partnerNetPayout > 0.0) createdOrder.partnerNetPayout else 0.0
+                        val orderSplits = createdOrder.partnerSplits
+                        val splitPartnerNaira = if (orderSplits.isNotEmpty()) {
+                            orderSplits.sumOf { it.partnerNetAmount }
+                        } else {
+                            createdOrder.partnerNetPayout.coerceAtLeast(0.0)
+                        }
                         val psResult = paystackGateway.createCashlessPaystackPayment(
                             supabaseUrl = sbCfg.url,
                             supabaseAnonKey = sbCfg.anonKey,
@@ -13861,6 +14458,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             partnerName = createdOrder.partnerName,
                             subaccountCode = rule?.subaccountCode.orEmpty(),
                             partnerSplitNaira = splitPartnerNaira,
+                            partnerSplits = orderSplits,
                             referenceOverride = ref,
                             callbackUrl = profile.paystackCallbackUrl
                         )
@@ -13876,7 +14474,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 virtualAccountName = psResult.accountName,
                                 virtualAccountExpiresAtMs = acctExp,
                                 doorstepQrPayload = psResult.doorstepQrPayload,
-                                doorstepPaymentUrl = psResult.authorizationUrl
+                                doorstepPaymentUrl = psResult.authorizationUrl,
+                                partnerSplits = orderSplits
                             )
                         )
                         if (psResult.accountNumber.isNotBlank()) {
@@ -13918,6 +14517,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 authorizationUrl = psResult.authorizationUrl,
                                 statusMessage = "Complete Card / USSD payment via Paystack."
                             )
+                        } else if (!psResult.success && !repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                            val msgLower = psResult.message.lowercase(Locale.US)
+                            val looksLikeNet = msgLower.contains("timeout") || msgLower.contains("failed to connect") ||
+                                msgLower.contains("unable to resolve") || msgLower.contains("network")
+                            if (looksLikeNet) {
+                                markCheckoutPaymentFailedForNetworkOrDecline(
+                                    orderId = createdOrder.orderId,
+                                    reason = psResult.message,
+                                    isNetworkDisruption = true,
+                                    reference = psResult.reference,
+                                    channel = cashlessMode.title
+                                )
+                            } else {
+                                markCheckoutPaymentInconclusive(
+                                    orderId = createdOrder.orderId,
+                                    reason = psResult.message,
+                                    reference = psResult.reference,
+                                    channel = cashlessMode.title
+                                )
+                            }
                         }
                         recordEscrowAuditLog(
                             orderId = createdOrder.orderId,
@@ -14047,18 +14666,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onResult(false, "", "Order $orderId not found.")
                 return@launch
             }
-            // Strict currency & exact kobo amount check
+            // Strict currency & exact kobo amount check (< and > declined)
             val expectedKobo = Math.round(ord.totalAmount * 100.0)
             val paidKobo = Math.round(paidAmountNaira * 100.0)
             if (!currency.equals("NGN", ignoreCase = true) || (expectedKobo > 0L && paidKobo != expectedKobo)) {
+                val ( _, mismatchReason ) = validateExactPayableAmount(ord.totalAmount, paidAmountNaira)
+                val declineSummary = if (!currency.equals("NGN", ignoreCase = true)) {
+                    "Declined: expected NGN currency, received $currency."
+                } else {
+                    mismatchReason
+                }
                 recordEscrowAuditLog(
                     orderId = orderId,
                     actorRole = "WEBHOOK",
                     actorId = "paystack",
                     action = "PAYMENT_AMOUNT_MISMATCH_BLOCKED",
-                    summary = "Rejected webhook payment: expected ${expectedKobo}k ($currency), received ${paidKobo}k."
+                    summary = "$declineSummary (expected ${expectedKobo}k, received ${paidKobo}k)."
                 )
-                onResult(false, "", "Exact NGN amount match required before locking escrow.")
+                markCheckoutPaymentFailedForNetworkOrDecline(
+                    orderId = orderId,
+                    reason = declineSummary,
+                    isNetworkDisruption = false,
+                    paidNaira = paidAmountNaira,
+                    expectedNaira = ord.totalAmount,
+                    reference = reference.ifBlank { ord.paymentReference },
+                    channel = channelLabel
+                )
+                onResult(false, "", declineSummary)
                 return@launch
             }
             // Idempotency guard: if already in escrow with OTP, do not regenerate or double-credit
@@ -14073,6 +14707,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val nowMs = System.currentTimeMillis()
             val releaseDeadline = nowMs + ONE_HOUR_INSPECTION_ESCROW_MS
             val cleanRef = reference.ifBlank { ord.paymentReference }
+            val resolvedSplits = resolvePartnerSplitsForOrder(ord)
             val note = "Payment Confirmed — Locked in Escrow ($channelLabel) • Ref $cleanRef • 4-Digit Delivery OTP Issued"
 
             ShopNotificationHelper.clearFailedPaymentCooldown(getApplication(), orderId)
@@ -14085,21 +14720,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     escrowReleaseAt = releaseDeadline,
                     cashlessState = CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
                     deliveryOtpHash = otpHash,
-                    customerDeliveryOtpPlain = otpPlain
+                    customerDeliveryOtpPlain = otpPlain,
+                    partnerSplits = resolvedSplits
+                )
+            )
+            setOrderPaymentOutcome(
+                orderId,
+                CheckoutPaymentOutcomeState(
+                    orderId = orderId,
+                    outcome = CheckoutPaymentOutcome.PAYMENT_COMPLETED,
+                    headline = "Payment Completed & Locked in Escrow",
+                    detailMessage = "Paystack received & processed exact payment of ₦${String.format(Locale.US, "%,.0f", ord.totalAmount)} via $channelLabel.",
+                    reference = cleanRef,
+                    expectedNaira = ord.totalAmount,
+                    paidNaira = paidAmountNaira,
+                    channel = channelLabel
                 )
             )
             repository.updateOrderStatus(orderId, OrderStatus.CONFIRMED, note)
 
-            val partnerFee = ord.partnerCommissionAmount.coerceAtLeast(0.0)
-            val partnerNet = if (ord.partnerId.isNotBlank()) ord.partnerNetPayout.coerceAtLeast(0.0) else 0.0
+            val partnerNet = if (resolvedSplits.isNotEmpty()) {
+                resolvedSplits.sumOf { it.partnerNetAmount }
+            } else if (ord.partnerId.isNotBlank()) {
+                ord.partnerNetPayout.coerceAtLeast(0.0)
+            } else 0.0
             val adminNet = (ord.totalAmount - partnerNet).coerceAtLeast(0.0)
+            val resolvedPartnerLabel = if (resolvedSplits.size > 1) {
+                resolvedSplits.joinToString(", ") { it.partnerName }
+            } else {
+                resolvedSplits.firstOrNull()?.partnerName ?: ord.partnerName.ifBlank { _storeProfile.value.storeName }
+            }
             val entry = EscrowLedgerEntry(
                 id = "ESCTX-$orderId",
                 orderId = orderId,
                 customerId = ord.customerId,
                 customerPhone = ord.customerPhone,
                 partnerId = ord.partnerId,
-                partnerName = ord.partnerName.ifBlank { _storeProfile.value.storeName },
+                partnerName = resolvedPartnerLabel,
                 grossAmount = ord.totalAmount,
                 platformFeeAmount = adminNet,
                 vendorPayoutAmount = partnerNet,
@@ -14109,11 +14766,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 status = EscrowStatus.HELD,
                 heldAt = nowMs,
                 releaseAfterAt = releaseDeadline,
-                note = note
+                note = note,
+                partnerSplits = resolvedSplits
             )
             val nextLedger = listOf(entry) + _escrowLedger.value.filterNot { it.orderId == orderId }
             _escrowLedger.value = nextLedger
             persistEscrowLedger(nextLedger)
+            creditPendingPartnerSharesForOrder(orderId = ord.orderId, portalRef = ord.paymentReference, orderFallback = ord)
 
             val updatedWallet = _userWallet.value.copy(
                 lockedEscrowNaira = nextLedger.filter {
@@ -14265,6 +14924,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val cleanRef = ord.paymentReference.ifBlank { "CONV-$orderId" }
             val note = "Admin Verified Conventional Credit ($channelLabel) • Ref $cleanRef • Locked in 1-Hr Escrow & 4-Digit Delivery OTP Issued"
 
+            val resolvedSplits = resolvePartnerSplitsForOrder(ord)
             ShopNotificationHelper.clearFailedPaymentCooldown(getApplication(), orderId)
             setOrderCreditState(orderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
             setOrderEscrowMeta(
@@ -14276,20 +14936,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     cashlessState = CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
                     cashlessPaymentMode = CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT,
                     deliveryOtpHash = otpHash,
-                    customerDeliveryOtpPlain = otpPlain
+                    customerDeliveryOtpPlain = otpPlain,
+                    partnerSplits = resolvedSplits
+                )
+            )
+            setOrderPaymentOutcome(
+                orderId,
+                CheckoutPaymentOutcomeState(
+                    orderId = orderId,
+                    outcome = CheckoutPaymentOutcome.PAYMENT_COMPLETED,
+                    headline = "Payment Completed & Locked in Escrow",
+                    detailMessage = "Conventional transfer ($channelLabel) verified and locked in 1-Hour Escrow for order $orderId.",
+                    reference = cleanRef,
+                    expectedNaira = ord.totalAmount,
+                    paidNaira = ord.totalAmount,
+                    channel = channelLabel
                 )
             )
             repository.updateOrderStatus(orderId, OrderStatus.CONFIRMED, note)
 
-            val partnerNet = if (ord.partnerId.isNotBlank()) ord.partnerNetPayout.coerceAtLeast(0.0) else 0.0
+            val partnerNet = if (resolvedSplits.isNotEmpty()) {
+                resolvedSplits.sumOf { it.partnerNetAmount }
+            } else if (ord.partnerId.isNotBlank()) {
+                ord.partnerNetPayout.coerceAtLeast(0.0)
+            } else 0.0
             val adminNet = (ord.totalAmount - partnerNet).coerceAtLeast(0.0)
+            val resolvedPartnerLabel = if (resolvedSplits.size > 1) {
+                resolvedSplits.joinToString(", ") { it.partnerName }
+            } else {
+                resolvedSplits.firstOrNull()?.partnerName ?: ord.partnerName.ifBlank { _storeProfile.value.storeName }
+            }
             val entry = EscrowLedgerEntry(
                 id = "ESCTX-$orderId",
                 orderId = orderId,
                 customerId = ord.customerId,
                 customerPhone = ord.customerPhone,
                 partnerId = ord.partnerId,
-                partnerName = ord.partnerName.ifBlank { _storeProfile.value.storeName },
+                partnerName = resolvedPartnerLabel,
                 grossAmount = ord.totalAmount,
                 platformFeeAmount = adminNet,
                 vendorPayoutAmount = partnerNet,
@@ -14299,11 +14982,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 status = EscrowStatus.HELD,
                 heldAt = nowMs,
                 releaseAfterAt = releaseDeadline,
-                note = note
+                note = note,
+                partnerSplits = resolvedSplits
             )
             val nextLedger = listOf(entry) + _escrowLedger.value.filterNot { it.orderId == orderId }
             _escrowLedger.value = nextLedger
             persistEscrowLedger(nextLedger)
+            creditPendingPartnerSharesForOrder(orderId = ord.orderId, portalRef = ord.paymentReference, orderFallback = ord)
 
             val (cId, cEmail, cPhone) = resolveOrLinkCheckoutCustomerProfile(
                 name = ord.customerName,
@@ -14440,9 +15125,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             repository.updateOrderStatus(orderId, OrderStatus.DELIVERED, note)
 
-            val partnerNet = if (ord.partnerId.isNotBlank()) ord.partnerNetPayout.coerceAtLeast(0.0) else 0.0
-            val adminNet = (ord.totalAmount - partnerNet).coerceAtLeast(0.0)
             val existingEntry = _escrowLedger.value.find { it.orderId == orderId }
+            val resolvedSplits = existingEntry?.partnerSplits?.ifEmpty { resolvePartnerSplitsForOrder(ord) }
+                ?: resolvePartnerSplitsForOrder(ord)
+            val partnerNet = if (resolvedSplits.isNotEmpty()) {
+                resolvedSplits.sumOf { it.partnerNetAmount }
+            } else if (ord.partnerId.isNotBlank()) {
+                ord.partnerNetPayout.coerceAtLeast(0.0)
+            } else 0.0
+            val adminNet = (ord.totalAmount - partnerNet).coerceAtLeast(0.0)
             val updatedEntry = (existingEntry ?: EscrowLedgerEntry(
                 id = "ESCTX-$orderId",
                 orderId = orderId,
@@ -14453,7 +15144,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 grossAmount = ord.totalAmount,
                 platformFeeAmount = adminNet,
                 vendorPayoutAmount = partnerNet,
-                paymentReference = ord.paymentReference
+                paymentReference = ord.paymentReference,
+                partnerSplits = resolvedSplits
             )).copy(
                 cashlessState = CashlessEscrowState.IN_ESCROW_1HR_INSPECTION,
                 status = EscrowStatus.DELIVERY_CONFIRMED,
@@ -14461,14 +15153,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 otpVerifiedAt = nowMs,
                 otpGpsCoords = gpsCoords,
                 releaseAfterAt = expiresAtMs,
-                note = note
+                note = note,
+                partnerSplits = resolvedSplits
             )
             val nextLedger = listOf(updatedEntry) + _escrowLedger.value.filterNot { it.orderId == orderId }
             _escrowLedger.value = nextLedger
             persistEscrowLedger(nextLedger)
-            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
-                repository.supabaseSync.upsertEscrowEntryToCloud(updatedEntry)
-            }
             if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
                 repository.supabaseSync.upsertEscrowEntryToCloud(updatedEntry)
             }
@@ -14511,7 +15201,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val now = System.currentTimeMillis()
-            val partnerNet = if (ord.partnerId.isNotBlank()) ord.partnerNetPayout.coerceAtLeast(0.0) else 0.0
+            val existingEntry = _escrowLedger.value.find { it.orderId == orderId }
+            val resolvedSplits = existingEntry?.partnerSplits?.ifEmpty { resolvePartnerSplitsForOrder(ord) }
+                ?: resolvePartnerSplitsForOrder(ord)
+            val partnerNet = if (resolvedSplits.isNotEmpty()) {
+                resolvedSplits.sumOf { it.partnerNetAmount }
+            } else if (ord.partnerId.isNotBlank()) {
+                ord.partnerNetPayout.coerceAtLeast(0.0)
+            } else 0.0
             val adminNet = (ord.totalAmount - partnerNet).coerceAtLeast(0.0)
 
             setOrderEscrowMeta(
@@ -14519,19 +15216,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 prevMeta.copy(
                     escrowStatus = EscrowStatus.RELEASED,
                     cashlessState = CashlessEscrowState.RELEASED,
-                    buyerConfirmedDeliveryAt = now
+                    buyerConfirmedDeliveryAt = now,
+                    partnerSplits = resolvedSplits
                 )
             )
-            val nextLedger = _escrowLedger.value.map { entry ->
-                if (entry.orderId == orderId) {
-                    entry.copy(
-                        status = EscrowStatus.RELEASED,
-                        cashlessState = CashlessEscrowState.RELEASED,
-                        releasedAt = now,
-                        note = "Product Verified by Buyer — Released Funds Early"
-                    )
-                } else entry
-            }
+            setOrderPaymentOutcome(
+                orderId,
+                CheckoutPaymentOutcomeState(
+                    orderId = orderId,
+                    outcome = CheckoutPaymentOutcome.PAYMENT_COMPLETED,
+                    headline = "Payment Completed & Settled",
+                    detailMessage = "Buyer verified delivery early and released ₦${String.format(Locale.US, "%,.0f", ord.totalAmount)} from escrow.",
+                    reference = ord.paymentReference,
+                    expectedNaira = ord.totalAmount,
+                    paidNaira = ord.totalAmount,
+                    channel = ord.paymentMethod.title
+                )
+            )
+            val releasedEntry = (existingEntry ?: EscrowLedgerEntry(
+                id = "ESCTX-$orderId",
+                orderId = orderId,
+                customerId = ord.customerId,
+                customerPhone = ord.customerPhone,
+                partnerId = ord.partnerId,
+                partnerName = ord.partnerName.ifBlank { _storeProfile.value.storeName },
+                grossAmount = ord.totalAmount,
+                platformFeeAmount = adminNet,
+                vendorPayoutAmount = partnerNet,
+                paymentReference = ord.paymentReference,
+                heldAt = ord.createdAt
+            )).copy(
+                status = EscrowStatus.RELEASED,
+                cashlessState = CashlessEscrowState.RELEASED,
+                deliveredAt = existingEntry?.deliveredAt?.takeIf { it > 0L } ?: now,
+                releasedAt = now,
+                note = "Product Verified by Buyer — Released Funds Early",
+                partnerSplits = resolvedSplits
+            )
+            val nextLedger = listOf(releasedEntry) + _escrowLedger.value.filterNot { it.orderId == orderId }
             _escrowLedger.value = nextLedger
             persistEscrowLedger(nextLedger)
 
@@ -14542,8 +15264,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 partnerId = ord.partnerId,
                 partnerName = ord.partnerName,
                 partnerSplit = partnerNet,
-                triggerSource = "buyer_early_release"
+                triggerSource = "buyer_early_release",
+                partnerSplits = resolvedSplits
             )
+            creditPendingPartnerSharesForOrder(orderId = ord.orderId, portalRef = ord.paymentReference, orderFallback = ord)
             recordEscrowAuditLog(
                 orderId = orderId,
                 actorRole = "CUSTOMER",
@@ -14553,6 +15277,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
 
             if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                repository.supabaseSync.upsertEscrowEntryToCloud(releasedEntry)
                 val sbCfg = repository.supabaseSync.getConfig()
                 paystackGateway.processEscrowRelease(
                     supabaseUrl = sbCfg.url,
@@ -14726,7 +15451,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             adminReleaseEscrowForOrder(orderId, reason) { ok, msg ->
                 if (ok && ord != null) {
-                    val partnerNet = if (ord.partnerId.isNotBlank()) ord.partnerNetPayout.coerceAtLeast(0.0) else 0.0
+                    val resolvedSplits = ord.partnerSplits.ifEmpty { resolvePartnerSplitsForOrder(ord) }
+                    val partnerNet = if (resolvedSplits.isNotEmpty()) {
+                        resolvedSplits.sumOf { it.partnerNetAmount }
+                    } else if (ord.partnerId.isNotBlank()) {
+                        ord.partnerNetPayout.coerceAtLeast(0.0)
+                    } else 0.0
                     val adminNet = (ord.totalAmount - partnerNet).coerceAtLeast(0.0)
                     recordSplitPayoutRecordsForOrder(
                         orderId = orderId,
@@ -14735,7 +15465,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         partnerId = ord.partnerId,
                         partnerName = ord.partnerName,
                         partnerSplit = partnerNet,
-                        triggerSource = "admin_force_release"
+                        triggerSource = "admin_force_release",
+                        partnerSplits = resolvedSplits
                     )
                     recordEscrowAuditLog(
                         orderId = orderId,
@@ -14872,6 +15603,572 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             processExpiredEscrowReleasesLocalAndCloud()
             onResult?.invoke(true, "Synced live Escrow Dashboard, Splits & Audit Logs from Supabase.")
         }
+    }
+
+    // =========================================================================
+    // MULTI-PARTNER SEPARATE SETTLEMENT LEDGER & MOU-GATED PARTNER DASHBOARD
+    // =========================================================================
+
+    fun computePartnerOrderSplits(
+        items: List<CartItem>,
+        discountFactor: Double = 1.0
+    ): List<PartnerOrderSplit> {
+        val partnerItems = items.filter { it.product.partnerId.isNotBlank() }
+        if (partnerItems.isEmpty()) return emptyList()
+        val factor = discountFactor.coerceIn(0.0, 1.0)
+        return partnerItems.groupBy { it.product.partnerId }.map { (pid, pItems) ->
+            val org = _partnerOrganizations.value.find { it.id == pid }
+            val rule = _partnerSubaccountRules.value.find { it.partnerId == pid }
+            val pName = org?.businessName?.ifBlank { pItems.firstOrNull()?.product?.partnerName.orEmpty() }
+                ?: pItems.firstOrNull()?.product?.partnerName.orEmpty().ifBlank { pid }
+            val units = pItems.sumOf { it.quantity.coerceAtLeast(1) }
+            val gross = pItems.sumOf { (it.unitPrice * it.quantity) * factor }
+            val commission = pItems.sumOf { item ->
+                val pct = (item.product.partnerCommissionPercent.takeIf { it > 0.0 }
+                    ?: org?.stipulatedCommissionPercent
+                    ?: rule?.adminFeePercent
+                    ?: 10.0).coerceIn(0.0, 95.0)
+                ((item.unitPrice * item.quantity) * factor) * (pct / 100.0)
+            }
+            val partnerNet = (gross - commission).coerceAtLeast(0.0)
+            val effPct = if (gross > 0.0) Math.round((commission / gross) * 1000.0) / 10.0
+            else (org?.stipulatedCommissionPercent ?: 10.0)
+            PartnerOrderSplit(
+                partnerId = pid,
+                partnerName = pName,
+                grossAmount = gross,
+                commissionPercent = effPct,
+                adminCommissionAmount = commission,
+                partnerNetAmount = partnerNet,
+                unitsCount = units,
+                subaccountCode = rule?.subaccountCode?.ifBlank { org?.paystackSubaccountCode.orEmpty() }
+                    ?: org?.paystackSubaccountCode.orEmpty(),
+                recipientCode = rule?.recipientCode?.ifBlank { org?.paystackRecipientCode.orEmpty() }
+                    ?: org?.paystackRecipientCode.orEmpty(),
+                itemsLabel = pItems.joinToString(", ") { "${it.quantity}x ${it.product.title}" }
+            )
+        }
+    }
+
+    fun resolvePartnerSplitsForOrder(order: Order): List<PartnerOrderSplit> {
+        if (order.partnerSplits.isNotEmpty()) return order.partnerSplits
+        val metaSplits = _orderEscrowMetaMap.value[order.orderId]?.partnerSplits.orEmpty()
+        if (metaSplits.isNotEmpty()) return metaSplits
+        val entrySplits = _escrowLedger.value.find { it.orderId == order.orderId }?.partnerSplits.orEmpty()
+        if (entrySplits.isNotEmpty()) return entrySplits
+        if (order.partnerId.isBlank()) return emptyList()
+
+        val gross = (order.partnerCommissionAmount + order.partnerNetPayout)
+            .takeIf { it > 0.0 } ?: order.totalAmount.coerceAtLeast(0.0)
+        val commission = order.partnerCommissionAmount.coerceAtLeast(0.0)
+        val net = if (order.partnerNetPayout > 0.0) {
+            order.partnerNetPayout.coerceAtLeast(0.0)
+        } else {
+            (gross - commission).coerceAtLeast(0.0)
+        }
+        val pct = if (gross > 0.0) Math.round((commission / gross) * 1000.0) / 10.0 else 10.0
+        val org = _partnerOrganizations.value.find { it.id == order.partnerId }
+        val rule = _partnerSubaccountRules.value.find { it.partnerId == order.partnerId }
+        return listOf(
+            PartnerOrderSplit(
+                partnerId = order.partnerId,
+                partnerName = order.partnerName.ifBlank { org?.businessName.orEmpty() },
+                grossAmount = gross,
+                commissionPercent = pct,
+                adminCommissionAmount = commission,
+                partnerNetAmount = net,
+                unitsCount = 1,
+                subaccountCode = rule?.subaccountCode?.ifBlank { org?.paystackSubaccountCode.orEmpty() }
+                    ?: org?.paystackSubaccountCode.orEmpty(),
+                recipientCode = rule?.recipientCode?.ifBlank { org?.paystackRecipientCode.orEmpty() }
+                    ?: org?.paystackRecipientCode.orEmpty(),
+                itemsLabel = order.itemsSummary
+            )
+        )
+    }
+
+    val partnerMouActivationState: StateFlow<PartnerMouActivationState> = combine(
+        _currentCustomer,
+        _partnerOrganizations
+    ) { customer, orgs ->
+        if (customer == null) {
+            return@combine PartnerMouActivationState(
+                status = PartnerMouActivationStatus.INACTIVE_NO_CUSTOMER,
+                isActive = false,
+                statusLabel = "Inactive • Sign in to access Partner Escrow",
+                helperMessage = "Sign in to your Shoppapp customer account and complete a signed Partnership MOU to activate your Partner Escrow Dashboard."
+            )
+        }
+        val custPhoneTail = normalizePhoneTail(customer.phoneNumber)
+        val matchedOrgs = orgs.filter { org ->
+            val idMatch = org.customerId.isNotBlank() && org.customerId == customer.id
+            val phoneMatch = custPhoneTail.length >= 7 &&
+                normalizePhoneTail(org.ownerPhone) == custPhoneTail
+            idMatch || phoneMatch
+        }
+        val finalizedOrgs = matchedOrgs.filter { it.status == PartnerAgreementStatus.FINALIZED }
+        when {
+            finalizedOrgs.isNotEmpty() -> {
+                val primary = finalizedOrgs.first()
+                PartnerMouActivationState(
+                    status = PartnerMouActivationStatus.ACTIVE_MOU_FINALIZED,
+                    isActive = true,
+                    matchedPartner = primary,
+                    allMatchedPartners = finalizedOrgs,
+                    statusLabel = "Active • Signed MOU (${primary.businessName})",
+                    helperMessage = "Your Partnership MOU is finalized. Viewing only ${primary.businessName}'s escrow and settlement records."
+                )
+            }
+            matchedOrgs.isNotEmpty() -> {
+                val pending = matchedOrgs.first()
+                PartnerMouActivationState(
+                    status = PartnerMouActivationStatus.INACTIVE_MOU_PENDING,
+                    isActive = false,
+                    matchedPartner = pending,
+                    allMatchedPartners = matchedOrgs,
+                    statusLabel = "Inactive • Partnership MOU Pending Admin Signature",
+                    helperMessage = "Your MOU application for ${pending.businessName} is pending Admin counter-signature & finalization. Complete MOU signing in Partnership to activate your Partner Escrow Dashboard."
+                )
+            }
+            else -> {
+                PartnerMouActivationState(
+                    status = PartnerMouActivationStatus.INACTIVE_NO_MOU,
+                    isActive = false,
+                    statusLabel = "Inactive • Partnership MOU Required",
+                    helperMessage = "Complete and sign a Partnership MOU with Shoppapp Admin first. Your Partner Escrow Dashboard activates automatically once your MOU is signed and finalized."
+                )
+            }
+        }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        PartnerMouActivationState()
+    )
+
+    private fun buildSummaryForPartner(
+        partnerId: String,
+        partnerName: String,
+        subaccountCode: String,
+        recipientCode: String,
+        orders: List<Order>,
+        ledger: List<EscrowLedgerEntry>,
+        payouts: List<EscrowPayoutRecord>
+    ): PartnerEscrowDashboardSummary {
+        val ledgerByOrder = ledger.associateBy { it.orderId }
+        val payoutsForPartner = payouts.filter { p ->
+            p.recipientType.equals("PARTNER", ignoreCase = true) && p.partnerId == partnerId
+        }
+        val payoutsByOrder = payoutsForPartner.associateBy { it.orderId }
+
+        val seenOrderIds = HashSet<String>()
+        val rows = mutableListOf<PartnerEscrowTransactionRow>()
+
+        orders.forEach { ord ->
+            val entry = ledgerByOrder[ord.orderId]
+            val splits = entry?.partnerSplits?.ifEmpty { resolvePartnerSplitsForOrder(ord) }
+                ?: resolvePartnerSplitsForOrder(ord)
+            val slice = splits.find { it.partnerId == partnerId } ?: return@forEach
+            seenOrderIds.add(ord.orderId)
+
+            val escrowStatus = entry?.status ?: ord.escrowStatus
+            val cashlessState = entry?.cashlessState ?: ord.cashlessState
+            val payout = payoutsByOrder[ord.orderId]
+            val heldAt = entry?.heldAt?.takeIf { it > 0L } ?: ord.createdAt
+            val releasedAt = payout?.createdAt?.takeIf { it > 0L }
+                ?: entry?.releasedAt?.takeIf { it > 0L }
+                ?: ord.buyerConfirmedDeliveryAt.takeIf { it > 0L && escrowStatus == EscrowStatus.RELEASED }
+                ?: 0L
+
+            rows.add(
+                PartnerEscrowTransactionRow(
+                    orderId = ord.orderId,
+                    partnerId = partnerId,
+                    partnerName = slice.partnerName.ifBlank { partnerName },
+                    customerName = ord.customerName,
+                    itemsSummary = slice.itemsLabel.ifBlank { ord.itemsSummary },
+                    unitsCount = slice.unitsCount.coerceAtLeast(1),
+                    grossAmount = slice.grossAmount,
+                    adminCommissionAmount = slice.adminCommissionAmount,
+                    partnerNetAmount = slice.partnerNetAmount,
+                    escrowStatus = escrowStatus,
+                    cashlessState = cashlessState,
+                    paymentModeLabel = ord.paymentMethod.title,
+                    paymentReference = ord.paymentReference,
+                    payoutStatus = payout?.status ?: when {
+                        escrowStatus == EscrowStatus.RELEASED || cashlessState == CashlessEscrowState.RELEASED -> "released"
+                        escrowStatus == EscrowStatus.REFUNDED || cashlessState == CashlessEscrowState.REFUNDED -> "refunded"
+                        escrowStatus == EscrowStatus.DISPUTED || entry?.disputeFlag == true || ord.disputeFlag -> "disputed_hold"
+                        ord.isCreditAlertConfirmed || escrowStatus == EscrowStatus.HELD || escrowStatus == EscrowStatus.DELIVERY_CONFIRMED -> "locked_in_escrow"
+                        else -> "awaiting_payment"
+                    },
+                    payoutRef = payout?.paystackTransferRef.orEmpty(),
+                    heldAt = heldAt,
+                    releaseAfterAt = entry?.releaseAfterAt?.takeIf { it > 0L } ?: ord.escrowReleaseAt,
+                    releasedAt = releasedAt
+                )
+            )
+        }
+
+        // Include any cloud/ledger-only entries targeting this partner without duplicate orders
+        ledger.forEach { entry ->
+            if (entry.orderId in seenOrderIds) return@forEach
+            val slice = entry.partnerSplits.find { it.partnerId == partnerId }
+                ?: if (entry.partnerId == partnerId) {
+                    PartnerOrderSplit(
+                        partnerId = partnerId,
+                        partnerName = entry.partnerName.ifBlank { partnerName },
+                        grossAmount = entry.grossAmount,
+                        adminCommissionAmount = entry.platformFeeAmount,
+                        partnerNetAmount = entry.vendorPayoutAmount,
+                        unitsCount = 1
+                    )
+                } else null
+            if (slice != null) {
+                val payout = payoutsByOrder[entry.orderId]
+                rows.add(
+                    PartnerEscrowTransactionRow(
+                        orderId = entry.orderId,
+                        partnerId = partnerId,
+                        partnerName = slice.partnerName.ifBlank { partnerName },
+                        customerName = entry.customerPhone.ifBlank { "Customer" },
+                        itemsSummary = slice.itemsLabel.ifBlank { entry.note },
+                        unitsCount = slice.unitsCount.coerceAtLeast(1),
+                        grossAmount = slice.grossAmount,
+                        adminCommissionAmount = slice.adminCommissionAmount,
+                        partnerNetAmount = slice.partnerNetAmount,
+                        escrowStatus = entry.status,
+                        cashlessState = entry.cashlessState,
+                        paymentModeLabel = entry.paymentMode,
+                        paymentReference = entry.paymentReference,
+                        payoutStatus = payout?.status ?: entry.status.name.lowercase(Locale.US),
+                        payoutRef = payout?.paystackTransferRef.orEmpty(),
+                        heldAt = entry.heldAt,
+                        releaseAfterAt = entry.releaseAfterAt,
+                        releasedAt = payout?.createdAt?.takeIf { it > 0L } ?: entry.releasedAt
+                    )
+                )
+            }
+        }
+
+        val sortedRows = rows.sortedByDescending { maxOf(it.heldAt, it.releasedAt) }
+        val nonCancelledRows = sortedRows.filter {
+            it.escrowStatus != EscrowStatus.REFUNDED && it.cashlessState != CashlessEscrowState.REFUNDED
+        }
+        val lockedRows = nonCancelledRows.filter {
+            it.escrowStatus == EscrowStatus.HELD ||
+                it.escrowStatus == EscrowStatus.DELIVERY_CONFIRMED ||
+                it.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY ||
+                it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+        }
+        val releasedRows = nonCancelledRows.filter {
+            it.escrowStatus == EscrowStatus.RELEASED || it.cashlessState == CashlessEscrowState.RELEASED
+        }
+        val disputedRows = nonCancelledRows.filter {
+            it.escrowStatus == EscrowStatus.DISPUTED || it.cashlessState == CashlessEscrowState.DISPUTED_HOLD
+        }
+        val refundedRows = sortedRows.filter {
+            it.escrowStatus == EscrowStatus.REFUNDED || it.cashlessState == CashlessEscrowState.REFUNDED
+        }
+        val awaitingPaymentRows = nonCancelledRows.filter {
+            it.payoutStatus == "awaiting_payment"
+        }
+
+        return PartnerEscrowDashboardSummary(
+            partnerId = partnerId,
+            partnerName = partnerName,
+            subaccountCode = subaccountCode,
+            recipientCode = recipientCode,
+            totalOrdersCount = nonCancelledRows.size,
+            totalUnitsSold = nonCancelledRows.sumOf { it.unitsCount },
+            grossSalesNaira = nonCancelledRows.sumOf { it.grossAmount },
+            adminCommissionNaira = nonCancelledRows.sumOf { it.adminCommissionAmount },
+            lockedInEscrowNaira = lockedRows.sumOf { it.partnerNetAmount },
+            releasedToPartnerNaira = releasedRows.sumOf { it.partnerNetAmount },
+            disputedHoldNaira = disputedRows.sumOf { it.partnerNetAmount },
+            refundedNaira = refundedRows.sumOf { it.grossAmount },
+            awaitingPaymentNaira = awaitingPaymentRows.sumOf { it.partnerNetAmount },
+            lastReleasedAt = releasedRows.maxOfOrNull { it.releasedAt } ?: 0L,
+            transactions = sortedRows,
+            payouts = payoutsForPartner.sortedByDescending { it.createdAt }
+        )
+    }
+
+    fun getPartnerEscrowDashboardSummary(partnerId: String): PartnerEscrowDashboardSummary {
+        if (partnerId.isBlank()) return PartnerEscrowDashboardSummary()
+        val org = _partnerOrganizations.value.find { it.id == partnerId }
+        val rule = _partnerSubaccountRules.value.find { it.partnerId == partnerId }
+        val resolvedName = org?.businessName?.ifBlank { rule?.businessName.orEmpty() }
+            ?: rule?.businessName.orEmpty().ifBlank { partnerId }
+        return buildSummaryForPartner(
+            partnerId = partnerId,
+            partnerName = resolvedName,
+            subaccountCode = rule?.subaccountCode?.ifBlank { org?.paystackSubaccountCode.orEmpty() }
+                ?: org?.paystackSubaccountCode.orEmpty(),
+            recipientCode = rule?.recipientCode?.ifBlank { org?.paystackRecipientCode.orEmpty() }
+                ?: org?.paystackRecipientCode.orEmpty(),
+            orders = allOrders.value,
+            ledger = _escrowLedger.value,
+            payouts = _escrowPayouts.value
+        )
+    }
+
+    fun getAllPartnerEscrowSummaries(): List<PartnerEscrowDashboardSummary> {
+        val orders = allOrders.value
+        val ledger = _escrowLedger.value
+        val payouts = _escrowPayouts.value
+
+        val idToName = linkedMapOf<String, String>()
+        _partnerOrganizations.value.forEach { org ->
+            if (org.id.isNotBlank()) idToName[org.id] = org.businessName.ifBlank { org.id }
+        }
+        _partnerSubaccountRules.value.forEach { rule ->
+            if (rule.partnerId.isNotBlank() && !idToName.containsKey(rule.partnerId)) {
+                idToName[rule.partnerId] = rule.businessName.ifBlank { rule.partnerId }
+            }
+        }
+        orders.forEach { ord ->
+            resolvePartnerSplitsForOrder(ord).forEach { sp ->
+                if (sp.partnerId.isNotBlank()) {
+                    idToName.putIfAbsent(sp.partnerId, sp.partnerName.ifBlank { sp.partnerId })
+                }
+            }
+            if (ord.partnerId.isNotBlank()) {
+                idToName.putIfAbsent(ord.partnerId, ord.partnerName.ifBlank { ord.partnerId })
+            }
+        }
+        ledger.forEach { e ->
+            e.partnerSplits.forEach { sp ->
+                if (sp.partnerId.isNotBlank()) {
+                    idToName.putIfAbsent(sp.partnerId, sp.partnerName.ifBlank { sp.partnerId })
+                }
+            }
+            if (e.partnerId.isNotBlank()) {
+                idToName.putIfAbsent(e.partnerId, e.partnerName.ifBlank { e.partnerId })
+            }
+        }
+        payouts.filter { it.partnerId.isNotBlank() }.forEach { p ->
+            idToName.putIfAbsent(p.partnerId, p.partnerName.ifBlank { p.partnerId })
+        }
+
+        return idToName.map { (pid, pname) ->
+            val org = _partnerOrganizations.value.find { it.id == pid }
+            val rule = _partnerSubaccountRules.value.find { it.partnerId == pid }
+            buildSummaryForPartner(
+                partnerId = pid,
+                partnerName = pname,
+                subaccountCode = rule?.subaccountCode?.ifBlank { org?.paystackSubaccountCode.orEmpty() }
+                    ?: org?.paystackSubaccountCode.orEmpty(),
+                recipientCode = rule?.recipientCode?.ifBlank { org?.paystackRecipientCode.orEmpty() }
+                    ?: org?.paystackRecipientCode.orEmpty(),
+                orders = orders,
+                ledger = ledger,
+                payouts = payouts
+            )
+        }.sortedByDescending { it.grossSalesNaira + it.lockedInEscrowNaira + it.releasedToPartnerNaira }
+    }
+
+    fun getShoppappDirectEscrowSummary(): PartnerEscrowDashboardSummary {
+        val orders = allOrders.value
+        val ledger = _escrowLedger.value
+        val payouts = _escrowPayouts.value
+        val ledgerByOrder = ledger.associateBy { it.orderId }
+        val adminPayouts = payouts.filter { it.recipientType.equals("ADMIN", ignoreCase = true) }
+        val adminPayoutsByOrder = adminPayouts.associateBy { it.orderId }
+
+        val rows = mutableListOf<PartnerEscrowTransactionRow>()
+        val seenOrderIds = HashSet<String>()
+
+        orders.forEach { ord ->
+            val entry = ledgerByOrder[ord.orderId]
+            val splits = entry?.partnerSplits?.ifEmpty { resolvePartnerSplitsForOrder(ord) }
+                ?: resolvePartnerSplitsForOrder(ord)
+            val totalPartnerNet = splits.sumOf { it.partnerNetAmount }
+            val totalAdminCommission = splits.sumOf { it.adminCommissionAmount }
+            val adminSliceTotal = (ord.totalAmount - totalPartnerNet).coerceAtLeast(0.0)
+            if (adminSliceTotal <= 0.0 && ord.totalAmount > 0.0) return@forEach
+            seenOrderIds.add(ord.orderId)
+
+            val escrowStatus = entry?.status ?: ord.escrowStatus
+            val cashlessState = entry?.cashlessState ?: ord.cashlessState
+            val payout = adminPayoutsByOrder[ord.orderId]
+            val heldAt = entry?.heldAt?.takeIf { it > 0L } ?: ord.createdAt
+            val releasedAt = payout?.createdAt?.takeIf { it > 0L }
+                ?: entry?.releasedAt?.takeIf { it > 0L }
+                ?: ord.buyerConfirmedDeliveryAt.takeIf { it > 0L && escrowStatus == EscrowStatus.RELEASED }
+                ?: 0L
+
+            rows.add(
+                PartnerEscrowTransactionRow(
+                    orderId = ord.orderId,
+                    partnerId = "SHOPPAPP_DIRECT",
+                    partnerName = _storeProfile.value.storeName.ifBlank { "Shoppapp Direct & Commissions" },
+                    customerName = ord.customerName,
+                    itemsSummary = if (splits.isEmpty()) ord.itemsSummary else "Direct/Delivery + Partner Commission (${splits.size} partner split(s))",
+                    unitsCount = 1,
+                    grossAmount = ord.totalAmount,
+                    adminCommissionAmount = totalAdminCommission,
+                    partnerNetAmount = adminSliceTotal,
+                    escrowStatus = escrowStatus,
+                    cashlessState = cashlessState,
+                    paymentModeLabel = ord.paymentMethod.title,
+                    paymentReference = ord.paymentReference,
+                    payoutStatus = payout?.status ?: when {
+                        escrowStatus == EscrowStatus.RELEASED || cashlessState == CashlessEscrowState.RELEASED -> "released"
+                        escrowStatus == EscrowStatus.REFUNDED || cashlessState == CashlessEscrowState.REFUNDED -> "refunded"
+                        escrowStatus == EscrowStatus.DISPUTED || entry?.disputeFlag == true || ord.disputeFlag -> "disputed_hold"
+                        ord.isCreditAlertConfirmed || escrowStatus == EscrowStatus.HELD || escrowStatus == EscrowStatus.DELIVERY_CONFIRMED -> "locked_in_escrow"
+                        else -> "awaiting_payment"
+                    },
+                    payoutRef = payout?.paystackTransferRef.orEmpty(),
+                    heldAt = heldAt,
+                    releaseAfterAt = entry?.releaseAfterAt?.takeIf { it > 0L } ?: ord.escrowReleaseAt,
+                    releasedAt = releasedAt
+                )
+            )
+        }
+
+        val nonCancelled = rows.filter {
+            it.escrowStatus != EscrowStatus.REFUNDED && it.cashlessState != CashlessEscrowState.REFUNDED
+        }
+        val lockedRows = nonCancelled.filter {
+            it.escrowStatus == EscrowStatus.HELD ||
+                it.escrowStatus == EscrowStatus.DELIVERY_CONFIRMED ||
+                it.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY ||
+                it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+        }
+        val releasedRows = nonCancelled.filter {
+            it.escrowStatus == EscrowStatus.RELEASED || it.cashlessState == CashlessEscrowState.RELEASED
+        }
+        val disputedRows = nonCancelled.filter {
+            it.escrowStatus == EscrowStatus.DISPUTED || it.cashlessState == CashlessEscrowState.DISPUTED_HOLD
+        }
+
+        return PartnerEscrowDashboardSummary(
+            partnerId = "SHOPPAPP_DIRECT",
+            partnerName = _storeProfile.value.storeName.ifBlank { "Shoppapp Direct & Commissions" },
+            totalOrdersCount = nonCancelled.size,
+            totalUnitsSold = nonCancelled.sumOf { it.unitsCount },
+            grossSalesNaira = nonCancelled.sumOf { it.grossAmount },
+            adminCommissionNaira = nonCancelled.sumOf { it.adminCommissionAmount },
+            lockedInEscrowNaira = lockedRows.sumOf { it.partnerNetAmount },
+            releasedToPartnerNaira = releasedRows.sumOf { it.partnerNetAmount },
+            disputedHoldNaira = disputedRows.sumOf { it.partnerNetAmount },
+            lastReleasedAt = releasedRows.maxOfOrNull { it.releasedAt } ?: 0L,
+            transactions = rows.sortedByDescending { maxOf(it.heldAt, it.releasedAt) },
+            payouts = adminPayouts.sortedByDescending { it.createdAt }
+        )
+    }
+
+    fun computeAdminRealTimeEscrowMetrics(
+        nowMs: Long = System.currentTimeMillis()
+    ): com.example.ui.components.AdminRealTimeEscrowMetrics {
+        val orders = allOrders.value
+        val ledgerEntries = _escrowLedger.value
+        val escrowPayouts = _escrowPayouts.value
+        val byOrderId = ledgerEntries.associateBy { it.orderId }.toMutableMap()
+        orders.filter {
+            it.cashlessState != CashlessEscrowState.UNPAID ||
+                it.escrowStatus != EscrowStatus.NONE ||
+                it.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
+                it.paymentMethod == PaymentMethod.OPAY ||
+                it.paymentMethod == PaymentMethod.MONIEPOINT ||
+                it.paymentMethod == PaymentMethod.PALMPAY ||
+                it.paymentMethod == PaymentMethod.POS_TRANSFER ||
+                it.paymentReference.startsWith("CONV-", ignoreCase = true)
+        }.forEach { ord ->
+            val existing = byOrderId[ord.orderId]
+            val resolvedSplits = existing?.partnerSplits?.ifEmpty { resolvePartnerSplitsForOrder(ord) }
+                ?: resolvePartnerSplitsForOrder(ord)
+            val amt = ord.escrowAmount.takeIf { it > 0.0 } ?: ord.totalAmount
+            val partnerSplit = if (resolvedSplits.isNotEmpty()) {
+                resolvedSplits.sumOf { it.partnerNetAmount }
+            } else if (ord.partnerId.isNotBlank()) {
+                ord.partnerNetPayout.coerceAtLeast(0.0)
+            } else 0.0
+            val adminSplit = (amt - partnerSplit).coerceAtLeast(0.0)
+            val resolvedReleasedAt = existing?.releasedAt?.takeIf { it > 0L }
+                ?: ord.buyerConfirmedDeliveryAt.takeIf {
+                    it > 0L && (ord.escrowStatus == EscrowStatus.RELEASED || ord.cashlessState == CashlessEscrowState.RELEASED)
+                } ?: 0L
+            byOrderId[ord.orderId] = (existing ?: EscrowLedgerEntry(
+                id = "ESC-${ord.orderId}",
+                orderId = ord.orderId,
+                customerId = ord.customerId.ifBlank { "guest" },
+                customerPhone = ord.customerPhone,
+                partnerId = ord.partnerId,
+                partnerName = ord.partnerName,
+                grossAmount = amt,
+                platformFeeAmount = adminSplit,
+                vendorPayoutAmount = partnerSplit,
+                paymentReference = ord.paymentReference,
+                paymentMode = ord.cashlessPaymentMode.title,
+                cashlessState = ord.cashlessState,
+                status = ord.escrowStatus,
+                heldAt = ord.createdAt,
+                releasedAt = resolvedReleasedAt,
+                disputeFlag = ord.disputeFlag,
+                partnerSplits = resolvedSplits
+            )).copy(
+                cashlessState = ord.cashlessState,
+                status = ord.escrowStatus,
+                releasedAt = resolvedReleasedAt,
+                disputeFlag = ord.disputeFlag || existing?.disputeFlag == true,
+                partnerSplits = resolvedSplits
+            )
+        }
+        val combined = byOrderId.values.toList()
+        val oneDayAgo = nowMs - 24L * 60L * 60L * 1000L
+        val lockedList = combined.filter {
+            (it.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY ||
+                it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION ||
+                it.status == EscrowStatus.HELD ||
+                it.status == EscrowStatus.DELIVERY_CONFIRMED) &&
+                it.cashlessState != CashlessEscrowState.RELEASED &&
+                it.status != EscrowStatus.RELEASED &&
+                it.cashlessState != CashlessEscrowState.REFUNDED &&
+                it.status != EscrowStatus.REFUNDED &&
+                !it.disputeFlag &&
+                it.cashlessState != CashlessEscrowState.DISPUTED_HOLD
+        }
+        val inspList = combined.filter {
+            it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION &&
+                it.status != EscrowStatus.RELEASED &&
+                it.status != EscrowStatus.REFUNDED
+        }
+        val releasedEntries = combined.filter {
+            it.cashlessState == CashlessEscrowState.RELEASED || it.status == EscrowStatus.RELEASED
+        }
+        val releasedTodayList = releasedEntries.filter { it.releasedAt == 0L || it.releasedAt >= oneDayAgo }
+        val disputeList = combined.filter {
+            (it.cashlessState == CashlessEscrowState.DISPUTED_HOLD || it.status == EscrowStatus.DISPUTED || it.disputeFlag) &&
+                it.cashlessState != CashlessEscrowState.REFUNDED &&
+                it.status != EscrowStatus.REFUNDED &&
+                it.cashlessState != CashlessEscrowState.RELEASED &&
+                it.status != EscrowStatus.RELEASED
+        }
+        val lockedNaira = lockedList.sumOf { it.grossAmount }
+        val disputeNaira = disputeList.sumOf { it.grossAmount }
+        val partnerDisbursed = escrowPayouts.filter { it.recipientType == "PARTNER" && it.status == "success" }
+            .sumOf { it.amountNaira }.takeIf { it > 0.0 }
+            ?: releasedEntries.sumOf { it.vendorPayoutAmount }
+        val adminEarned = escrowPayouts.filter { it.recipientType == "ADMIN" && it.status == "success" }
+            .sumOf { it.amountNaira }.takeIf { it > 0.0 }
+            ?: combined.filter { it.cashlessState != CashlessEscrowState.REFUNDED && it.status != EscrowStatus.REFUNDED }
+                .sumOf { it.platformFeeAmount }
+        return com.example.ui.components.AdminRealTimeEscrowMetrics(
+            lockedInEscrowNaira = lockedNaira,
+            lockedCount = lockedList.size,
+            oneHourInspectionNaira = inspList.sumOf { it.grossAmount },
+            inspectionCount = inspList.size,
+            autoReleasedTodayNaira = releasedTodayList.sumOf { it.grossAmount },
+            releasedCount = releasedEntries.size,
+            adminNetSplitEarnedNaira = adminEarned,
+            partnerSplitsDisbursedNaira = partnerDisbursed,
+            activeDisputesNaira = disputeNaira,
+            disputesCount = disputeList.size,
+            balanceLeftInEscrowNaira = lockedNaira + disputeNaira,
+            totalReleasedAllTimeNaira = releasedEntries.sumOf { it.grossAmount }
+        )
     }
 }
 

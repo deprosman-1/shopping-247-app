@@ -658,6 +658,9 @@ class SupabaseSyncService(
                 put("partner_commission_amount", order.partnerCommissionAmount)
                 put("partner_net_payout", order.partnerNetPayout)
             }
+            if (order.partnerSplits.isNotEmpty()) {
+                put("partner_splits_json", com.example.data.model.PartnerOrderSplit.listToJsonString(order.partnerSplits))
+            }
             if (order.cashlessState != com.example.data.model.CashlessEscrowState.UNPAID) {
                 put("cashless_state", order.cashlessState.dbValue)
             }
@@ -1206,6 +1209,7 @@ class SupabaseSyncService(
             ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS buyer_confirmed_delivery_at BIGINT DEFAULT 0;
             ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS wallet_amount_used NUMERIC DEFAULT 0;
             ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS saved_card_last4 TEXT DEFAULT '';
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS partner_splits_json TEXT DEFAULT '';
             ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS created_at BIGINT;
 
             CREATE TABLE IF NOT EXISTS public.order_items (
@@ -1443,8 +1447,10 @@ class SupabaseSyncService(
                 release_after_at BIGINT DEFAULT 0,
                 released_at BIGINT DEFAULT 0,
                 refunded_at BIGINT DEFAULT 0,
-                note TEXT DEFAULT ''
+                note TEXT DEFAULT '',
+                partner_splits_json TEXT DEFAULT ''
             );
+            ALTER TABLE public.escrow_ledger ADD COLUMN IF NOT EXISTS partner_splits_json TEXT DEFAULT '';
             CREATE INDEX IF NOT EXISTS idx_escrow_status_release ON public.escrow_ledger(status, release_after_at);
             CREATE INDEX IF NOT EXISTS idx_escrow_customer ON public.escrow_ledger(customer_id);
 
@@ -2199,6 +2205,9 @@ class SupabaseSyncService(
         val parsedVirtBankName = obj.optCleanString("virtual_bank_name")
         val parsedVirtAcctName = obj.optCleanString("virtual_account_name")
         val parsedOtpHash = obj.optCleanString("delivery_otp_hash")
+        val parsedPartnerSplits = com.example.data.model.PartnerOrderSplit.listFromJsonString(
+            obj.optCleanString("partner_splits_json")
+        )
 
         return Order(
             orderId = orderId,
@@ -2236,7 +2245,8 @@ class SupabaseSyncService(
             virtualAccountName = parsedVirtAcctName,
             deliveryOtpHash = parsedOtpHash,
             deliveredAtMs = parsedDeliveredAtMs,
-            escrowExpiresAtMs = parsedEscrowExpiresAtMs
+            escrowExpiresAtMs = parsedEscrowExpiresAtMs,
+            partnerSplits = parsedPartnerSplits
         )
     }
 
@@ -4265,6 +4275,9 @@ class SupabaseSyncService(
                 put("released_at", entry.releasedAt)
                 put("refunded_at", entry.refundedAt)
                 put("note", entry.note)
+                if (entry.partnerSplits.isNotEmpty()) {
+                    put("partner_splits_json", com.example.data.model.PartnerOrderSplit.listToJsonString(entry.partnerSplits))
+                }
             }
             fun executePost(jsonObj: JSONObject): Pair<Int, String> {
                 val req = Request.Builder()
@@ -4355,7 +4368,10 @@ class SupabaseSyncService(
                         releaseAfterAt = o.optLong("release_after_at", 0L),
                         releasedAt = o.optLong("released_at", 0L),
                         refundedAt = o.optLong("refunded_at", 0L),
-                        note = o.optString("note", "")
+                        note = o.optString("note", ""),
+                        partnerSplits = com.example.data.model.PartnerOrderSplit.listFromJsonString(
+                            o.optString("partner_splits_json", "")
+                        )
                     )
                 }
                 Result.success(list)
@@ -4505,7 +4521,10 @@ class SupabaseSyncService(
                         disputeFlag = o.optBoolean("dispute_flag", false),
                         disputeCategory = o.optString("dispute_category", ""),
                         disputePhotoUri = o.optString("dispute_photo_url", ""),
-                        note = o.optString("note", "")
+                        note = o.optString("note", ""),
+                        partnerSplits = com.example.data.model.PartnerOrderSplit.listFromJsonString(
+                            o.optString("partner_splits_json", "")
+                        )
                     )
                 }
                 Result.success(list)
@@ -4619,6 +4638,61 @@ class SupabaseSyncService(
                 }
                 Result.success(list)
             }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertEscrowPayoutsToCloud(payouts: List<com.example.data.model.EscrowPayoutRecord>): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (payouts.isEmpty()) return@withContext Result.success(true)
+        val validationErr = validateCredentialsBeforeRequest()
+        if (validationErr != null) return@withContext Result.failure(Exception(validationErr))
+        val baseUrl = cleanUrl(config.url)
+        try {
+            val arr = JSONArray()
+            payouts.forEach { p ->
+                arr.put(JSONObject().apply {
+                    put("id", p.id)
+                    put("payout_key", p.payoutKey)
+                    put("order_id", p.orderId)
+                    put("recipient_type", p.recipientType)
+                    put("partner_id", p.partnerId)
+                    put("partner_name", p.partnerName)
+                    put("recipient_code", p.recipientCode)
+                    put("subaccount_code", p.subaccountCode)
+                    put("amount_kobo", Math.round(p.amountNaira * 100.0).coerceAtLeast(0L))
+                    put("paystack_transfer_ref", p.paystackTransferRef)
+                    put("status", p.status)
+                    put("trigger_source", p.triggerSource)
+                })
+            }
+            fun postArr(payloadArr: JSONArray): Pair<Int, String> {
+                val req = Request.Builder()
+                    .url("$baseUrl/rest/v1/escrow_payouts?on_conflict=payout_key")
+                    .addSupabaseAuthHeaders()
+                    .header("Content-Type", "application/json")
+                    .header("Prefer", "resolution=merge-duplicates,return=minimal")
+                    .post(payloadArr.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                return client.newCall(req).execute().use { resp -> resp.code to (resp.body?.string() ?: "") }
+            }
+            var (code, respBody) = postArr(arr)
+            var retries = 0
+            while (code == 400 && respBody.contains("PGRST204") && retries < 4) {
+                retries++
+                val missingCol = Regex("Could not find the '([^']+)' column").find(respBody)?.groupValues?.getOrNull(1)
+                if (!missingCol.isNullOrBlank()) {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.remove(missingCol)
+                    }
+                    val next = postArr(arr)
+                    code = next.first
+                    respBody = next.second
+                } else {
+                    break
+                }
+            }
+            Result.success(code in 200..299)
         } catch (e: Exception) {
             Result.failure(e)
         }

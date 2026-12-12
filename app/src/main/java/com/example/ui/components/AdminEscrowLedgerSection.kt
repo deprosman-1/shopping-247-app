@@ -84,6 +84,7 @@ import java.util.Locale
 
 private enum class AdminEscrowFilter(val label: String) {
     ALL("All"),
+    PARTNER_LEDGERS("Partner Ledgers"),
     AWAITING_CONVENTIONAL_ALERT("Awaiting Conventional Alert"),
     AWAITING_OTP("Awaiting Delivery OTP"),
     INSPECTION_1HR("1-Hr Inspection"),
@@ -138,6 +139,13 @@ fun AdminEscrowLedgerSection(
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
 
     val ordersById = remember(orders) { orders.associateBy { it.orderId } }
+    val partnerSummaries = remember(orders, ledgerEntries, escrowPayouts) {
+        viewModel.getAllPartnerEscrowSummaries()
+    }
+    val shoppappDirectSummary = remember(orders, ledgerEntries, escrowPayouts) {
+        viewModel.getShoppappDirectEscrowSummary()
+    }
+
     val combinedEntries = remember(ledgerEntries, orders) {
         val byOrderId = ledgerEntries.associateBy { it.orderId }.toMutableMap()
         orders.filter {
@@ -151,16 +159,32 @@ fun AdminEscrowLedgerSection(
                 it.paymentReference.startsWith("CONV-", ignoreCase = true)
         }.forEach { ord ->
             val existing = byOrderId[ord.orderId]
+            val resolvedSplits = existing?.partnerSplits?.ifEmpty { ord.partnerSplits } ?: ord.partnerSplits
             val amt = ord.escrowAmount.takeIf { it > 0.0 } ?: ord.totalAmount
-            val partnerSplit = if (ord.partnerId.isNotBlank()) ord.partnerNetPayout.coerceAtLeast(0.0) else 0.0
+            val partnerSplit = if (resolvedSplits.isNotEmpty()) {
+                resolvedSplits.sumOf { it.partnerNetAmount }
+            } else if (ord.partnerId.isNotBlank()) {
+                ord.partnerNetPayout.coerceAtLeast(0.0)
+            } else 0.0
             val adminSplit = (amt - partnerSplit).coerceAtLeast(0.0)
+            val resolvedPartnerLabel = when {
+                resolvedSplits.size > 1 -> resolvedSplits.joinToString(", ") { it.partnerName }
+                resolvedSplits.size == 1 -> resolvedSplits.first().partnerName
+                ord.partnerName.isNotBlank() -> ord.partnerName
+                else -> existing?.partnerName.orEmpty()
+            }
+            val resolvedReleasedAt = existing?.releasedAt?.takeIf { it > 0L }
+                ?: ord.buyerConfirmedDeliveryAt.takeIf {
+                    it > 0L && (ord.escrowStatus == EscrowStatus.RELEASED || ord.cashlessState == CashlessEscrowState.RELEASED)
+                }
+                ?: 0L
             byOrderId[ord.orderId] = (existing ?: EscrowLedgerEntry(
                 id = "ESC-${ord.orderId}",
                 orderId = ord.orderId,
                 customerId = ord.customerId.ifBlank { "guest" },
                 customerPhone = ord.customerPhone,
                 partnerId = ord.partnerId,
-                partnerName = ord.partnerName,
+                partnerName = resolvedPartnerLabel,
                 grossAmount = amt,
                 platformFeeAmount = adminSplit,
                 vendorPayoutAmount = partnerSplit,
@@ -173,13 +197,17 @@ fun AdminEscrowLedgerSection(
                 otpVerifiedAt = ord.otpVerifiedAtMs,
                 otpGpsCoords = ord.otpGpsCoords,
                 releaseAfterAt = ord.escrowExpiresAtMs.takeIf { it > 0L } ?: ord.escrowReleaseAt,
+                releasedAt = resolvedReleasedAt,
                 disputeFlag = ord.disputeFlag,
                 disputeCategory = ord.disputeCategory,
                 disputePhotoUri = ord.disputePhotoUri,
-                note = ord.verificationNote.ifBlank { ord.cashlessState.label }
+                note = ord.verificationNote.ifBlank { ord.cashlessState.label },
+                partnerSplits = resolvedSplits
             )).copy(
+                partnerName = resolvedPartnerLabel.ifBlank { existing?.partnerName.orEmpty() },
                 cashlessState = ord.cashlessState,
                 status = ord.escrowStatus,
+                heldAt = existing?.heldAt?.takeIf { it > 0L } ?: ord.createdAt,
                 deliveredAt = ord.deliveredAtMs.takeIf { it > 0L } ?: existing?.deliveredAt ?: 0L,
                 otpVerifiedAt = ord.otpVerifiedAtMs.takeIf { it > 0L } ?: existing?.otpVerifiedAt ?: 0L,
                 otpGpsCoords = ord.otpGpsCoords.ifBlank { existing?.otpGpsCoords.orEmpty() },
@@ -187,7 +215,9 @@ fun AdminEscrowLedgerSection(
                     ?: ord.escrowReleaseAt.takeIf { it > 0L }
                     ?: existing?.releaseAfterAt
                     ?: 0L,
-                disputeFlag = ord.disputeFlag || existing?.disputeFlag == true
+                releasedAt = resolvedReleasedAt,
+                disputeFlag = ord.disputeFlag || existing?.disputeFlag == true,
+                partnerSplits = resolvedSplits
             )
         }
         byOrderId.values.sortedByDescending { it.heldAt }
@@ -212,20 +242,38 @@ fun AdminEscrowLedgerSection(
         combinedEntries.filter { it.cashlessState == CashlessEscrowState.REFUNDED || it.status == EscrowStatus.REFUNDED }
     }
 
-    val metrics = remember(combinedEntries, escrowPayouts, liveNowMs) {
+    val metrics = remember(combinedEntries, escrowPayouts, releasedEntries, liveNowMs) {
         val oneDayAgo = liveNowMs - 24L * 60L * 60L * 1000L
         val lockedList = combinedEntries.filter {
-            it.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY ||
-                it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+            (it.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY ||
+                it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION ||
+                it.status == EscrowStatus.HELD ||
+                it.status == EscrowStatus.DELIVERY_CONFIRMED) &&
+                it.cashlessState != CashlessEscrowState.RELEASED &&
+                it.status != EscrowStatus.RELEASED &&
+                it.cashlessState != CashlessEscrowState.REFUNDED &&
+                it.status != EscrowStatus.REFUNDED &&
+                !it.disputeFlag &&
+                it.cashlessState != CashlessEscrowState.DISPUTED_HOLD
         }
-        val inspList = combinedEntries.filter { it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION }
+        val inspList = combinedEntries.filter {
+            it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION &&
+                it.status != EscrowStatus.RELEASED &&
+                it.status != EscrowStatus.REFUNDED
+        }
         val releasedTodayList = combinedEntries.filter {
             (it.cashlessState == CashlessEscrowState.RELEASED || it.status == EscrowStatus.RELEASED) &&
                 (it.releasedAt == 0L || it.releasedAt >= oneDayAgo)
         }
         val disputeList = combinedEntries.filter {
-            it.cashlessState == CashlessEscrowState.DISPUTED_HOLD || it.status == EscrowStatus.DISPUTED
+            (it.cashlessState == CashlessEscrowState.DISPUTED_HOLD || it.status == EscrowStatus.DISPUTED || it.disputeFlag) &&
+                it.cashlessState != CashlessEscrowState.REFUNDED &&
+                it.status != EscrowStatus.REFUNDED &&
+                it.cashlessState != CashlessEscrowState.RELEASED &&
+                it.status != EscrowStatus.RELEASED
         }
+        val lockedNaira = lockedList.sumOf { it.grossAmount }
+        val disputeNaira = disputeList.sumOf { it.grossAmount }
         val partnerDisbursed = escrowPayouts
             .filter { it.recipientType == "PARTNER" && it.status == "success" }
             .sumOf { it.amountNaira }
@@ -242,16 +290,18 @@ fun AdminEscrowLedgerSection(
                 .sumOf { it.platformFeeAmount }
 
         AdminRealTimeEscrowMetrics(
-            lockedInEscrowNaira = lockedList.sumOf { it.grossAmount },
+            lockedInEscrowNaira = lockedNaira,
             lockedCount = lockedList.size,
             oneHourInspectionNaira = inspList.sumOf { it.grossAmount },
             inspectionCount = inspList.size,
             autoReleasedTodayNaira = releasedTodayList.sumOf { it.grossAmount },
-            releasedCount = releasedTodayList.size,
+            releasedCount = releasedEntries.size,
             adminNetSplitEarnedNaira = adminEarned,
             partnerSplitsDisbursedNaira = partnerDisbursed,
-            activeDisputesNaira = disputeList.sumOf { it.grossAmount },
-            disputesCount = disputeList.size
+            activeDisputesNaira = disputeNaira,
+            disputesCount = disputeList.size,
+            balanceLeftInEscrowNaira = lockedNaira + disputeNaira,
+            totalReleasedAllTimeNaira = releasedEntries.sumOf { it.grossAmount }
         )
     }
 
@@ -260,6 +310,7 @@ fun AdminEscrowLedgerSection(
         combinedEntries.filter { entry ->
             val matchesFilter = when (selectedFilter) {
                 AdminEscrowFilter.ALL -> true
+                AdminEscrowFilter.PARTNER_LEDGERS -> false
                 AdminEscrowFilter.AWAITING_CONVENTIONAL_ALERT -> entry.cashlessState == CashlessEscrowState.UNPAID
                 AdminEscrowFilter.AWAITING_OTP -> entry.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY
                 AdminEscrowFilter.INSPECTION_1HR -> entry.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
@@ -374,6 +425,7 @@ fun AdminEscrowLedgerSection(
                 AdminEscrowFilter.entries.forEach { filter ->
                     val count = when (filter) {
                         AdminEscrowFilter.ALL -> combinedEntries.size
+                        AdminEscrowFilter.PARTNER_LEDGERS -> partnerSummaries.size
                         AdminEscrowFilter.AWAITING_CONVENTIONAL_ALERT -> awaitingConventionalEntries.size
                         AdminEscrowFilter.AWAITING_OTP -> awaitingOtpEntries.size
                         AdminEscrowFilter.INSPECTION_1HR -> inspectionEntries.size
@@ -408,7 +460,50 @@ fun AdminEscrowLedgerSection(
             }
         }
 
-        if (selectedFilter == AdminEscrowFilter.PAYOUTS_LOGS) {
+        if (selectedFilter == AdminEscrowFilter.PARTNER_LEDGERS) {
+            item(key = "admin_shoppapp_direct_ledger_card") {
+                AdminPartnerSettlementLedgerCard(
+                    title = shoppappDirectSummary.partnerName,
+                    subtitle = "Shoppapp Direct Sales, Delivery & Partner Commissions",
+                    summary = shoppappDirectSummary,
+                    nairaFormat = nairaFormat,
+                    dateFormat = dateFormat,
+                    accentColor = AccentGold,
+                    modifier = Modifier.testTag("admin_partner_ledger_card_shoppapp_direct")
+                )
+            }
+            if (partnerSummaries.isEmpty()) {
+                item(key = "admin_partner_ledgers_empty") {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "No partner sub-ledgers recorded yet. Partner split settlements appear here automatically once partner orders are placed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(18.dp)
+                        )
+                    }
+                }
+            } else {
+                items(partnerSummaries, key = { "partner_ledger_${it.partnerId}" }) { pSummary ->
+                    AdminPartnerSettlementLedgerCard(
+                        title = pSummary.partnerName,
+                        subtitle = listOfNotNull(
+                            "ID: ${pSummary.partnerId}",
+                            pSummary.subaccountCode.takeIf { it.isNotBlank() }?.let { "Subaccount: $it" }
+                        ).joinToString(" • "),
+                        summary = pSummary,
+                        nairaFormat = nairaFormat,
+                        dateFormat = dateFormat,
+                        accentColor = CyberCyan,
+                        modifier = Modifier.testTag("admin_partner_ledger_card_${pSummary.partnerId}")
+                    )
+                }
+            }
+        } else if (selectedFilter == AdminEscrowFilter.PAYOUTS_LOGS) {
             item(key = "poa_eligibility_editor") {
                 PayOnArrivalEligibilitySettingsCard(storeProfile = storeProfile, viewModel = viewModel)
             }
@@ -586,6 +681,11 @@ fun AdminEscrowLedgerSection(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
+                            val isReleased = entry.cashlessState == CashlessEscrowState.RELEASED || entry.status == EscrowStatus.RELEASED
+                            val isRefunded = entry.cashlessState == CashlessEscrowState.REFUNDED || entry.status == EscrowStatus.REFUNDED
+                            val isLocked = !isReleased && !isRefunded && entry.cashlessState != CashlessEscrowState.UNPAID
+                            val balanceLeftOnOrder = if (isLocked) entry.grossAmount else 0.0
+
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("Total Order Amount", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -595,7 +695,24 @@ fun AdminEscrowLedgerSection(
                                     Text("Admin Split Share", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(nairaFormat.format(entry.platformFeeAmount), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
                                 }
-                                if (entry.partnerId.isNotBlank() || entry.vendorPayoutAmount > 0.0) {
+                                if (entry.partnerSplits.isNotEmpty()) {
+                                    entry.partnerSplits.forEach { sp ->
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(
+                                                "Partner (${sp.partnerName} • Fee ${sp.commissionPercent.toInt()}%)",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                "${nairaFormat.format(sp.partnerNetAmount)} (${if (isReleased) "Released" else if (isLocked) "Locked" else "Pending"})",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CyberCyan
+                                            )
+                                        }
+                                    }
+                                } else if (entry.partnerId.isNotBlank() || entry.vendorPayoutAmount > 0.0) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text(
                                             "Partner Split (${entry.partnerName.ifBlank { entry.partnerId }})",
@@ -604,6 +721,48 @@ fun AdminEscrowLedgerSection(
                                         )
                                         Text(nairaFormat.format(entry.vendorPayoutAmount), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
                                     }
+                                } else {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Settlement Channel", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Shoppapp Direct (100%)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = SuccessGreen)
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                                if (entry.heldAt > 0L && entry.cashlessState != CashlessEscrowState.UNPAID) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Locked Date & Time", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            dateFormat.format(Date(entry.heldAt)),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Released Date & Time", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = if (isReleased && entry.releasedAt > 0L) {
+                                            dateFormat.format(Date(entry.releasedAt))
+                                        } else if (isReleased) {
+                                            "Released (Timestamp Pending Sync)"
+                                        } else if (isRefunded) {
+                                            "Refunded to Customer Wallet"
+                                        } else {
+                                            "In Escrow — Pending Release"
+                                        },
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isReleased) SuccessGreen else AccentGold
+                                    )
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Balance Left in Escrow", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = if (isLocked) nairaFormat.format(balanceLeftOnOrder) else "₦0 (${entry.cashlessState.label})",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = if (isLocked) AccentGold else SuccessGreen
+                                    )
                                 }
                                 if (entry.paymentReference.isNotBlank()) {
                                     Text(
@@ -917,5 +1076,132 @@ fun AdminEscrowLedgerSection(
                 TextButton(onClick = { refundTarget = null }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun AdminPartnerSettlementLedgerCard(
+    title: String,
+    subtitle: String,
+    summary: com.example.data.model.PartnerEscrowDashboardSummary,
+    nairaFormat: NumberFormat,
+    dateFormat: SimpleDateFormat,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.55f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 14.sp,
+                        color = accentColor
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(shape = RoundedCornerShape(8.dp), color = accentColor.copy(alpha = 0.14f)) {
+                    Text(
+                        text = "${summary.totalOrdersCount} Orders • ${summary.totalUnitsSold} Units",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Products Sold (Gross)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(nairaFormat.format(summary.grossSalesNaira), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Shoppapp Commission", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(nairaFormat.format(summary.adminCommissionNaira), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = AccentGold)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Locked / Balance Left in Escrow", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            nairaFormat.format(summary.lockedInEscrowNaira + summary.disputedHoldNaira),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = AccentGold
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Released to Settlement Account", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            nairaFormat.format(summary.releasedToPartnerNaira),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = SuccessGreen
+                        )
+                    }
+                    if (summary.lastReleasedAt > 0L) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Last Release Date & Time", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(dateFormat.format(Date(summary.lastReleasedAt)), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+
+            if (summary.transactions.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                summary.transactions.take(5).forEach { row ->
+                    val isRel = row.escrowStatus == EscrowStatus.RELEASED || row.cashlessState == CashlessEscrowState.RELEASED
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${row.orderId} • ${row.customerName.ifBlank { "Customer" }}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isRel && row.releasedAt > 0L) {
+                                    "Released ${dateFormat.format(Date(row.releasedAt))}"
+                                } else {
+                                    "Locked ${dateFormat.format(Date(row.heldAt))}"
+                                },
+                                fontSize = 9.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = nairaFormat.format(row.partnerNetAmount),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (isRel) SuccessGreen else AccentGold
+                        )
+                    }
+                }
+            }
+        }
     }
 }
