@@ -44,6 +44,16 @@ jobs:
           path: my-upload-key.jks
           key: 247-shopping-release-keystore-v1
 
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Run Launch Readiness Robolectric Tests
+        run: |
+          rm -f .env
+          gradle :app:testDebugUnitTest --tests com.example.LaunchReadinessVerificationTest --tests com.example.MultiPartnerEscrowDashboardTest --tests com.example.CashlessEscrowSystemVerificationTest --tests com.example.MerchantAppLauncherTest --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+
       - name: Prepare release keystore & env
         env:
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -89,14 +99,6 @@ jobs:
           else
             echo "::warning::SUPABASE_URL or SUPABASE_ANON_KEY GitHub Repository Secret is missing! Built APK will show 'Saved Locally' until linked."
           fi
-
-      - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.3.1'
-
-      - name: Run Launch Readiness Robolectric Tests
-        run: gradle :app:testDebugUnitTest --tests com.example.LaunchReadinessVerificationTest --tests com.example.MultiPartnerEscrowDashboardTest --tests com.example.CashlessEscrowSystemVerificationTest --tests com.example.MerchantAppLauncherTest --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
 
       - name: Build Release APK & Play Console AAB
         run: gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
