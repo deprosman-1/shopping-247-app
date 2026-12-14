@@ -52,7 +52,45 @@ jobs:
       - name: Run Launch Readiness Robolectric Tests
         run: |
           rm -f .env
-          gradle :app:testDebugUnitTest --tests com.example.LaunchReadinessVerificationTest --tests com.example.MultiPartnerEscrowDashboardTest --tests com.example.CashlessEscrowSystemVerificationTest --tests com.example.MerchantAppLauncherTest --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          set +e
+          gradle :app:testDebugUnitTest \
+            --tests com.example.LaunchReadinessVerificationTest \
+            --tests com.example.MultiPartnerEscrowDashboardTest \
+            --tests com.example.CashlessEscrowSystemVerificationTest \
+            --tests com.example.MerchantAppLauncherTest \
+            --no-daemon --no-configuration-cache --console=plain \
+            -Dorg.gradle.workers.max=2 \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          TEST_EXIT=$?
+          if [ $TEST_EXIT -ne 0 ]; then
+            echo "=== FAILING TEST SUMMARY ==="
+            python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          found = False
+          for path in sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")):
+              root = ET.parse(path).getroot()
+              for tc in root.findall("testcase"):
+                  for tag in ("failure", "error"):
+                      el = tc.find(tag)
+                      if el is not None:
+                          found = True
+                          print(f"FAIL: {tc.attrib.get('classname')}.{tc.attrib.get('name')}")
+                          print("MESSAGE:", (el.attrib.get("message") or "").strip())
+                          print(((el.text or "").strip())[:800])
+                          print("---")
+          if not found:
+              print("No test result XML failures found — failure happened before/outside JUnit execution.")
+          PY
+            exit $TEST_EXIT
+          fi
+
+      - name: Upload Test Failure Report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-failure-report
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
 
       - name: Prepare release keystore & env
         env:
