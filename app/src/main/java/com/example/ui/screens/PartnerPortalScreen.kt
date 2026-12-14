@@ -343,6 +343,9 @@ fun PartnerPortalScreen(
                     var paystackAccountNum by rememberSaveable { mutableStateOf("") }
                     var paystackAccountName by rememberSaveable { mutableStateOf("") }
                     var autoDeductHostingSplit by rememberSaveable { mutableStateOf(true) }
+                    var mouBargainAgreed by rememberSaveable { mutableStateOf(true) }
+                    var mouPromoAgreed by rememberSaveable { mutableStateOf(true) }
+                    var mouLoyaltyAgreed by rememberSaveable { mutableStateOf(false) }
 
                     // Dual Signatures
                     var partnerSignatoryName by rememberSaveable { mutableStateOf("") }
@@ -864,6 +867,39 @@ fun PartnerPortalScreen(
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth().testTag("partner_commission_percent_input")
                                 )
+
+                                HorizontalDivider()
+                                Text(
+                                    text = "MOU-Approved Promotional Offers (Gates Product Upload Toggles)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Black,
+                                    color = CyberCyan
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = mouBargainAgreed,
+                                        onClick = { mouBargainAgreed = !mouBargainAgreed },
+                                        label = { Text("Bargain Agreed", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                        modifier = Modifier.testTag("partner_mou_bargain_agreed_chip")
+                                    )
+                                    FilterChip(
+                                        selected = mouPromoAgreed,
+                                        onClick = { mouPromoAgreed = !mouPromoAgreed },
+                                        label = { Text("Promo Agreed", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                        modifier = Modifier.testTag("partner_mou_promo_agreed_chip")
+                                    )
+                                    FilterChip(
+                                        selected = mouLoyaltyAgreed,
+                                        onClick = { mouLoyaltyAgreed = !mouLoyaltyAgreed },
+                                        label = { Text("Loyalty Agreed", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                        modifier = Modifier.testTag("partner_mou_loyalty_agreed_chip")
+                                    )
+                                }
                             }
                         }
 
@@ -1082,7 +1118,10 @@ fun PartnerPortalScreen(
                                     sampleProductName = sampleProductName.trim(),
                                     sampleProductImageUrl = sampleProductImageUri,
                                     partnerIdentifierLabel = partnerIdentifierLabel.trim(),
-                                    partnerIdentifierIcon = partnerIdentifierIcon.trim().ifBlank { "🏷️" }
+                                    partnerIdentifierIcon = partnerIdentifierIcon.trim().ifBlank { "🏷️" },
+                                    bargainAgreed = mouBargainAgreed,
+                                    promoAgreed = mouPromoAgreed,
+                                    loyaltyAgreed = mouLoyaltyAgreed
                                 ) { created ->
                                     viewModel.clearPendingPartnershipDraft()
                                     selectedPartnerId = created.id
@@ -1125,6 +1164,10 @@ fun PartnerPortalScreen(
                     // =============================================================
                     var uploadDescription by rememberSaveable { mutableStateOf("") }
                     var uploadBatchNumber by rememberSaveable { mutableStateOf("") }
+                    var uploadPartnerProductId by rememberSaveable { mutableStateOf("") }
+                    var uploadBargainActive by rememberSaveable(activePartner?.id) { mutableStateOf(activePartner?.bargainAgreed == true) }
+                    var uploadPromoActive by rememberSaveable(activePartner?.id) { mutableStateOf(activePartner?.promoAgreed == true) }
+                    var uploadLoyaltyActive by rememberSaveable(activePartner?.id) { mutableStateOf(activePartner?.loyaltyAgreed == true) }
                     var uploadIdentifierLabelOverride by rememberSaveable(activePartner?.id) {
                         mutableStateOf(activePartner?.partnerIdentifierLabel.orEmpty())
                     }
@@ -1442,6 +1485,52 @@ fun PartnerPortalScreen(
                                         )
 
                                         OutlinedTextField(
+                                            value = uploadPartnerProductId,
+                                            onValueChange = { uploadPartnerProductId = it },
+                                            label = { Text("Partner Product ID / SKU (Preserved Across Catalog)") },
+                                            placeholder = { Text("e.g. SKU-NIKE-001 (Auto-generated if blank)") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("partner_upload_sku_input")
+                                        )
+
+                                        Text(
+                                            text = "Product Offer Permissions (Gated by Signed MOU)",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = CyberCyan
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            FilterChip(
+                                                enabled = partner.bargainAgreed,
+                                                selected = uploadBargainActive && partner.bargainAgreed,
+                                                onClick = { uploadBargainActive = !uploadBargainActive },
+                                                label = { Text(if (partner.bargainAgreed) "Bargain Active" else "Bargain (MOU Off)", fontSize = 10.5.sp) },
+                                                modifier = Modifier.testTag("partner_upload_bargain_toggle")
+                                            )
+                                            FilterChip(
+                                                enabled = partner.promoAgreed,
+                                                selected = uploadPromoActive && partner.promoAgreed,
+                                                onClick = { uploadPromoActive = !uploadPromoActive },
+                                                label = { Text(if (partner.promoAgreed) "Promo Active" else "Promo (MOU Off)", fontSize = 10.5.sp) },
+                                                modifier = Modifier.testTag("partner_upload_promo_toggle")
+                                            )
+                                            FilterChip(
+                                                enabled = partner.loyaltyAgreed,
+                                                selected = uploadLoyaltyActive && partner.loyaltyAgreed,
+                                                onClick = { uploadLoyaltyActive = !uploadLoyaltyActive },
+                                                label = { Text(if (partner.loyaltyAgreed) "Loyalty Active" else "Loyalty (MOU Off)", fontSize = 10.5.sp) },
+                                                modifier = Modifier.testTag("partner_upload_loyalty_toggle")
+                                            )
+                                        }
+
+                                        OutlinedTextField(
                                             value = uploadDescription,
                                             onValueChange = { uploadDescription = it },
                                             label = { Text("Product Description & Highlights") },
@@ -1507,13 +1596,18 @@ fun PartnerPortalScreen(
                                                     commissionPercent = comm,
                                                     pickedImageUriString = pickedImageUri?.toString() ?: "",
                                                     description = uploadDescription,
-                                                    batchNumber = uploadBatchNumber
+                                                    batchNumber = uploadBatchNumber,
+                                                    partnerProductId = uploadPartnerProductId,
+                                                    isBargainActive = uploadBargainActive && partner.bargainAgreed,
+                                                    isPromoActive = uploadPromoActive && partner.promoAgreed,
+                                                    isLoyaltyActive = uploadLoyaltyActive && partner.loyaltyAgreed
                                                 ) { ok, msg ->
                                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                                     if (ok) {
                                                         uploadProductName = ""
                                                         uploadSellingPrice = ""
                                                         uploadDescription = ""
+                                                        uploadPartnerProductId = ""
                                                         pickedImageUri = null
                                                     }
                                                 }
@@ -1540,6 +1634,9 @@ fun PartnerPortalScreen(
                                                     Toast.makeText(context, "Enter Product Name, Brand, Qty > 0, and Price > 0 first.", Toast.LENGTH_SHORT).show()
                                                     return@OutlinedButton
                                                 }
+                                                val resolvedSku = uploadPartnerProductId.trim().ifBlank {
+                                                    "PRT-${partner.id.takeLast(4)}-${java.util.UUID.randomUUID().toString().take(4).uppercase()}"
+                                                }
                                                 val draft = PartnerProductSubmission(
                                                     partnerId = partner.id,
                                                     partnerName = partner.businessName,
@@ -1550,13 +1647,17 @@ fun PartnerPortalScreen(
                                                     sizesCsv = uploadSizesCsv.trim().ifBlank { "Standard" },
                                                     colors = uploadColors.ifEmpty { listOf(ProductColor("Default", "#1E40AF")) },
                                                     sellingPrice = price,
-                                                    promoDiscountPercent = promo.coerceIn(0, 90),
+                                                    promoDiscountPercent = if (uploadPromoActive && partner.promoAgreed) promo.coerceIn(0, 90) else 0,
                                                     commissionPercent = comm.coerceIn(0.5, 90.0),
                                                     imageUrl = pickedImageUri?.toString().orEmpty(),
                                                     description = uploadDescription.trim(),
                                                     batchNumber = uploadBatchNumber.trim().ifBlank { "BATCH-${uploadCategory.take(4).uppercase()}" },
                                                     partnerIdentifierLabel = resolvedBadgeLabel,
-                                                    partnerIdentifierIcon = resolvedBadgeIcon
+                                                    partnerIdentifierIcon = resolvedBadgeIcon,
+                                                    partnerProductId = resolvedSku,
+                                                    isBargainActive = uploadBargainActive && partner.bargainAgreed,
+                                                    isPromoActive = uploadPromoActive && partner.promoAgreed,
+                                                    isLoyaltyActive = uploadLoyaltyActive && partner.loyaltyAgreed
                                                 )
                                                 stagedPartnerBatch = stagedPartnerBatch + draft
                                                 uploadProductName = ""
@@ -2072,53 +2173,95 @@ fun PartnerPortalScreen(
                                         border = BorderStroke(1.dp, if (inOfflineCart > 0) AccentGold else MaterialTheme.colorScheme.outlineVariant),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(10.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            AsyncImage(
-                                                model = ProductImageHelper.buildImageRequest(context, prod.imageUrl, prod.category, prod.title),
-                                                contentDescription = prod.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .size(56.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .clipToBounds()
-                                                    .background(Color.Black.copy(alpha = 0.08f))
-                                            )
-                                            Spacer(modifier = Modifier.width(10.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(prod.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(
-                                                    "${prod.category} • Stock: ${prod.stockQuantity} • ${nairaFormat.format(prod.basePrice)}",
-                                                    fontSize = 11.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                                Text(
-                                                    "MOU Fee: ${prod.partnerCommissionPercent}%" + if (prod.isCatalogLocked || loggedPartner.isCatalogLocked) " • Display Only" else "",
-                                                    fontSize = 10.5.sp,
-                                                    color = if (prod.isCatalogLocked || loggedPartner.isCatalogLocked) AccentGold else CyberCyan,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                            Button(
-                                                enabled = prod.stockQuantity > inOfflineCart,
-                                                onClick = {
-                                                    offlineCart[prod.id] = (inOfflineCart + 1).coerceAtMost(prod.stockQuantity)
-                                                },
-                                                colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                modifier = Modifier
-                                                    .height(40.dp)
-                                                    .testTag("partner_offline_add_${prod.id}")
+                                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Icon(Icons.Default.ShoppingCart, contentDescription = "Add offline sold item", modifier = Modifier.size(14.dp))
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = if (inOfflineCart > 0) "+1 ($inOfflineCart)" else "Offline +1",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Black
+                                                AsyncImage(
+                                                    model = ProductImageHelper.buildImageRequest(context, prod.imageUrl, prod.category, prod.title),
+                                                    contentDescription = prod.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .size(56.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clipToBounds()
+                                                        .background(Color.Black.copy(alpha = 0.08f))
                                                 )
+                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(prod.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(
+                                                        "SKU: ${prod.partnerProductId.ifBlank { prod.sku }} • Stock: ${prod.stockQuantity} • ${nairaFormat.format(prod.basePrice)}",
+                                                        fontSize = 11.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Text(
+                                                        "MOU Fee: ${prod.partnerCommissionPercent}%" + if (prod.isCatalogLocked || loggedPartner.isCatalogLocked) " • Display Only" else "",
+                                                        fontSize = 10.5.sp,
+                                                        color = if (prod.isCatalogLocked || loggedPartner.isCatalogLocked) AccentGold else CyberCyan,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
+                                                Button(
+                                                    enabled = prod.stockQuantity > inOfflineCart,
+                                                    onClick = {
+                                                        offlineCart[prod.id] = (inOfflineCart + 1).coerceAtMost(prod.stockQuantity)
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .height(40.dp)
+                                                        .testTag("partner_offline_add_${prod.id}")
+                                                ) {
+                                                    Icon(Icons.Default.ShoppingCart, contentDescription = "Add offline sold item", modifier = Modifier.size(14.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = if (inOfflineCart > 0) "+1 ($inOfflineCart)" else "Offline +1",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Black
+                                                    )
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                listOf(
+                                                    Triple("BARGAIN", "Bargain", loggedPartner.bargainAgreed to prod.isBargainActive),
+                                                    Triple("PROMO", "Promo", loggedPartner.promoAgreed to prod.isPromoActive),
+                                                    Triple("LOYALTY", "Loyalty", loggedPartner.loyaltyAgreed to prod.isLoyaltyActive)
+                                                ).forEach { (key, label, flags) ->
+                                                    val (agreedInMou, currentlyActive) = flags
+                                                    FilterChip(
+                                                        enabled = agreedInMou,
+                                                        selected = currentlyActive && agreedInMou,
+                                                        onClick = {
+                                                            viewModel.togglePartnerProductOfferFlag(
+                                                                partnerId = loggedPartner.id,
+                                                                productId = prod.id,
+                                                                offerType = key,
+                                                                enabled = !currentlyActive
+                                                            ) { _, msg ->
+                                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        },
+                                                        label = {
+                                                            Text(
+                                                                text = if (agreedInMou) {
+                                                                    "$label: ${if (currentlyActive) "Active" else "Off"}"
+                                                                } else {
+                                                                    "$label (MOU Off)"
+                                                                },
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                        },
+                                                        modifier = Modifier.testTag("partner_sku_offer_${key.lowercase()}_${prod.id}")
+                                                    )
+                                                }
                                             }
                                         }
                                     }

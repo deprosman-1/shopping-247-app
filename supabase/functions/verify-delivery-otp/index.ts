@@ -42,7 +42,9 @@ Deno.serve(async (req: Request) => {
     const orderId = String(body.order_id ?? "").trim();
     const rawOtp = String(body.otp ?? "").replace(/\D/g, "").slice(0, 4);
     const gpsCoords = String(body.gps_coords ?? "").trim();
-    const riderId = String(body.rider_id ?? "dispatch_rider").trim();
+    const riderId = String(body.rider_id ?? body.officer_id ?? "dispatch_rider").trim();
+    const rawActorRole = String(body.actor_role ?? "RIDER").trim().toUpperCase();
+    const actorRole = rawActorRole === "STATION_OFFICER" ? "STATION_OFFICER" : "RIDER";
 
     if (!orderId || rawOtp.length !== 4) {
       return jsonResp({ status: false, message: "Valid order_id and 4-digit delivery OTP are required." }, 400);
@@ -104,12 +106,23 @@ Deno.serve(async (req: Request) => {
       .from("escrow_transactions")
       .update({
         escrow_status: "in_escrow_1hr_inspection",
+        escrow_release_mode: "INSPECTION_ACTIVE",
         delivered_at: deliveredIso,
+        handover_verified_at: deliveredIso,
         otp_verified_at: deliveredIso,
         otp_gps_coords: gpsCoords,
         rider_id: riderId,
         escrow_expires_at: expiresIso,
-        note: `2FA OTP verified by ${riderId}${gpsCoords ? ` (${gpsCoords})` : ""} • 60-min Buyer Inspection Active`,
+        escrow_release_due_at: expiresIso,
+        note: `2FA OTP verified by ${actorRole} (${riderId})${gpsCoords ? ` (${gpsCoords})` : ""} • 60-min Buyer Inspection Active`,
+      })
+      .eq("order_id", orderId);
+
+    await supabase
+      .from("shipment_batches")
+      .update({
+        handover_verified_at: deliveredIso,
+        batch_status: "HANDED_OVER",
       })
       .eq("order_id", orderId);
 
@@ -139,10 +152,21 @@ Deno.serve(async (req: Request) => {
     await supabase.from("audit_logs").insert({
       id: `AUD-OTP-${Date.now()}`,
       order_id: orderId,
-      actor_role: "RIDER",
+      actor_role: actorRole,
       actor_id: riderId,
       action: "DELIVERY_OTP_VERIFIED_1HR_ESCROW_STARTED",
       details_json: { gps_coords: gpsCoords, delivered_at: deliveredIso, escrow_expires_at: expiresIso },
+    });
+    await supabase.from("paystack_audit_logs").insert({
+      id: `PSAUD-OTP-${Date.now()}`,
+      order_id: orderId,
+      reference: String(tx.paystack_reference ?? ""),
+      partner_id: String(tx.partner_id ?? ""),
+      event_type: "DELIVERY_PIN_VERIFIED_INSPECTION_STARTED",
+      actor_role: actorRole,
+      expected_amount_kobo: Number(tx.amount_kobo ?? 0),
+      paid_amount_kobo: Number(tx.amount_kobo ?? 0),
+      payload_json: { rider_id: riderId, gps_coords: gpsCoords, escrow_release_due_at: expiresIso },
     });
 
     await supabase.from("customer_notifications").upsert(

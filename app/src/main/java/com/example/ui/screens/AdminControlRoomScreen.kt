@@ -205,7 +205,9 @@ import com.example.data.model.StatusUpdate
 import com.example.data.model.OrderStatus
 import com.example.data.model.PartnerAgreementStatus
 import com.example.data.model.PartnershipInterestStatus
+import com.example.data.model.OfflinePreOrderPaymentStatus
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PreOrderFulfillmentSource
 import com.example.data.model.PreOrderRequest
 import com.example.data.model.PreOrderStatus
 import com.example.data.model.Product
@@ -12387,7 +12389,12 @@ private fun AdminPreOrderItemCard(
     var selectedStatus by remember(req) { mutableStateOf(req.status) }
     var quotedPriceInput by remember(req) { mutableStateOf(if (req.adminQuotedPrice > 0) req.adminQuotedPrice.toInt().toString() else "") }
     var adminResponseText by remember(req) { mutableStateOf(req.adminResponse) }
+    var selectedSource by remember(req) { mutableStateOf(req.fulfillmentSource) }
+    var selectedSourcedPartnerId by remember(req) { mutableStateOf(req.internalSourcedPartnerId) }
+    var selectedOfflinePaymentStatus by remember(req) { mutableStateOf(req.offlinePaymentStatus) }
+    var adminNotesInput by remember(req) { mutableStateOf(req.adminNotes) }
     var statusDropdownExpanded by remember { mutableStateOf(false) }
+    val allPartners by viewModel.partnerOrganizations.collectAsState()
 
     val statusColor = when (selectedStatus) {
         PreOrderStatus.CONFIRMED_AVAILABLE -> SuccessGreen
@@ -12442,6 +12449,24 @@ private fun AdminPreOrderItemCard(
                     }
                 }
 
+                // Offline-Only Admin Exclusive Badge
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = AccentGold.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_preorder_offline_badge_${req.id}")
+                ) {
+                    Text(
+                        text = "OFFLINE PAYMENT ONLY — HANDLED DIRECTLY BY ADMIN (OUTSIDE PAYSTACK & HIDDEN FROM PARTNERS)",
+                        color = Color(0xFF92400E),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                 Spacer(modifier = Modifier.height(10.dp))
@@ -12452,6 +12477,9 @@ private fun AdminPreOrderItemCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) {
+                        Text("Qty: ${req.quantity.coerceAtLeast(1)}", fontSize = 11.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                    }
                     if (req.preferredSize.isNotBlank()) {
                         Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                             Text("Size: ${req.preferredSize}", fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
@@ -12467,6 +12495,27 @@ private fun AdminPreOrderItemCard(
                             Text("Target: ${nairaFormat.format(req.targetBudget)}", fontSize = 11.sp, fontWeight = FontWeight.Black, color = AccentGold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                         }
                     }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (req.offlinePaymentStatus == OfflinePreOrderPaymentStatus.PAID_OFFLINE_CONFIRMED) SuccessGreen.copy(alpha = 0.16f) else Color(0xFF475569).copy(alpha = 0.15f)
+                    ) {
+                        Text(
+                            text = req.offlinePaymentStatus.label,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (req.offlinePaymentStatus == OfflinePreOrderPaymentStatus.PAID_OFFLINE_CONFIRMED) SuccessGreen else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (req.deliveryAddress.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Delivery Address / Pickup Station: ${req.deliveryAddress}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CyberCyan
+                    )
                 }
 
                 if (req.description.isNotBlank()) {
@@ -12696,8 +12745,80 @@ private fun AdminPreOrderItemCard(
                     value = adminResponseText,
                     onValueChange = { adminResponseText = it },
                     label = { Text("Admin Note / Response to Customer") },
-                    placeholder = { Text("e.g. We have located this Gucci pair! It will arrive in 2 business days.") },
+                    placeholder = { Text("e.g. We have located this Gucci pair! Settle offline directly with Admin.") },
                     minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Fulfillment Sourcing (Hidden from Partners Portal):",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    PreOrderFulfillmentSource.entries.forEach { src ->
+                        FilterChip(
+                            selected = selectedSource == src,
+                            onClick = { selectedSource = src },
+                            label = { Text(src.label, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.testTag("admin_preorder_source_${src.name}_${req.id}")
+                        )
+                    }
+                }
+
+                if (selectedSource == PreOrderFulfillmentSource.PARTNER_SOURCED && allPartners.isNotEmpty()) {
+                    Text(
+                        text = "Private Internal Partner Sourced From (Partner cannot see customer queue):",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CyberCyan
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        allPartners.forEach { ptr ->
+                            FilterChip(
+                                selected = selectedSourcedPartnerId == ptr.id,
+                                onClick = { selectedSourcedPartnerId = ptr.id },
+                                label = { Text(ptr.businessName, fontSize = 10.5.sp) }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Offline Payment Status (Outside Paystack):",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OfflinePreOrderPaymentStatus.entries.forEach { pStat ->
+                        FilterChip(
+                            selected = selectedOfflinePaymentStatus == pStat,
+                            onClick = { selectedOfflinePaymentStatus = pStat },
+                            label = { Text(pStat.label, fontSize = 10.5.sp, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = if (pStat == OfflinePreOrderPaymentStatus.PAID_OFFLINE_CONFIRMED) SuccessGreen else AccentGold,
+                                selectedLabelColor = Color.Black
+                            ),
+                            modifier = Modifier.testTag("admin_preorder_offline_pay_${pStat.name}_${req.id}")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = adminNotesInput,
+                    onValueChange = { adminNotesInput = it },
+                    label = { Text("Internal Admin Sourcing / Offline Settlement Notes") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -12706,13 +12827,19 @@ private fun AdminPreOrderItemCard(
                 Button(
                     onClick = {
                         val price = quotedPriceInput.toDoubleOrNull() ?: 0.0
+                        val sourcedPartnerName = allPartners.find { it.id == selectedSourcedPartnerId }?.businessName.orEmpty()
                         viewModel.updatePreOrderResponse(
                             requestId = req.id,
                             status = selectedStatus,
                             adminResponseText = adminResponseText,
-                            quotedPrice = price
+                            quotedPrice = price,
+                            fulfillmentSource = selectedSource,
+                            internalSourcedPartnerId = selectedSourcedPartnerId,
+                            internalSourcedPartnerName = sourcedPartnerName,
+                            offlinePaymentStatus = selectedOfflinePaymentStatus,
+                            adminNotes = adminNotesInput
                         )
-                        Toast.makeText(context, "✅ Response saved & sent to customer!", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "✅ Offline pre-order response & sourcing saved!", Toast.LENGTH_SHORT).show()
                     },
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),

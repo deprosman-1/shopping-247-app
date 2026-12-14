@@ -1551,24 +1551,48 @@ private fun PaymentConfirmedStatusStep(
                         textAlign = TextAlign.Center
                     )
 
-                    if (paymentOutcome.outcome == CheckoutPaymentOutcome.FAILED_TRANSACTION &&
-                        paymentOutcome.paidNaira > 0.0 &&
-                        kotlin.math.abs(paymentOutcome.paidNaira - paymentOutcome.expectedNaira) > 0.5
-                    ) {
+                    val isMismatch = paymentOutcome.outcome == CheckoutPaymentOutcome.FAILED_TRANSACTION &&
+                        (
+                            paymentOutcome.isAmountMismatch ||
+                                (paymentOutcome.paidNaira > 0.0 && kotlin.math.abs(paymentOutcome.paidNaira - paymentOutcome.expectedNaira) > 0.5)
+                            )
+                    if (isMismatch) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = Color(0xFFDC2626).copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.45f)),
-                            modifier = Modifier.fillMaxWidth()
+                            border = BorderStroke(1.5.dp, Color(0xFFDC2626)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("payment_restricted_alert")
                         ) {
-                            Text(
-                                text = "Exact Payable Enforcement: Expected ${nairaFormat.format(paymentOutcome.expectedNaira)} vs Received ${nairaFormat.format(paymentOutcome.paidNaira)}. Underpayments & overpayments are declined.",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFDC2626),
-                                modifier = Modifier.padding(10.dp),
-                                textAlign = TextAlign.Center
-                            )
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "PAYMENT RESTRICTED",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color(0xFFDC2626),
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "PAY COMPLETE AMOUNT (${nairaFormat.format(paymentOutcome.expectedNaira)})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color(0xFFB91C1C),
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.testTag("pay_complete_amount_alert")
+                                )
+                                Text(
+                                    text = "Exact Payable Enforcement: Expected ${nairaFormat.format(paymentOutcome.expectedNaira)} vs Received ${nairaFormat.format(paymentOutcome.paidNaira)}. Underpayments & overpayments are declined and auto-reversed by Paystack.",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFDC2626),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
 

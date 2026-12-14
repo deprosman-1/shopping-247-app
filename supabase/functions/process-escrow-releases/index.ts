@@ -96,15 +96,21 @@ async function releaseSingleEscrowOrder(
 
   // Transition state first (DB trigger verifies no dispute freeze & valid transition)
   const nowIso = new Date().toISOString();
+  const releaseMode = triggerSource === "buyer_early_release"
+    ? "RELEASED_CUSTOMER"
+    : triggerSource === "admin_force_release"
+      ? "RELEASED_ADMIN"
+      : "AUTO_RELEASED_PAYSTACK";
   const { error: updateErr } = await supabase
     .from("escrow_transactions")
     .update({
       escrow_status: "released",
+      escrow_release_mode: releaseMode,
       released_at: nowIso,
-      note: `Released via ${triggerSource} • Admin (Shoppapp) ₦${Math.round(adminSplitKobo / 100)} / Partner ₦${Math.round(partnerSplitKobo / 100)}`,
+      note: `Released (${releaseMode}) via ${triggerSource} • Admin (Shoppapp) ₦${Math.round(adminSplitKobo / 100)} / Partner ₦${Math.round(partnerSplitKobo / 100)}`,
     })
     .eq("order_id", orderId)
-    .eq("escrow_status", "in_escrow_1hr_inspection")
+    .in("escrow_status", ["in_escrow_1hr_inspection", "INSPECTION_ACTIVE"])
     .eq("dispute_flag", false);
 
   if (updateErr) {
@@ -281,14 +287,26 @@ async function releaseSingleEscrowOrder(
     action: "ESCROW_SPLIT_RELEASED",
     details_json: {
       trigger_source: triggerSource,
+      release_mode: releaseMode,
       admin_split_kobo: adminSplitKobo,
       partner_split_kobo: partnerSplitKobo,
       partner_id: partnerId,
       subaccount_code: subaccountCode,
     },
   });
+  await supabase.from("paystack_audit_logs").insert({
+    id: `PSAUD-REL-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    order_id: orderId,
+    reference: String(tx.paystack_reference ?? ""),
+    partner_id: partnerId,
+    event_type: releaseMode,
+    actor_role: triggerSource === "admin_force_release" ? "ADMIN" : triggerSource === "buyer_early_release" ? "CUSTOMER" : "PG_CRON",
+    expected_amount_kobo: totalKobo,
+    paid_amount_kobo: totalKobo,
+    payload_json: { trigger_source: triggerSource, admin_split_kobo: adminSplitKobo, partner_split_kobo: partnerSplitKobo },
+  });
 
-  return { ok: true, orderId, message: `Escrow released & split payout executed (${triggerSource}).` };
+  return { ok: true, orderId, message: `Escrow released (${releaseMode}) & split payout executed (${triggerSource}).` };
 }
 
 Deno.serve(async (req: Request) => {
@@ -323,6 +341,14 @@ Deno.serve(async (req: Request) => {
       const { data: dueRows, error: dueErr } = await supabase.rpc("find_due_1hr_escrow_releases", { p_limit: 50 });
       if (dueErr) return jsonResp({ status: false, message: dueErr.message }, 500);
 
+      let overduePickupFlagged = 0;
+      try {
+        const { data: overdueData } = await supabase.rpc("flag_overdue_pickup_batches");
+        overduePickupFlagged = Number(overdueData ?? 0);
+      } catch {
+        // Non-fatal pickup deadline sweep
+      }
+
       const results = [];
       for (const tx of dueRows ?? []) {
         results.push(await releaseSingleEscrowOrder(supabase, paystackSecret, adminRecipientCode, tx, "cron", actorId || "pg_cron_1min"));
@@ -333,8 +359,9 @@ Deno.serve(async (req: Request) => {
         action,
         processed: results.length,
         released_count: releasedCount,
+        overdue_pickup_flagged: overduePickupFlagged,
         results,
-        message: `1-min cron evaluated ${results.length} due escrow order(s); released ${releasedCount}.`,
+        message: `1-min cron evaluated ${results.length} due escrow order(s); released ${releasedCount}; flagged ${overduePickupFlagged} overdue pickup batch(es).`,
       });
     }
 

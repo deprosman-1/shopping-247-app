@@ -62,6 +62,9 @@ import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -79,10 +82,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -980,7 +985,44 @@ fun LiveCallScreen(
                         }
                     }
 
-                    // 2-Way Live Messages Stream
+                    // 2-Way Live Messages Stream + UGC Report & Block Safety Controls
+                    val blockedSenders by viewModel.blockedChatSenders.collectAsState()
+                    val chatCtx = LocalContext.current
+                    var reportTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+                    var reportReason by remember { mutableStateOf("Abusive / Spam / Inappropriate message") }
+                    val visibleChatMessages = remember(callState.chatMessages, blockedSenders) {
+                        callState.chatMessages.filter { msg ->
+                            msg.isFromAdmin || msg.senderName.trim() !in blockedSenders
+                        }
+                    }
+
+                    if (blockedSenders.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Blocked (${blockedSenders.size}):",
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            blockedSenders.forEach { sender ->
+                                FilterChip(
+                                    selected = true,
+                                    onClick = {
+                                        viewModel.unblockChatSender(sender)
+                                        Toast.makeText(chatCtx, "Unblocked $sender", Toast.LENGTH_SHORT).show()
+                                    },
+                                    label = { Text("Unblock $sender", fontSize = 10.sp) }
+                                )
+                            }
+                        }
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = DeepEmerald.copy(alpha = 0.85f),
@@ -995,7 +1037,7 @@ fun LiveCallScreen(
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (callState.chatMessages.isEmpty()) {
+                            if (visibleChatMessages.isEmpty()) {
                                 item {
                                     Text(
                                         text = "Live Chat is open. Send a message below to talk directly with ${if (showAdminControl) "the customer" else "Shoppapp Admin"} in real time, or tap a quick prompt above.",
@@ -1005,7 +1047,7 @@ fun LiveCallScreen(
                                     )
                                 }
                             } else {
-                                items(callState.chatMessages, key = { it.id }) { m ->
+                                items(visibleChatMessages, key = { it.id }) { m ->
                                     val isMe = (showAdminControl && m.isFromAdmin) || (!showAdminControl && !m.isFromAdmin)
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1021,12 +1063,47 @@ fun LiveCallScreen(
                                             modifier = Modifier.widthIn(max = 310.dp)
                                         ) {
                                             Column(modifier = Modifier.padding(10.dp)) {
-                                                Text(
-                                                    text = m.senderName,
-                                                    color = if (m.isFromAdmin) AccentGold else CyberCyan,
-                                                    fontWeight = FontWeight.Black,
-                                                    fontSize = 10.5.sp
-                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = m.senderName,
+                                                        color = if (m.isFromAdmin) AccentGold else CyberCyan,
+                                                        fontWeight = FontWeight.Black,
+                                                        fontSize = 10.5.sp
+                                                    )
+                                                    if (!isMe) {
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Flag,
+                                                                contentDescription = "Report message",
+                                                                tint = AccentGold.copy(alpha = 0.85f),
+                                                                modifier = Modifier
+                                                                    .size(16.dp)
+                                                                    .clickable {
+                                                                        reportTarget = Triple(m.senderName, m.id, m.text)
+                                                                    }
+                                                                    .testTag("report_chat_msg_${m.id}")
+                                                            )
+                                                            if (!m.isFromAdmin) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Block,
+                                                                    contentDescription = "Block user",
+                                                                    tint = Color(0xFFFCA5A5),
+                                                                    modifier = Modifier
+                                                                        .size(16.dp)
+                                                                        .clickable {
+                                                                            viewModel.blockChatSender(m.senderName)
+                                                                            Toast.makeText(chatCtx, "Blocked ${m.senderName}", Toast.LENGTH_SHORT).show()
+                                                                        }
+                                                                        .testTag("block_chat_user_${m.id}")
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                                 Spacer(Modifier.height(2.dp))
                                                 Text(
                                                     text = m.text,
@@ -1049,6 +1126,52 @@ fun LiveCallScreen(
                                 }
                             }
                         }
+                    }
+
+                    reportTarget?.let { (targetSender, msgId, msgText) ->
+                        AlertDialog(
+                            onDismissRequest = { reportTarget = null },
+                            title = { Text("Report Message from $targetSender", fontWeight = FontWeight.Black) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "\"${msgText.take(120)}\"",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedTextField(
+                                        value = reportReason,
+                                        onValueChange = { reportReason = it },
+                                        label = { Text("Reason for report") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        viewModel.reportChatUserOrMessage(
+                                            senderName = targetSender,
+                                            messageId = msgId,
+                                            messageText = msgText,
+                                            reason = reportReason
+                                        )
+                                        Toast.makeText(chatCtx, "Report logged for Admin moderation.", Toast.LENGTH_LONG).show()
+                                        reportTarget = null
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
+                                    modifier = Modifier.testTag("confirm_ugc_report_button")
+                                ) {
+                                    Text("Submit Report", fontWeight = FontWeight.Bold)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { reportTarget = null }) {
+                                    Text("Cancel")
+                                }
+                            }
+                        )
                     }
 
                     // Input Bar + Quick Order Share

@@ -91,6 +91,52 @@ import java.text.NumberFormat
 import java.util.Locale
 
 @Composable
+fun IsolatedCountdownBadge(
+    expiresAtMs: Long,
+    isActive: Boolean,
+    prefix: String = "EXP ",
+    expiredText: String = "00:00",
+    containerColor: Color = AccentGold.copy(alpha = 0.18f),
+    textColor: Color = Color(0xFFB45309),
+    textSize: androidx.compose.ui.unit.TextUnit = 10.5.sp,
+    modifier: Modifier = Modifier,
+    onExpired: (() -> Unit)? = null
+) {
+    var remainingMs by remember(expiresAtMs, isActive) {
+        mutableLongStateOf((expiresAtMs - System.currentTimeMillis()).coerceAtLeast(0L))
+    }
+    LaunchedEffect(expiresAtMs, isActive) {
+        if (!isActive) return@LaunchedEffect
+        var cur = (expiresAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+        remainingMs = cur
+        while (cur > 0L && isActive) {
+            delay(1_000L)
+            cur = (expiresAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            remainingMs = cur
+        }
+        if (cur <= 0L) {
+            onExpired?.invoke()
+        }
+    }
+    val secs = (remainingMs / 1000L).coerceAtLeast(0L)
+    val timerText = String.format(Locale.US, "%02d:%02d", secs / 60L, secs % 60L)
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+        modifier = modifier
+    ) {
+        Text(
+            text = if (remainingMs > 0L) "$prefix$timerText" else expiredText,
+            fontSize = textSize,
+            fontWeight = FontWeight.Black,
+            fontFamily = FontFamily.Monospace,
+            color = textColor,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
 fun CustomerOneTimeVirtualAccountCard(
     bankName: String,
     accountNumber: String,
@@ -116,17 +162,11 @@ fun CustomerOneTimeVirtualAccountCard(
     val nairaFmt = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
     }
-    var remainingMs by remember(expiresAtMs, isPaymentConfirmed) {
-        mutableLongStateOf((expiresAtMs - System.currentTimeMillis()).coerceAtLeast(0L))
-    }
-    LaunchedEffect(expiresAtMs, isPaymentConfirmed) {
-        while (!isPaymentConfirmed && remainingMs > 0L) {
-            delay(1_000L)
-            remainingMs = (expiresAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+    LaunchedEffect(isPaymentConfirmed) {
+        if (isPaymentConfirmed) {
+            MerchantAppLauncher.clearSensitivePaymentClipboard(context)
         }
     }
-    val secs = (remainingMs / 1000L).coerceAtLeast(0L)
-    val timerText = String.format(Locale.US, "%02d:%02d", secs / 60L, secs % 60L)
     val statusColor = if (isPaymentConfirmed) SuccessGreen else PaystackTeal
 
     Surface(
@@ -160,20 +200,16 @@ fun CustomerOneTimeVirtualAccountCard(
                     )
                 }
                 if (!isPaymentConfirmed) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = AccentGold.copy(alpha = 0.18f),
-                        modifier = Modifier.testTag("virtual_account_expiry_badge")
-                    ) {
-                        Text(
-                            text = if (remainingMs > 0L) "EXP $timerText" else "EXPIRED",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Monospace,
-                            color = Color(0xFFB45309),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+                    IsolatedCountdownBadge(
+                        expiresAtMs = expiresAtMs,
+                        isActive = true,
+                        prefix = "EXP ",
+                        expiredText = "EXPIRED",
+                        modifier = Modifier.testTag("virtual_account_expiry_badge"),
+                        onExpired = {
+                            MerchantAppLauncher.clearSensitivePaymentClipboard(context)
+                        }
+                    )
                 }
             }
 
@@ -1369,21 +1405,16 @@ fun OneHourInspectionCountdownCard(
         order.cashlessState == CashlessEscrowState.REFUNDED
     if (!showCard) return
 
-    var remainingMs by remember(order.orderId, order.escrowExpiresAtMs, order.escrowReleaseAt, order.cashlessState) {
-        mutableLongStateOf(MainViewModel.remainingOneHourInspectionMs(order))
-    }
-    LaunchedEffect(order.orderId, order.escrowExpiresAtMs, order.escrowReleaseAt, order.cashlessState) {
-        while (order.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION) {
-            val left = MainViewModel.remainingOneHourInspectionMs(order)
-            remainingMs = left
-            if (left <= 0L) break
-            delay(1_000L)
+    val inspectionDeadlineMs = remember(order.orderId, order.escrowExpiresAtMs, order.escrowReleaseAt, order.otpVerifiedAtMs, order.deliveredAtMs) {
+        val explicit = order.escrowExpiresAtMs.takeIf { it > 0L } ?: order.escrowReleaseAt
+        if (explicit > 0L) explicit
+        else {
+            val started = order.otpVerifiedAtMs.takeIf { it > 0L } ?: order.deliveredAtMs
+            if (started > 0L) started + 3_600_000L else System.currentTimeMillis() + 3_600_000L
         }
     }
-
-    val secs = (remainingMs / 1000L).coerceAtLeast(0L)
-    val countdownText = String.format(Locale.US, "%02d:%02d", secs / 60L, secs % 60L)
-    val isInspectionActive = order.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION && remainingMs > 0L
+    val initialRemainingMs = (inspectionDeadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
+    val isInspectionActive = order.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION && initialRemainingMs > 0L
 
     var showDisputeDialog by remember { mutableStateOf(false) }
 
@@ -1426,18 +1457,16 @@ fun OneHourInspectionCountdownCard(
                     )
                 }
                 if (order.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION) {
-                    Surface(shape = RoundedCornerShape(8.dp), color = cardColor.copy(alpha = 0.2f)) {
-                        Text(
-                            text = if (isInspectionActive) countdownText else "00:00",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Monospace,
-                            color = Color(0xFFB45309),
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .testTag("inspection_timer_text_${order.orderId}")
-                        )
-                    }
+                    IsolatedCountdownBadge(
+                        expiresAtMs = inspectionDeadlineMs,
+                        isActive = order.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION,
+                        prefix = "",
+                        expiredText = "00:00",
+                        containerColor = cardColor.copy(alpha = 0.2f),
+                        textColor = Color(0xFFB45309),
+                        textSize = 14.sp,
+                        modifier = Modifier.testTag("inspection_timer_text_${order.orderId}")
+                    )
                 }
             }
 
@@ -1513,7 +1542,7 @@ fun OneHourInspectionCountdownCard(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Select fault category & upload evidence photo while 1-Hr timer ($countdownText) is active.",
+                        text = "Select fault category & upload evidence photo while 1-Hr timer is active.",
                         fontSize = 11.5.sp
                     )
                     Row(

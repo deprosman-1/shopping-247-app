@@ -294,12 +294,25 @@ Deno.serve(async (req: Request) => {
       if (expectedKobo > 0 && amountKobo !== expectedKobo) {
         const isUnder = amountKobo < expectedKobo;
         const mismatchReason = isUnder ? "underpayment" : "overpayment";
-        const declineNote = `Declined (${mismatchReason}): paid ₦${(amountKobo / 100).toLocaleString("en-NG")} does not match exact stated payable ₦${(expectedKobo / 100).toLocaleString("en-NG")}.`;
+        const declineNote = `PAYMENT RESTRICTED — Pay Complete Amount: Declined (${mismatchReason}): paid ₦${(amountKobo / 100).toLocaleString("en-NG")} does not match exact stated payable ₦${(expectedKobo / 100).toLocaleString("en-NG")}.`;
         await supabase.from("orders").update({
-          payment_status: "failed",
+          payment_status: "PAYMENT_RESTRICTED",
           cashless_state: "unpaid",
           verification_note: declineNote,
         }).eq("order_id", orderId);
+        await supabase.from("escrow_transactions").upsert(
+          {
+            id: `ESCTX-${orderId}`,
+            order_id: orderId,
+            paystack_reference: reference,
+            expected_exact_amount_kobo: expectedKobo,
+            paid_amount_kobo: amountKobo,
+            payment_status: "PAYMENT_RESTRICTED",
+            escrow_status: "unpaid",
+            note: declineNote,
+          },
+          { onConflict: "order_id" },
+        );
         await supabase.from("audit_logs").insert({
           id: `AUD-MISMATCH-${Date.now()}`,
           order_id: orderId,
@@ -308,9 +321,23 @@ Deno.serve(async (req: Request) => {
           action: isUnder ? "REJECTED_UNDERPAYMENT" : "REJECTED_OVERPAYMENT",
           details_json: { reference, paid_kobo: amountKobo, expected_kobo: expectedKobo, reason: mismatchReason },
         });
+        await supabase.from("paystack_audit_logs").insert({
+          id: `PSAUD-MISMATCH-${Date.now()}`,
+          order_id: orderId,
+          reference,
+          partner_id: String(existingEscrow?.partner_id ?? existingOrder?.partner_id ?? ""),
+          event_type: "PAYMENT_RESTRICTED_AMOUNT_MISMATCH",
+          actor_role: "PAYSTACK_WEBHOOK",
+          expected_amount_kobo: expectedKobo,
+          paid_amount_kobo: amountKobo,
+          payload_json: { reason: mismatchReason, auto_reverse_initiated: true },
+        });
         return new Response(
           JSON.stringify({
             received: true,
+            payment_status: "PAYMENT_RESTRICTED",
+            alert_banner: "PAYMENT RESTRICTED",
+            action_prompt: "Pay Complete Amount",
             rejected: mismatchReason,
             paid_kobo: amountKobo,
             expected_kobo: expectedKobo,
@@ -394,17 +421,26 @@ Deno.serve(async (req: Request) => {
           paystack_reference: reference,
           payment_mode: paymentMode,
           amount_kobo: amountKobo,
+          expected_exact_amount_kobo: expectedKobo > 0 ? expectedKobo : amountKobo,
+          paid_amount_kobo: amountKobo,
+          payment_status: "PAID_EXACT",
           admin_split_kobo: adminSplitKobo,
           partner_split_kobo: partnerSplitKobo,
           partner_splits_json: partnerSplitsJson,
           currency: "NGN",
           escrow_status: "in_escrow_awaiting_delivery",
+          escrow_release_mode: "HELD",
           delivery_otp_hash: deliveryOtpHash,
           dispute_flag: false,
           note: lockNote,
         },
         { onConflict: "order_id" },
       );
+
+      await supabase
+        .from("shipment_batches")
+        .update({ paystack_delivery_pin_hash: deliveryOtpHash })
+        .eq("order_id", orderId);
 
       // Sync legacy `escrow_ledger` for backwards-compatible dashboards
       const nowMs = Date.now();
@@ -462,7 +498,7 @@ Deno.serve(async (req: Request) => {
         // Non-fatal stock decrement notice
       }
 
-      // 8. Record Audit Log
+      // 8. Record Audit Log & Immutable Paystack Audit Ledger
       await supabase.from("audit_logs").insert({
         id: `AUD-PAY-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         order_id: orderId,
@@ -477,6 +513,17 @@ Deno.serve(async (req: Request) => {
           admin_split_kobo: adminSplitKobo,
           partner_split_kobo: partnerSplitKobo,
         },
+      });
+      await supabase.from("paystack_audit_logs").insert({
+        id: `PSAUD-PAY-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        order_id: orderId,
+        reference,
+        partner_id: partnerId,
+        event_type: "CHARGE_SUCCESS_ESCROW_HELD",
+        actor_role: "PAYSTACK_WEBHOOK",
+        expected_amount_kobo: expectedKobo > 0 ? expectedKobo : amountKobo,
+        paid_amount_kobo: amountKobo,
+        payload_json: { channel, payment_mode: paymentMode, admin_split_kobo: adminSplitKobo, partner_split_kobo: partnerSplitKobo },
       });
 
       // 9. Send 2FA Delivery OTP & Escrow Lock Notification via Realtime Push + WhatsApp/SMS

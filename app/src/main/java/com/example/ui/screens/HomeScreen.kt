@@ -230,13 +230,7 @@ fun HomeScreen(
         }
     }
 
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(adminPromo.isActive, adminPromo.expiresAtMillis) {
-        while (adminPromo.isActive && adminPromo.expiresAtMillis > System.currentTimeMillis()) {
-            nowMillis = System.currentTimeMillis()
-            delay(1000L)
-        }
-    }
+    // Promo countdown ticks inside IsolatedCountdownBadge leaf widgets so catalog scrolling stays 60fps.
 
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val listState = rememberLazyListState()
@@ -1340,16 +1334,6 @@ fun HomeScreen(
 
                         if (adminPromo.isActive) {
                             item(contentType = "promo_banner") {
-                                val remMs = (adminPromo.expiresAtMillis - nowMillis).coerceAtLeast(0L)
-                                val timerStr = if (remMs > 0L) {
-                                    String.format(
-                                        Locale.US,
-                                        " • %02d:%02d:%02d left",
-                                        remMs / 3600000L,
-                                        (remMs % 3600000L) / 60000L,
-                                        (remMs % 60000L) / 1000L
-                                    )
-                                } else ""
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = Color(0xFFB91C1C),
@@ -1358,16 +1342,33 @@ fun HomeScreen(
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Icon(Icons.Default.LocalFireDepartment, contentDescription = null, tint = Color(0xFFFDE047))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "🔥 ${adminPromo.title} — ${adminPromo.discountPercent}% OFF!$timerStr",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Black,
-                                            fontSize = 12.sp
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Default.LocalFireDepartment, contentDescription = null, tint = Color(0xFFFDE047))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "🔥 ${adminPromo.title} — ${adminPromo.discountPercent}% OFF!",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                        if (adminPromo.expiresAtMillis > 0L) {
+                                            com.example.ui.components.IsolatedCountdownBadge(
+                                                expiresAtMs = adminPromo.expiresAtMillis,
+                                                isActive = adminPromo.isActive,
+                                                prefix = "Ends ",
+                                                expiredText = "Ended",
+                                                containerColor = Color.Black.copy(alpha = 0.28f),
+                                                textColor = Color(0xFFFDE047),
+                                                textSize = 10.sp
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1555,19 +1556,18 @@ fun HomeScreen(
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.Bold
                                                 )
-                                                val remMs = (adminPromo.expiresAtMillis - nowMillis).coerceAtLeast(0L)
-                                                if (remMs > 0L) {
-                                                    val hrs = remMs / 3600000L
-                                                    val mins = (remMs % 3600000L) / 60000L
-                                                    val secs = (remMs % 60000L) / 1000L
-                                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                                                if (adminPromo.expiresAtMillis > 0L) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
                                                         Icon(Icons.Default.Schedule, contentDescription = null, tint = Color(0xFFFDE047), modifier = Modifier.size(12.dp))
                                                         Spacer(modifier = Modifier.width(4.dp))
-                                                        Text(
-                                                            text = String.format(Locale.US, "Ends in %02d:%02d:%02d", hrs, mins, secs),
-                                                            color = Color(0xFFFDE047),
-                                                            fontSize = 10.5.sp,
-                                                            fontWeight = FontWeight.Black
+                                                        com.example.ui.components.IsolatedCountdownBadge(
+                                                            expiresAtMs = adminPromo.expiresAtMillis,
+                                                            isActive = adminPromo.isActive,
+                                                            prefix = "Ends in ",
+                                                            expiredText = "Promo Ended",
+                                                            containerColor = Color.Black.copy(alpha = 0.25f),
+                                                            textColor = Color(0xFFFDE047),
+                                                            textSize = 10.5.sp
                                                         )
                                                     }
                                                 }
@@ -2157,16 +2157,27 @@ private fun DropdownSearchBar(
 
             Spacer(modifier = Modifier.height(6.dp))
 
+            var localSearchDraft by remember(searchQuery) { mutableStateOf(searchQuery) }
+            LaunchedEffect(localSearchDraft) {
+                if (localSearchDraft != searchQuery) {
+                    delay(180L)
+                    onSearchQueryChange(localSearchDraft)
+                }
+            }
+
             OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
+                value = localSearchDraft,
+                onValueChange = { localSearchDraft = it },
                 placeholder = { Text("Type brand, item, or keyword...", fontSize = 13.sp) },
                 leadingIcon = {
                     Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                 },
                 trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
+                    if (localSearchDraft.isNotEmpty()) {
+                        IconButton(onClick = {
+                            localSearchDraft = ""
+                            onSearchQueryChange("")
+                        }) {
                             Icon(Icons.Default.Clear, contentDescription = "Clear", modifier = Modifier.size(18.dp))
                         }
                     }

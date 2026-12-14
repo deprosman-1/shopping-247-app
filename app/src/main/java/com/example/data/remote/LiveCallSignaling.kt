@@ -373,7 +373,11 @@ class LiveCallSignalingClient(
                 val req = Request.Builder()
                     .url("$baseUrl/storage/v1/object/$bucket/system/live_calls_lobby.json")
                     .header("apikey", cleanKey)
-                    .header("Authorization", "Bearer $cleanKey")
+                    .apply {
+                        if (cleanKey.startsWith("eyJ") && cleanKey.count { it == '.' } == 2) {
+                            header("Authorization", "Bearer $cleanKey")
+                        }
+                    }
                     .header("Content-Type", "application/json")
                     .header("x-upsert", "true")
                     .post(bytes.toRequestBody(mediaType))
@@ -543,7 +547,11 @@ class LiveCallSignalingClient(
                 val req = Request.Builder()
                     .url("$baseUrl/storage/v1/object/$bucket/system/online_customers_presence.json")
                     .header("apikey", cleanKey)
-                    .header("Authorization", "Bearer $cleanKey")
+                    .apply {
+                        if (cleanKey.startsWith("eyJ") && cleanKey.count { it == '.' } == 2) {
+                            header("Authorization", "Bearer $cleanKey")
+                        }
+                    }
                     .header("Content-Type", "application/json")
                     .header("x-upsert", "true")
                     .post(bytes.toRequestBody(mediaType))

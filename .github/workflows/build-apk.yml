@@ -95,37 +95,45 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Release APK
-        run: gradle :app:assembleRelease --no-daemon --stacktrace -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+      - name: Run Launch Readiness Robolectric Tests
+        run: gradle :app:testDebugUnitTest --tests com.example.LaunchReadinessVerificationTest --tests com.example.MultiPartnerEscrowDashboardTest --tests com.example.CashlessEscrowSystemVerificationTest --tests com.example.MerchantAppLauncherTest --no-daemon -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
 
-      - name: Package APK for download
+      - name: Build Release APK & Play Console AAB
+        run: gradle :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+
+      - name: Package APK & AAB for download
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/247-shopping.apk
-          ls -lh dist/247-shopping.apk
+          cp app/build/outputs/bundle/release/app-release.aab dist/247-shopping-play-release.aab
+          ls -lh dist/247-shopping.apk dist/247-shopping-play-release.aab
 
-      - name: Upload APK to Actions Artifacts
+      - name: Upload APK & Play Console AAB to Actions Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: 247-shopping-apk
-          path: dist/247-shopping.apk
+          name: 247-shopping-release-artifacts
+          path: |
+            dist/247-shopping.apk
+            dist/247-shopping-play-release.aab
           if-no-files-found: error
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish APK & AAB to GitHub Releases
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: v1.0-latest
-          name: 24/7 SHOPPING — Latest Android APK
+          name: 24/7 SHOPPING — Latest Android APK & Play Bundle
           make_latest: true
           body: |
-            Automatically compiled Android APK for **24/7 SHOPPING**.
+            Automatically compiled Android APK & Google Play Store AAB for **24/7 SHOPPING**.
 
             ### How to download & install
-            1. Click **`247-shopping.apk`** in **Assets** below to download to your phone or computer.
-            2. Open the downloaded file to install **24/7 SHOPPING**.
-            3. Use this direct release link inside **Admin Control Room → Store & Security → GitHub Releases APK Download URL** so customers can download updates anytime.
-          files: dist/247-shopping.apk
+            1. Click **`247-shopping.apk`** in **Assets** below for direct sideload installation.
+            2. Upload **`247-shopping-play-release.aab`** to **Google Play Console -> Production / Testing -> App bundles**.
+            3. Use the APK direct release link inside **Admin Control Room → Store & Security → GitHub Releases APK Download URL** so customers can download updates anytime.
+          files: |
+            dist/247-shopping.apk
+            dist/247-shopping-play-release.aab
           draft: false
           prerelease: false

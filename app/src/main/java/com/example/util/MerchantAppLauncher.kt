@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
@@ -13,6 +14,7 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
+import android.os.PersistableBundle
 import android.util.Rational
 import androidx.annotation.RequiresApi
 import com.example.R
@@ -312,6 +314,21 @@ object MerchantAppLauncher {
         return digitsOnly.length >= 10 && digitsOnly.all { it == '0' }
     }
 
+    private fun buildSensitivePlainClip(label: String, value: String): ClipData {
+        return ClipData.newPlainText(label, value).apply {
+            val extras = PersistableBundle().apply {
+                val sensitiveKey = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ClipDescription.EXTRA_IS_SENSITIVE
+                } else {
+                    "android.content.extra.IS_SENSITIVE"
+                }
+                putBoolean(sensitiveKey, true)
+                putBoolean("android.content.extra.IS_REMOTE_DEVICE", false)
+            }
+            description.extras = extras
+        }
+    }
+
     fun copyAmountToClipboard(
         context: Context,
         plainAmount: String
@@ -321,7 +338,7 @@ object MerchantAppLauncher {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 ?: return false
             val cleanAmt = plainAmount.trim()
-            cm.setPrimaryClip(ClipData.newPlainText("Shoppapp Payable Amount", cleanAmt))
+            cm.setPrimaryClip(buildSensitivePlainClip("Shoppapp Payable Amount", cleanAmt))
             true
         }.getOrDefault(false)
     }
@@ -336,15 +353,26 @@ object MerchantAppLauncher {
         return runCatching {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 ?: return false
-            // Issue two distinct setPrimaryClip calls so Android keyboard clipboard trays
-            // (Gboard / Samsung / SwiftKey) record BOTH the payable amount in figures AND
-            // the Shoppapp account number as separate pasteable clipboard tiles instead of
-            // dropping getItemAt(1). Keeping cleanAccount last ensures standard Paste inserts
-            // ONLY pure digits into the recipient account field.
+            // Issue two distinct setPrimaryClip calls with EXTRA_IS_SENSITIVE so keyboard bars
+            // mask/protect the temporary payment details and avoid keeping persistent plaintext.
             if (plainAmount.isNotBlank()) {
-                cm.setPrimaryClip(ClipData.newPlainText("Shoppapp Payable Amount", plainAmount.trim()))
+                cm.setPrimaryClip(buildSensitivePlainClip("Shoppapp Payable Amount", plainAmount.trim()))
             }
-            cm.setPrimaryClip(ClipData.newPlainText("Shoppapp Account Number", cleanAccount))
+            cm.setPrimaryClip(buildSensitivePlainClip("Shoppapp Account Number", cleanAccount))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun clearSensitivePaymentClipboard(context: Context): Boolean {
+        return runCatching {
+            MerchantPaymentOverlayManager.clearOverlay(context)
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                cm.clearPrimaryClip()
+            } else {
+                cm.setPrimaryClip(buildSensitivePlainClip("Cleared", ""))
+            }
             true
         }.getOrDefault(false)
     }

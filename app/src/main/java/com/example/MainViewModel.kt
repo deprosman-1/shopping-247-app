@@ -80,6 +80,7 @@ import com.example.data.repository.EcommerceRepository
 import com.example.util.CatalogBackgroundSyncJobService
 import com.example.util.DeliveryZoneHelper
 import com.example.util.ExchangeRateService
+import com.example.util.MerchantAppLauncher
 import com.example.util.OfflineConnectivityManager
 import com.example.util.PendingSharedReceipt
 import com.example.util.PickupStationCountdownProcessor
@@ -930,6 +931,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val next = _checkoutPaymentOutcomes.value.toMutableMap()
         next[orderId] = state.copy(orderId = orderId)
         _checkoutPaymentOutcomes.value = next
+        if (state.outcome == CheckoutPaymentOutcome.PAYMENT_COMPLETED) {
+            MerchantAppLauncher.clearSensitivePaymentClipboard(getApplication())
+        }
+    }
+
+    fun clearPaymentClipboardOnSessionExpiry() {
+        MerchantAppLauncher.clearSensitivePaymentClipboard(getApplication())
     }
 
     fun validateExactPayableAmount(expectedNaira: Double, paidNaira: Double): Pair<Boolean, String> {
@@ -1824,6 +1832,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val statusName = obj.optString("status", com.example.data.model.PreOrderStatus.PENDING.name)
                 val status = com.example.data.model.PreOrderStatus.entries.firstOrNull { it.name == statusName }
                     ?: com.example.data.model.PreOrderStatus.PENDING
+                val fulfillmentStr = obj.optString("fulfillmentSource", com.example.data.model.PreOrderFulfillmentSource.ADMIN_DIRECT.name)
+                val fulfillmentSource = com.example.data.model.PreOrderFulfillmentSource.entries.firstOrNull { it.name == fulfillmentStr }
+                    ?: com.example.data.model.PreOrderFulfillmentSource.ADMIN_DIRECT
+                val offlinePayStr = obj.optString("offlinePaymentStatus", com.example.data.model.OfflinePreOrderPaymentStatus.PENDING_OFFLINE.name)
+                val offlinePay = com.example.data.model.OfflinePreOrderPaymentStatus.entries.firstOrNull { it.name == offlinePayStr }
+                    ?: com.example.data.model.OfflinePreOrderPaymentStatus.PENDING_OFFLINE
                 com.example.data.model.PreOrderRequest(
                     id = id,
                     customerId = obj.optString("customerId", "guest"),
@@ -1834,6 +1848,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     category = obj.optString("category", "Clothes"),
                     preferredSize = obj.optString("preferredSize", "Standard"),
                     preferredColor = obj.optString("preferredColor", "Any"),
+                    quantity = obj.optInt("quantity", 1).coerceAtLeast(1),
+                    deliveryAddress = obj.optString("deliveryAddress", ""),
                     targetBudget = obj.optDouble("targetBudget", 0.0),
                     description = obj.optString("description", ""),
                     photoUrl = obj.optString("photoUrl", ""),
@@ -1841,7 +1857,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                     adminResponse = obj.optString("adminResponse", ""),
                     adminQuotedPrice = obj.optDouble("adminQuotedPrice", 0.0),
-                    customerReply = obj.optString("customerReply", "")
+                    customerReply = obj.optString("customerReply", ""),
+                    fulfillmentSource = fulfillmentSource,
+                    internalSourcedPartnerId = obj.optString("internalSourcedPartnerId", ""),
+                    internalSourcedPartnerName = obj.optString("internalSourcedPartnerName", ""),
+                    offlinePaymentStatus = offlinePay,
+                    paymentChannel = obj.optString("paymentChannel", "OFFLINE_ONLY").ifBlank { "OFFLINE_ONLY" },
+                    adminNotes = obj.optString("adminNotes", "")
                 )
             }.sortedByDescending { it.createdAt }
         } catch (_: Exception) {
@@ -1862,6 +1884,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("category", r.category)
                 put("preferredSize", r.preferredSize)
                 put("preferredColor", r.preferredColor)
+                put("quantity", r.quantity.coerceAtLeast(1))
+                put("deliveryAddress", r.deliveryAddress)
                 put("targetBudget", r.targetBudget)
                 put("description", r.description)
                 put("photoUrl", r.photoUrl)
@@ -1870,6 +1894,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("adminResponse", r.adminResponse)
                 put("adminQuotedPrice", r.adminQuotedPrice)
                 put("customerReply", r.customerReply)
+                put("fulfillmentSource", r.fulfillmentSource.name)
+                put("internalSourcedPartnerId", r.internalSourcedPartnerId)
+                put("internalSourcedPartnerName", r.internalSourcedPartnerName)
+                put("offlinePaymentStatus", r.offlinePaymentStatus.name)
+                put("paymentChannel", "OFFLINE_ONLY")
+                put("adminNotes", r.adminNotes)
             })
         }
         adminPrefs.edit().putString("pre_order_requests_json", arr.toString()).apply()
@@ -1990,7 +2020,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         description: String = "",
         photoUrl: String = "",
         customerNameOverride: String = "",
-        customerPhoneOverride: String = ""
+        customerPhoneOverride: String = "",
+        quantity: Int = 1,
+        deliveryAddress: String = ""
     ): Boolean {
         val currentCust = _currentCustomer.value
         val savedInfo = _savedDeliveryInfo.value
@@ -2002,6 +2034,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val resolvedPhone = customerPhoneOverride.trim().ifBlank {
             currentCust?.phoneNumber?.takeIf { it.isNotBlank() }
                 ?: savedInfo.phoneNumber.takeIf { it.isNotBlank() }
+                ?: ""
+        }
+        val resolvedDeliveryAddress = deliveryAddress.trim().ifBlank {
+            currentCust?.deliveryAddress?.takeIf { it.isNotBlank() }
+                ?: savedInfo.deliveryAddress.takeIf { it.isNotBlank() }
                 ?: ""
         }
         val resolvedDigits = resolvedPhone.filter { it.isDigit() }
@@ -2024,11 +2061,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             category = category,
             preferredSize = preferredSize.ifBlank { "Standard" },
             preferredColor = preferredColor.ifBlank { "Any" },
+            quantity = quantity.coerceAtLeast(1),
+            deliveryAddress = resolvedDeliveryAddress,
             targetBudget = targetBudget,
             description = description.trim(),
             photoUrl = photoUrl,
             status = com.example.data.model.PreOrderStatus.PENDING,
-            createdAt = System.currentTimeMillis()
+            createdAt = System.currentTimeMillis(),
+            fulfillmentSource = com.example.data.model.PreOrderFulfillmentSource.ADMIN_DIRECT,
+            offlinePaymentStatus = com.example.data.model.OfflinePreOrderPaymentStatus.PENDING_OFFLINE,
+            paymentChannel = "OFFLINE_ONLY"
         )
         val updated = (listOf(req) + _preOrderRequests.value).distinctBy { it.id }
         _preOrderRequests.value = updated
@@ -2106,16 +2148,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         requestId: String,
         adminResponseText: String = "",
         quotedPrice: Double = 0.0,
-        status: com.example.data.model.PreOrderStatus = com.example.data.model.PreOrderStatus.PROCESSING
+        status: com.example.data.model.PreOrderStatus = com.example.data.model.PreOrderStatus.PROCESSING,
+        fulfillmentSource: com.example.data.model.PreOrderFulfillmentSource? = null,
+        internalSourcedPartnerId: String? = null,
+        internalSourcedPartnerName: String? = null,
+        offlinePaymentStatus: com.example.data.model.OfflinePreOrderPaymentStatus? = null,
+        adminNotes: String? = null
     ) {
         var updatedProductName = ""
         val updated = _preOrderRequests.value.map { req ->
             if (req.id == requestId) {
                 updatedProductName = req.productName
+                val nextSource = fulfillmentSource ?: req.fulfillmentSource
+                val nextPartnerId = if (nextSource == com.example.data.model.PreOrderFulfillmentSource.ADMIN_DIRECT) {
+                    ""
+                } else {
+                    internalSourcedPartnerId ?: req.internalSourcedPartnerId
+                }
+                val nextPartnerName = if (nextSource == com.example.data.model.PreOrderFulfillmentSource.ADMIN_DIRECT) {
+                    ""
+                } else {
+                    internalSourcedPartnerName ?: req.internalSourcedPartnerName
+                }
                 req.copy(
                     adminResponse = adminResponseText,
                     adminQuotedPrice = quotedPrice,
-                    status = status
+                    status = status,
+                    fulfillmentSource = nextSource,
+                    internalSourcedPartnerId = nextPartnerId,
+                    internalSourcedPartnerName = nextPartnerName,
+                    offlinePaymentStatus = offlinePaymentStatus ?: req.offlinePaymentStatus,
+                    paymentChannel = "OFFLINE_ONLY",
+                    adminNotes = adminNotes ?: req.adminNotes
                 )
             } else req
         }
@@ -5158,7 +5222,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             ShopNotificationHelper.clearFailedPaymentCooldown(getApplication(), orderId)
-            ShopNotificationHelper.clearFailedPaymentCooldown(getApplication(), orderId)
+            MerchantAppLauncher.clearSensitivePaymentClipboard(getApplication())
             setOrderCreditState(
                 orderId = orderId,
                 confirmed = true,
@@ -6394,6 +6458,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signOut() {
         val prevCust = _currentCustomer.value
+        MerchantAppLauncher.clearSensitivePaymentClipboard(getApplication())
         adminPrefs.edit()
             .remove("logged_in_customer_id")
             .putBoolean("is_admin_device_authorized", false)
@@ -6417,12 +6482,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun getBlockingAccountDeletionOrders(customer: Customer? = _currentCustomer.value): List<Order> {
+        if (customer == null) return emptyList()
+        val custPhoneTail = customer.phoneNumber.filter { it.isDigit() }.let {
+            if (it.length >= 10) it.takeLast(10) else it
+        }
+        val activeReturnOrderIds = _returnRequests.value
+            .filter { rr ->
+                rr.status !in setOf(ReturnRefundStatus.REFUNDED, ReturnRefundStatus.DECLINED)
+            }
+            .map { it.orderId }
+            .toSet()
+
+        return allOrders.value.filter { ord ->
+            val belongsToCustomer = (customer.id.isNotBlank() && ord.customerId == customer.id) ||
+                (custPhoneTail.length >= 7 && ord.customerPhone.filter { it.isDigit() }.takeLast(10) == custPhoneTail)
+            if (!belongsToCustomer) return@filter false
+            val activeEscrow = ord.escrowStatus in setOf(
+                EscrowStatus.HELD,
+                EscrowStatus.DELIVERY_CONFIRMED,
+                EscrowStatus.DISPUTED
+            ) || ord.cashlessState in setOf(
+                CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
+                CashlessEscrowState.IN_ESCROW_1HR_INSPECTION,
+                CashlessEscrowState.DISPUTED_HOLD
+            )
+            val unresolvedDispute = (ord.disputeFlag || ord.orderId in activeReturnOrderIds) &&
+                ord.cashlessState != CashlessEscrowState.REFUNDED &&
+                ord.escrowStatus != EscrowStatus.REFUNDED
+            activeEscrow || unresolvedDispute
+        }
+    }
+
     fun deleteCurrentCustomerAccount(onComplete: (Boolean, String) -> Unit) {
         val active = _currentCustomer.value
         if (active == null) {
             onComplete(false, "No customer account is currently signed in.")
             return
         }
+        val blockingOrders = getBlockingAccountDeletionOrders(active)
+        if (blockingOrders.isNotEmpty()) {
+            val refs = blockingOrders.take(4).joinToString(", ") { it.orderId }
+            onComplete(
+                false,
+                "Account deletion blocked: Active Paystack escrow or unresolved dispute on order(s) [$refs]. Release escrow or complete refund resolution before deleting your account."
+            )
+            return
+        }
+        MerchantAppLauncher.clearSensitivePaymentClipboard(getApplication())
         viewModelScope.launch {
             val res = repository.deleteCustomer(active.id)
             adminPrefs.edit()
@@ -7628,7 +7735,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sampleProductName = obj.optString("sampleProductName", ""),
                     sampleProductImageUrl = obj.optString("sampleProductImageUrl", ""),
                     partnerIdentifierLabel = obj.optString("partnerIdentifierLabel", ""),
-                    partnerIdentifierIcon = obj.optString("partnerIdentifierIcon", "🏷️")
+                    partnerIdentifierIcon = obj.optString("partnerIdentifierIcon", "🏷️"),
+                    bargainAgreed = obj.optBoolean("bargainAgreed", true),
+                    promoAgreed = obj.optBoolean("promoAgreed", true),
+                    loyaltyAgreed = obj.optBoolean("loyaltyAgreed", false)
                 )
             }
         } catch (_: Exception) {
@@ -7691,6 +7801,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("sampleProductImageUrl", p.sampleProductImageUrl)
                 put("partnerIdentifierLabel", p.partnerIdentifierLabel)
                 put("partnerIdentifierIcon", p.partnerIdentifierIcon)
+                put("bargainAgreed", p.bargainAgreed)
+                put("promoAgreed", p.promoAgreed)
+                put("loyaltyAgreed", p.loyaltyAgreed)
             })
         }
         adminPrefs.edit().putString("partner_organizations_json", arr.toString()).apply()
@@ -7734,7 +7847,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     verifiedAt = obj.optLong("verifiedAt", 0L),
                     uploadedToCloudAt = obj.optLong("uploadedToCloudAt", 0L),
                     partnerIdentifierLabel = obj.optString("partnerIdentifierLabel", ""),
-                    partnerIdentifierIcon = obj.optString("partnerIdentifierIcon", "🏷️")
+                    partnerIdentifierIcon = obj.optString("partnerIdentifierIcon", "🏷️"),
+                    partnerProductId = obj.optString("partnerProductId", "PRT-${id.takeLast(6)}").ifBlank { "PRT-${id.takeLast(6)}" },
+                    isBargainActive = obj.optBoolean("isBargainActive", false),
+                    isPromoActive = obj.optBoolean("isPromoActive", false),
+                    isLoyaltyActive = obj.optBoolean("isLoyaltyActive", false)
                 )
             }
         } catch (_: Exception) {
@@ -7769,6 +7886,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("uploadedToCloudAt", s.uploadedToCloudAt)
                 put("partnerIdentifierLabel", s.partnerIdentifierLabel)
                 put("partnerIdentifierIcon", s.partnerIdentifierIcon)
+                put("partnerProductId", s.partnerProductId)
+                put("isBargainActive", s.isBargainActive)
+                put("isPromoActive", s.isPromoActive)
+                put("isLoyaltyActive", s.isLoyaltyActive)
             })
         }
         adminPrefs.edit().putString("partner_submissions_json", arr.toString()).apply()
@@ -8542,6 +8663,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sampleProductImageUrl: String = "",
         partnerIdentifierLabel: String = "",
         partnerIdentifierIcon: String = "🏷️",
+        bargainAgreed: Boolean = true,
+        promoAgreed: Boolean = true,
+        loyaltyAgreed: Boolean = false,
         onComplete: (PartnerOrganization) -> Unit
     ) {
         val cleanPaystackBank = paystackBankCode.trim().ifBlank {
@@ -8604,7 +8728,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sampleProductName = sampleProductName.trim(),
             sampleProductImageUrl = sampleProductImageUrl.trim(),
             partnerIdentifierLabel = autoLabel,
-            partnerIdentifierIcon = autoIcon
+            partnerIdentifierIcon = autoIcon,
+            bargainAgreed = bargainAgreed,
+            promoAgreed = promoAgreed,
+            loyaltyAgreed = loyaltyAgreed
         )
         val updated = listOf(newPartner) + _partnerOrganizations.value
         _partnerOrganizations.value = updated
@@ -8859,6 +8986,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pickedImageUriString: String,
         description: String,
         batchNumber: String,
+        partnerProductId: String = "",
+        isBargainActive: Boolean = false,
+        isPromoActive: Boolean = false,
+        isLoyaltyActive: Boolean = false,
         onComplete: (Boolean, String) -> Unit
     ) {
         val partner = _partnerOrganizations.value.find { it.id == partnerId }
@@ -8883,6 +9014,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val effBargain = isBargainActive && partner.bargainAgreed
+        val effPromo = isPromoActive && partner.promoAgreed
+        val effLoyalty = isLoyaltyActive && partner.loyaltyAgreed
+        val safeSku = partnerProductId.trim().ifBlank {
+            "PRT-${partner.id.takeLast(4)}-${java.util.UUID.randomUUID().toString().take(4).uppercase()}"
+        }
+
         viewModelScope.launch {
             val localStagingImage = if (pickedImageUriString.isNotBlank()) {
                 repository.persistLocalPartnerStagingImage(partnerId, pickedImageUriString)
@@ -8904,7 +9042,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 sizesCsv = sizesCsv.trim().ifBlank { "Standard" },
                 colors = colors.ifEmpty { listOf(ProductColor("Default", "#1E40AF")) },
                 sellingPrice = sellingPrice,
-                promoDiscountPercent = promoDiscountPercent.coerceIn(0, 90),
+                promoDiscountPercent = if (effPromo) promoDiscountPercent.coerceIn(0, 90) else 0,
                 commissionPercent = safeCommission,
                 imageUrl = localStagingImage,
                 description = description.trim().ifBlank { "${productName.trim()} by ${brand.trim()} — Hosted via ${partner.businessName}" },
@@ -8912,7 +9050,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 status = PartnerSubmissionStatus.PENDING_ADMIN_VERIFICATION,
                 submittedAt = System.currentTimeMillis(),
                 partnerIdentifierLabel = resolvedIdLabel,
-                partnerIdentifierIcon = resolvedIdIcon
+                partnerIdentifierIcon = resolvedIdIcon,
+                partnerProductId = safeSku,
+                isBargainActive = effBargain,
+                isPromoActive = effPromo,
+                isLoyaltyActive = effLoyalty
             )
             val updated = listOf(sub) + _partnerSubmissions.value
             _partnerSubmissions.value = updated
@@ -9184,7 +9326,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         else -> "BOX"
                     },
                     description = "${sub.description}\n[Partner: ${sub.partnerName} | Batch: ${sub.batchNumber}]".trim(),
-                    sku = "PRT-${sub.id.takeLast(6)}",
+                    sku = sub.partnerProductId.ifBlank { "PRT-${sub.id.takeLast(6)}" },
                     createdAt = now,
                     partnerId = sub.partnerId,
                     partnerName = sub.partnerName,
@@ -9192,7 +9334,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     partnerBatchId = sub.batchNumber,
                     isCatalogLocked = partnerOrg?.isCatalogLocked == true,
                     partnerIdentifierLabel = resolvedIdLabel,
-                    partnerIdentifierIcon = resolvedIdIcon
+                    partnerIdentifierIcon = resolvedIdIcon,
+                    partnerProductId = sub.partnerProductId.ifBlank { "PRT-${sub.id.takeLast(6)}" },
+                    isBargainActive = sub.isBargainActive && (partnerOrg?.bargainAgreed != false),
+                    isPromoActive = sub.isPromoActive && (partnerOrg?.promoAgreed != false),
+                    isLoyaltyActive = sub.isLoyaltyActive && (partnerOrg?.loyaltyAgreed == true)
                 )
             }
 
@@ -11664,6 +11810,115 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
         }
+    }
+
+    private val _blockedChatSenders = MutableStateFlow<Set<String>>(
+        (adminPrefs.getStringSet("blocked_chat_senders", emptySet()) ?: emptySet()).toSet()
+    )
+    val blockedChatSenders: StateFlow<Set<String>> = _blockedChatSenders.asStateFlow()
+
+    private val _ugcSafetyReports = MutableStateFlow<List<com.example.data.model.UgcSafetyReport>>(emptyList())
+    val ugcSafetyReports: StateFlow<List<com.example.data.model.UgcSafetyReport>> = _ugcSafetyReports.asStateFlow()
+
+    fun reportChatUserOrMessage(
+        senderName: String,
+        messageId: String,
+        messageText: String,
+        reason: String
+    ) {
+        val cleanReason = reason.trim().ifBlank { "Abusive / Suspicious message" }
+        val report = com.example.data.model.UgcSafetyReport(
+            targetSenderName = senderName,
+            messageId = messageId,
+            messageExcerpt = messageText.take(160),
+            reason = cleanReason,
+            roomId = _liveCallState.value.roomId
+        )
+        _ugcSafetyReports.value = (listOf(report) + _ugcSafetyReports.value).take(50)
+        viewModelScope.launch {
+            if (!repository.supabaseSync.isPlaceholderConfig()) {
+                repository.supabaseSync.reportSecurityTelemetryToCloud(
+                    eventType = "UGC_SAFETY_REPORT",
+                    severity = "WARNING",
+                    details = "Sender=$senderName; Reason=$cleanReason; Excerpt=${messageText.take(80)}",
+                    appVersion = getInstalledAppVersion().second,
+                    signingSha256 = "ugc_mod"
+                )
+            }
+        }
+    }
+
+    fun blockChatSender(senderName: String) {
+        val clean = senderName.trim()
+        if (clean.isBlank()) return
+        val next = _blockedChatSenders.value + clean
+        _blockedChatSenders.value = next
+        adminPrefs.edit().putStringSet("blocked_chat_senders", next).apply()
+    }
+
+    fun unblockChatSender(senderName: String) {
+        val clean = senderName.trim()
+        val next = _blockedChatSenders.value - clean
+        _blockedChatSenders.value = next
+        adminPrefs.edit().putStringSet("blocked_chat_senders", next).apply()
+    }
+
+    fun togglePartnerProductOfferFlag(
+        partnerId: String,
+        productId: String,
+        offerType: String,
+        enabled: Boolean,
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val partner = _partnerOrganizations.value.find { it.id == partnerId }
+        if (partner == null) {
+            onComplete(false, "Partner organization not found.")
+            return
+        }
+        if (partner.status != PartnerAgreementStatus.FINALIZED) {
+            onComplete(false, "Partner MOU must be finalized before toggling product offer flags.")
+            return
+        }
+        val normalizedType = offerType.trim().uppercase()
+        val mouPermits = when (normalizedType) {
+            "BARGAIN" -> partner.bargainAgreed
+            "PROMO" -> partner.promoAgreed
+            "LOYALTY" -> partner.loyaltyAgreed
+            else -> false
+        }
+        if (enabled && !mouPermits) {
+            onComplete(
+                false,
+                "Blocked by Signed MOU: '$normalizedType' offer was not agreed in ${partner.businessName}'s MOU."
+            )
+            return
+        }
+        val updatedSubs = _partnerSubmissions.value.map { sub ->
+            if (sub.partnerId == partnerId && (sub.publishedProductId == productId || sub.id == productId || sub.partnerProductId == productId)) {
+                when (normalizedType) {
+                    "BARGAIN" -> sub.copy(isBargainActive = enabled)
+                    "PROMO" -> sub.copy(isPromoActive = enabled)
+                    "LOYALTY" -> sub.copy(isLoyaltyActive = enabled)
+                    else -> sub
+                }
+            } else sub
+        }
+        _partnerSubmissions.value = updatedSubs
+        persistPartnerSubmissions(updatedSubs)
+
+        val currentProd = allProducts.value.find { it.id == productId || (it.partnerId == partnerId && it.partnerProductId == productId) }
+        if (currentProd != null) {
+            val updatedProd = when (normalizedType) {
+                "BARGAIN" -> currentProd.copy(isBargainActive = enabled)
+                "PROMO" -> currentProd.copy(isPromoActive = enabled)
+                "LOYALTY" -> currentProd.copy(isLoyaltyActive = enabled)
+                else -> currentProd
+            }
+            viewModelScope.launch {
+                repository.saveProduct(updatedProd)
+            }
+        }
+        onComplete(true, "Updated $normalizedType offer status (${if (enabled) "ACTIVE" else "INACTIVE"}) for product.")
     }
 
     fun openAdminLiveChatSession(customerName: String = "Customer", customerPhone: String = "") {

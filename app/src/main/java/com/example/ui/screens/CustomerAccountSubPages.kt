@@ -365,23 +365,49 @@ fun WelcomeCustomerOnlyPage(
         }
 
         if (showDeleteAccountDialog) {
+            val allOrders by viewModel.allOrders.collectAsState()
+            val blockingOrders = remember(customer.id, allOrders, showDeleteAccountDialog) {
+                viewModel.getBlockingAccountDeletionOrders(customer)
+            }
             AlertDialog(
                 onDismissRequest = { if (!isDeletingAccount) showDeleteAccountDialog = false },
                 title = { Text("Delete Account & Data?", fontWeight = FontWeight.Black) },
                 text = {
-                    Text(
-                        "This permanently removes your customer profile, saved delivery details, and wishlist from this device and encrypted cloud storage. All customer data collected is well secured.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "This permanently removes your customer profile, saved delivery details, and wishlist from this device and encrypted cloud storage. All customer data collected is well secured.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (blockingOrders.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFDC2626).copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("account_deletion_escrow_blocker_banner")
+                            ) {
+                                Text(
+                                    text = "Account deletion is currently blocked because you have ${blockingOrders.size} order(s) in active Paystack Escrow or unresolved Dispute (${blockingOrders.take(3).joinToString { it.orderId }}). Complete delivery confirmation or resolve disputes first.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFDC2626),
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    }
                 },
                 confirmButton = {
                     Button(
                         enabled = !isDeletingAccount,
                         onClick = {
                             isDeletingAccount = true
-                            viewModel.deleteCurrentCustomerAccount { _, msg ->
+                            viewModel.deleteCurrentCustomerAccount { ok, msg ->
                                 isDeletingAccount = false
-                                showDeleteAccountDialog = false
+                                if (ok) {
+                                    showDeleteAccountDialog = false
+                                }
                                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                             }
                         },

@@ -5,6 +5,7 @@ import com.example.data.model.AppUpdateManifest
 import com.example.data.model.Customer
 import com.example.data.model.ForwardedReceiptLog
 import com.example.data.model.HostingPeriodUnit
+import com.example.data.model.OfflinePreOrderPaymentStatus
 import com.example.data.model.Order
 import com.example.data.model.PartnerAgreementStatus
 import com.example.data.model.PartnerFolderTransaction
@@ -12,6 +13,7 @@ import com.example.data.model.PartnerOrganization
 import com.example.data.model.PartnerProductSubmission
 import com.example.data.model.PartnerSubmissionStatus
 import com.example.data.model.PartnerTransactionType
+import com.example.data.model.PreOrderFulfillmentSource
 import com.example.data.model.PreOrderRequest
 import com.example.data.model.PreOrderStatus
 import com.example.data.model.Product
@@ -2656,6 +2658,12 @@ class SupabaseSyncService(
                 val parsedCreated = obj.optLong(createdKey, 0L).takeIf { it > 0L }
                     ?: obj.optString(createdKey, "").toLongOrNull()
                     ?: System.currentTimeMillis()
+                val fulfillmentStr = obj.optString(if (isSnakeCase) "fulfillment_source" else "fulfillmentSource", PreOrderFulfillmentSource.ADMIN_DIRECT.name)
+                val parsedFulfillment = PreOrderFulfillmentSource.entries.firstOrNull { it.name == fulfillmentStr }
+                    ?: PreOrderFulfillmentSource.ADMIN_DIRECT
+                val offlinePayStr = obj.optString(if (isSnakeCase) "offline_payment_status" else "offlinePaymentStatus", OfflinePreOrderPaymentStatus.PENDING_OFFLINE.name)
+                val parsedOfflinePay = OfflinePreOrderPaymentStatus.entries.firstOrNull { it.name == offlinePayStr }
+                    ?: OfflinePreOrderPaymentStatus.PENDING_OFFLINE
                 return PreOrderRequest(
                     id = id,
                     customerId = obj.optString(if (isSnakeCase) "customer_id" else "customerId", "guest"),
@@ -2666,6 +2674,8 @@ class SupabaseSyncService(
                     category = obj.optString("category", "Clothes"),
                     preferredSize = obj.optString(if (isSnakeCase) "preferred_size" else "preferredSize", "Standard"),
                     preferredColor = obj.optString(if (isSnakeCase) "preferred_color" else "preferredColor", "Any"),
+                    quantity = obj.optInt("quantity", 1).coerceAtLeast(1),
+                    deliveryAddress = obj.optString(if (isSnakeCase) "delivery_address" else "deliveryAddress", ""),
                     targetBudget = rawBudget,
                     description = obj.optString("description", ""),
                     photoUrl = obj.optString(if (isSnakeCase) "photo_url" else "photoUrl", ""),
@@ -2673,7 +2683,13 @@ class SupabaseSyncService(
                     createdAt = parsedCreated,
                     adminResponse = obj.optString(if (isSnakeCase) "admin_response" else "adminResponse", ""),
                     adminQuotedPrice = rawQuote,
-                    customerReply = obj.optString(if (isSnakeCase) "customer_reply" else "customerReply", "")
+                    customerReply = obj.optString(if (isSnakeCase) "customer_reply" else "customerReply", ""),
+                    fulfillmentSource = parsedFulfillment,
+                    internalSourcedPartnerId = obj.optString(if (isSnakeCase) "internal_sourced_partner_id" else "internalSourcedPartnerId", ""),
+                    internalSourcedPartnerName = obj.optString(if (isSnakeCase) "internal_sourced_partner_name" else "internalSourcedPartnerName", ""),
+                    offlinePaymentStatus = parsedOfflinePay,
+                    paymentChannel = obj.optString(if (isSnakeCase) "payment_channel" else "paymentChannel", "OFFLINE_ONLY").ifBlank { "OFFLINE_ONLY" },
+                    adminNotes = obj.optString(if (isSnakeCase) "admin_notes" else "adminNotes", "")
                 )
             }
 
@@ -2765,7 +2781,15 @@ class SupabaseSyncService(
                             ?: local.photoUrl.ifBlank { remote.photoUrl },
                         adminResponse = local.adminResponse.ifBlank { remote.adminResponse },
                         adminQuotedPrice = if (local.adminQuotedPrice > 0.0) local.adminQuotedPrice else remote.adminQuotedPrice,
-                        customerReply = local.customerReply.ifBlank { remote.customerReply }
+                        customerReply = local.customerReply.ifBlank { remote.customerReply },
+                        quantity = local.quantity.coerceAtLeast(1),
+                        deliveryAddress = local.deliveryAddress.ifBlank { remote.deliveryAddress },
+                        fulfillmentSource = local.fulfillmentSource,
+                        internalSourcedPartnerId = local.internalSourcedPartnerId.ifBlank { remote.internalSourcedPartnerId },
+                        internalSourcedPartnerName = local.internalSourcedPartnerName.ifBlank { remote.internalSourcedPartnerName },
+                        offlinePaymentStatus = local.offlinePaymentStatus,
+                        paymentChannel = "OFFLINE_ONLY",
+                        adminNotes = local.adminNotes.ifBlank { remote.adminNotes }
                     )
                 } else {
                     val resolvedPhoto = listOf(remote.photoUrl, local.photoUrl)
@@ -2777,6 +2801,14 @@ class SupabaseSyncService(
                         remote.status.ordinal >= local.status.ordinal -> remote.status
                         else -> local.status
                     }
+                    val resolvedOfflineStatus = if (
+                        remote.offlinePaymentStatus == com.example.data.model.OfflinePreOrderPaymentStatus.PAID_OFFLINE_CONFIRMED ||
+                        local.offlinePaymentStatus == com.example.data.model.OfflinePreOrderPaymentStatus.PAID_OFFLINE_CONFIRMED
+                    ) {
+                        com.example.data.model.OfflinePreOrderPaymentStatus.PAID_OFFLINE_CONFIRMED
+                    } else {
+                        remote.offlinePaymentStatus
+                    }
                     mergedById[local.id] = remote.copy(
                         customerId = if (remote.customerId == "guest" && local.customerId != "guest") local.customerId else remote.customerId,
                         customerName = remote.customerName.ifBlank { local.customerName },
@@ -2785,7 +2817,15 @@ class SupabaseSyncService(
                         status = resolvedStatus,
                         adminResponse = remote.adminResponse.ifBlank { local.adminResponse },
                         adminQuotedPrice = if (remote.adminQuotedPrice > 0.0) remote.adminQuotedPrice else local.adminQuotedPrice,
-                        customerReply = remote.customerReply.ifBlank { local.customerReply }
+                        customerReply = remote.customerReply.ifBlank { local.customerReply },
+                        quantity = maxOf(remote.quantity, local.quantity).coerceAtLeast(1),
+                        deliveryAddress = remote.deliveryAddress.ifBlank { local.deliveryAddress },
+                        fulfillmentSource = if (remote.fulfillmentSource == com.example.data.model.PreOrderFulfillmentSource.PARTNER_SOURCED) remote.fulfillmentSource else local.fulfillmentSource,
+                        internalSourcedPartnerId = remote.internalSourcedPartnerId.ifBlank { local.internalSourcedPartnerId },
+                        internalSourcedPartnerName = remote.internalSourcedPartnerName.ifBlank { local.internalSourcedPartnerName },
+                        offlinePaymentStatus = resolvedOfflineStatus,
+                        paymentChannel = "OFFLINE_ONLY",
+                        adminNotes = remote.adminNotes.ifBlank { local.adminNotes }
                     )
                 }
             }
@@ -2818,6 +2858,8 @@ class SupabaseSyncService(
                     put("category", r.category)
                     put("preferred_size", r.preferredSize)
                     put("preferred_color", r.preferredColor)
+                    put("quantity", r.quantity.coerceAtLeast(1))
+                    put("delivery_address", r.deliveryAddress)
                     put("target_budget", r.targetBudget.takeIf { !it.isNaN() && !it.isInfinite() } ?: 0.0)
                     put("description", r.description)
                     put("photo_url", r.photoUrl)
@@ -2826,6 +2868,12 @@ class SupabaseSyncService(
                     put("admin_response", r.adminResponse)
                     put("admin_quoted_price", r.adminQuotedPrice.takeIf { !it.isNaN() && !it.isInfinite() } ?: 0.0)
                     put("customer_reply", r.customerReply)
+                    put("fulfillment_source", r.fulfillmentSource.name)
+                    put("internal_sourced_partner_id", r.internalSourcedPartnerId)
+                    put("internal_sourced_partner_name", r.internalSourcedPartnerName)
+                    put("offline_payment_status", r.offlinePaymentStatus.name)
+                    put("payment_channel", "OFFLINE_ONLY")
+                    put("admin_notes", r.adminNotes)
                 }
                 try {
                     val rowsArr = JSONArray()
@@ -2886,6 +2934,8 @@ class SupabaseSyncService(
                         put("category", r.category)
                         put("preferredSize", r.preferredSize)
                         put("preferredColor", r.preferredColor)
+                        put("quantity", r.quantity.coerceAtLeast(1))
+                        put("deliveryAddress", r.deliveryAddress)
                         put("targetBudget", r.targetBudget.takeIf { !it.isNaN() && !it.isInfinite() } ?: 0.0)
                         put("description", r.description)
                         put("photoUrl", r.photoUrl)
@@ -2894,6 +2944,12 @@ class SupabaseSyncService(
                         put("adminResponse", r.adminResponse)
                         put("adminQuotedPrice", r.adminQuotedPrice.takeIf { !it.isNaN() && !it.isInfinite() } ?: 0.0)
                         put("customerReply", r.customerReply)
+                        put("fulfillmentSource", r.fulfillmentSource.name)
+                        put("internalSourcedPartnerId", r.internalSourcedPartnerId)
+                        put("internalSourcedPartnerName", r.internalSourcedPartnerName)
+                        put("offlinePaymentStatus", r.offlinePaymentStatus.name)
+                        put("paymentChannel", "OFFLINE_ONLY")
+                        put("adminNotes", r.adminNotes)
                     })
                 }
                 val bytes = jsonArr.toString().toByteArray(Charsets.UTF_8)

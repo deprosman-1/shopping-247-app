@@ -77,12 +77,28 @@ Deno.serve(async (req: Request) => {
         .from("escrow_transactions")
         .update({
           escrow_status: "disputed_hold",
+          escrow_release_mode: "FROZEN_DISPUTE",
           dispute_flag: true,
           dispute_category: faultCategory,
           dispute_photo_url: photoUrl,
           note: freezeNote,
         })
         .eq("order_id", orderId);
+
+      await supabase.from("disputes").upsert(
+        {
+          id: `DSP-${orderId}`,
+          order_id: orderId,
+          batch_id: String(tx.batch_id ?? ""),
+          customer_id: String(tx.customer_id ?? ""),
+          partner_id: String(tx.partner_id ?? ""),
+          fault_category: faultCategory,
+          reason,
+          evidence_urls: photoUrl ? [photoUrl] : [],
+          refund_status: "OPEN_FROZEN",
+        },
+        { onConflict: "id" },
+      );
 
       await supabase
         .from("escrow_ledger")
@@ -106,6 +122,17 @@ Deno.serve(async (req: Request) => {
         actor_id: actorId,
         action: "DISPUTE_FREEZE_1HR_ESCROW",
         details_json: { fault_category: faultCategory, reason, photo_url: photoUrl },
+      });
+      await supabase.from("paystack_audit_logs").insert({
+        id: `PSAUD-DISP-${Date.now()}`,
+        order_id: orderId,
+        reference: String(tx.paystack_reference ?? ""),
+        partner_id: String(tx.partner_id ?? ""),
+        event_type: "DISPUTE_FROZEN_ESCROW",
+        actor_role: "CUSTOMER",
+        expected_amount_kobo: Number(tx.amount_kobo ?? 0),
+        paid_amount_kobo: Number(tx.amount_kobo ?? 0),
+        payload_json: { fault_category: faultCategory, reason, photo_url: photoUrl },
       });
 
       return jsonResp({
@@ -188,9 +215,16 @@ Deno.serve(async (req: Request) => {
         .from("escrow_transactions")
         .update({
           escrow_status: "refunded",
+          payment_status: "REFUNDED",
+          escrow_release_mode: "REFUNDED",
           refunded_at: nowIso,
           note: refundNote,
         })
+        .eq("order_id", orderId);
+
+      await supabase
+        .from("disputes")
+        .update({ refund_status: "REFUNDED", resolved_at: nowIso })
         .eq("order_id", orderId);
 
       await supabase
@@ -216,6 +250,17 @@ Deno.serve(async (req: Request) => {
         actor_id: actorId,
         action: "PAYSTACK_CASHLESS_REFUND_EXECUTED",
         details_json: { paystack_reference: paystackRef, refund_reference: refundRef, amount_kobo: amountKobo },
+      });
+      await supabase.from("paystack_audit_logs").insert({
+        id: `PSAUD-REF-${Date.now()}`,
+        order_id: orderId,
+        reference: paystackRef,
+        partner_id: String(tx.partner_id ?? ""),
+        event_type: "PAYSTACK_REFUND_EXECUTED",
+        actor_role: "ADMIN",
+        expected_amount_kobo: amountKobo,
+        paid_amount_kobo: amountKobo,
+        payload_json: { refund_reference: refundRef },
       });
 
       return jsonResp({

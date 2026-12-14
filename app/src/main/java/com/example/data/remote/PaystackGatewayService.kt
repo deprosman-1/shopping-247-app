@@ -330,6 +330,16 @@ class PaystackGatewayService {
         .retryOnConnectionFailure(true)
         .build()
 
+    private fun Request.Builder.addSupabasePublicAuth(anonKey: String): Request.Builder {
+        val cleanKey = anonKey.trim().replace("\"", "").replace("'", "").trim()
+        header("apikey", cleanKey)
+        // Legacy anon keys are 3-part JWTs (eyJ...); new sb_publishable_ keys must NOT be sent as Bearer JWTs
+        if (cleanKey.startsWith("eyJ") && cleanKey.count { it == '.' } == 2) {
+            header("Authorization", "Bearer $cleanKey")
+        }
+        return this
+    }
+
     fun generatePaystackReference(orderId: String): String {
         val cleanOrd = orderId.replace(Regex("[^A-Za-z0-9]"), "").takeLast(7).ifBlank { "ORDER" }
         val token = UUID.randomUUID().toString().replace("-", "").take(8).uppercase()
@@ -510,8 +520,7 @@ class PaystackGatewayService {
         try {
             val req = Request.Builder()
                 .url(initUrl)
-                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                .header("apikey", supabaseAnonKey.trim())
+                .addSupabasePublicAuth(supabaseAnonKey)
                 .header("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -612,8 +621,7 @@ class PaystackGatewayService {
         try {
             val req = Request.Builder()
                 .url(initUrl)
-                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                .header("apikey", supabaseAnonKey.trim())
+                .addSupabasePublicAuth(supabaseAnonKey)
                 .header("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -705,8 +713,7 @@ class PaystackGatewayService {
                     val payload = JSONObject().put("reference", cleanRef).toString()
                     val req = Request.Builder()
                         .url(verifyUrl)
-                        .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                        .header("apikey", supabaseAnonKey.trim())
+                        .addSupabasePublicAuth(supabaseAnonKey)
                         .header("Content-Type", "application/json")
                         .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                         .build()
@@ -776,8 +783,7 @@ class PaystackGatewayService {
                 if (AppDefenseManager.isTrustedHttpsUrl(tableUrl)) {
                     val req = Request.Builder()
                         .url(tableUrl)
-                        .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                        .header("apikey", supabaseAnonKey.trim())
+                        .addSupabasePublicAuth(supabaseAnonKey)
                         .get()
                         .build()
                     client.newCall(req).execute().use { resp ->
@@ -906,8 +912,7 @@ class PaystackGatewayService {
         try {
             val req = Request.Builder()
                 .url(endpoint)
-                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                .header("apikey", supabaseAnonKey.trim())
+                .addSupabasePublicAuth(supabaseAnonKey)
                 .header("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -991,8 +996,7 @@ class PaystackGatewayService {
         try {
             val req = Request.Builder()
                 .url(endpoint)
-                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                .header("apikey", supabaseAnonKey.trim())
+                .addSupabasePublicAuth(supabaseAnonKey)
                 .header("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -1072,8 +1076,7 @@ class PaystackGatewayService {
         try {
             val req = Request.Builder()
                 .url(endpoint)
-                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                .header("apikey", supabaseAnonKey.trim())
+                .addSupabasePublicAuth(supabaseAnonKey)
                 .header("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -1165,8 +1168,7 @@ class PaystackGatewayService {
         try {
             val req = Request.Builder()
                 .url(endpoint)
-                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                .header("apikey", supabaseAnonKey.trim())
+                .addSupabasePublicAuth(supabaseAnonKey)
                 .header("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -1287,8 +1289,7 @@ class PaystackGatewayService {
         try {
             val req = Request.Builder()
                 .url(endpoint)
-                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                .header("apikey", supabaseAnonKey.trim())
+                .addSupabasePublicAuth(supabaseAnonKey)
                 .header("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -1333,8 +1334,7 @@ class PaystackGatewayService {
         try {
             val req = Request.Builder()
                 .url(endpoint)
-                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                .header("apikey", supabaseAnonKey.trim())
+                .addSupabasePublicAuth(supabaseAnonKey)
                 .header("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -1383,8 +1383,7 @@ class PaystackGatewayService {
         try {
             val req = Request.Builder()
                 .url(endpoint)
-                .header("Authorization", "Bearer ${supabaseAnonKey.trim()}")
-                .header("apikey", supabaseAnonKey.trim())
+                .addSupabasePublicAuth(supabaseAnonKey)
                 .header("Content-Type", "application/json")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()

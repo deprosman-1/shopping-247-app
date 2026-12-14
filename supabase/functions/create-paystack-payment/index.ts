@@ -374,11 +374,15 @@ Deno.serve(async (req: Request) => {
         virtual_account_expires_at: returnedExpiresIso,
         doorstep_qr_payload: doorstepQrPayload,
         amount_kobo: amountKobo,
+        expected_exact_amount_kobo: amountKobo,
+        paid_amount_kobo: 0,
+        payment_status: "PENDING",
         admin_split_kobo: adminSplitKobo,
         partner_split_kobo: partnerSplitKobo,
         partner_splits_json: partnerSplitsJson,
         currency: "NGN",
         escrow_status: "unpaid",
+        escrow_release_mode: "HELD",
         note: escrowInitNote,
       },
       { onConflict: "order_id" },
@@ -417,6 +421,17 @@ Deno.serve(async (req: Request) => {
         partner_split_kobo: partnerSplitKobo,
         virtual_account_bank: bankName,
       },
+    });
+    await supabase.from("paystack_audit_logs").insert({
+      id: `PSAUD-INIT-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      order_id: orderId,
+      reference: returnedRef,
+      partner_id: partnerId,
+      event_type: isAdminConventional ? "ADMIN_CONVENTIONAL_SESSION_CREATED" : "PAYSTACK_SESSION_CREATED",
+      actor_role: "SYSTEM",
+      expected_amount_kobo: amountKobo,
+      paid_amount_kobo: 0,
+      payload_json: { payment_mode: paymentMode, virtual_account_bank: bankName },
     });
 
     const responseMessage = isAdminConventional

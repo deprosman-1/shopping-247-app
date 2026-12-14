@@ -121,6 +121,14 @@ fun PreOrderRequestCard(
     var sizeInput by remember { mutableStateOf("") }
     var colorInput by remember { mutableStateOf("") }
     var budgetInput by remember { mutableStateOf("") }
+    var quantityInput by remember { mutableStateOf("1") }
+    var deliveryAddressInput by remember(currentCustomer?.id, savedDeliveryInfo.deliveryAddress) {
+        mutableStateOf(
+            currentCustomer?.deliveryAddress?.takeIf { it.isNotBlank() }
+                ?: savedDeliveryInfo.deliveryAddress.takeIf { it.isNotBlank() }
+                ?: ""
+        )
+    }
     var description by remember { mutableStateOf("") }
     var photoUrl by remember { mutableStateOf("") }
     var isSubmitted by remember { mutableStateOf(false) }
@@ -182,6 +190,24 @@ fun PreOrderRequestCard(
                 ) {
                     Text("LIVE REQUEST", color = AccentGold, fontSize = 9.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                 }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = AccentGold.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("preorder_offline_only_badge")
+            ) {
+                Text(
+                    text = "Offline Payment Only — Handled Directly by Admin (Outside Paystack)",
+                    color = Color(0xFFB45309),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -317,14 +343,36 @@ fun PreOrderRequestCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = quantityInput,
+                    onValueChange = { quantityInput = it.filter { c -> c.isDigit() } },
+                    label = { Text("Quantity *") },
+                    placeholder = { Text("1") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(0.55f).testTag("preorder_quantity_input")
+                )
+                OutlinedTextField(
+                    value = budgetInput,
+                    onValueChange = { budgetInput = it },
+                    label = { Text("Target Budget (₦)") },
+                    placeholder = { Text("e.g. 50000") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("preorder_budget_input")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             OutlinedTextField(
-                value = budgetInput,
-                onValueChange = { budgetInput = it },
-                label = { Text("Target Budget (₦)") },
-                placeholder = { Text("e.g. 50000") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                value = deliveryAddressInput,
+                onValueChange = { deliveryAddressInput = it },
+                label = { Text("Delivery Address / Pickup Station") },
+                placeholder = { Text("Enter street address or preferred Pickup Station") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("preorder_budget_input")
+                modifier = Modifier.fillMaxWidth().testTag("preorder_delivery_address_input")
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -464,6 +512,7 @@ fun PreOrderRequestCard(
                         return@Button
                     }
                     val budget = budgetInput.toDoubleOrNull() ?: 0.0
+                    val qty = (quantityInput.toIntOrNull() ?: 1).coerceAtLeast(1)
                     val success = viewModel.submitPreOrderRequest(
                         productName = productName,
                         brandName = brandName,
@@ -474,7 +523,9 @@ fun PreOrderRequestCard(
                         description = description,
                         photoUrl = photoUrl,
                         customerNameOverride = customerNameInput.trim(),
-                        customerPhoneOverride = customerPhoneInput.trim()
+                        customerPhoneOverride = customerPhoneInput.trim(),
+                        quantity = qty,
+                        deliveryAddress = deliveryAddressInput.trim()
                     )
                     if (success) {
                         val statusToast = if (isOnline && isSupabaseConnected) {
@@ -487,6 +538,7 @@ fun PreOrderRequestCard(
                         brandName = ""
                         sizeInput = ""
                         colorInput = ""
+                        quantityInput = "1"
                         budgetInput = ""
                         description = ""
                         photoUrl = ""
@@ -628,9 +680,35 @@ fun CustomerPreOrdersList(
                         }
 
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("Brand: ${req.brandName} • Size: ${req.preferredSize} • Color: ${req.preferredColor}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "Brand: ${req.brandName} • Qty: ${req.quantity} • Size: ${req.preferredSize} • Color: ${req.preferredColor}",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (req.deliveryAddress.isNotBlank()) {
+                            Text(
+                                "Delivery / Station: ${req.deliveryAddress}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         if (req.targetBudget > 0) {
                             Text("Target Budget: ${nairaFormat.format(req.targetBudget)}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = AccentGold.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Offline Payment Only — Handled Directly by Admin (Outside Paystack) • ${req.offlinePaymentStatus.label}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFB45309),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
                         }
 
                         if (req.photoUrl.isNotBlank()) {

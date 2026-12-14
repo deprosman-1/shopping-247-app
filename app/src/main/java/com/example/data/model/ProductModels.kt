@@ -150,7 +150,11 @@ data class Product(
     val isCatalogLocked: Boolean = false,
     val variantPrices: List<ProductVariantPrice> = emptyList(),
     val partnerIdentifierLabel: String = "",
-    val partnerIdentifierIcon: String = ""
+    val partnerIdentifierIcon: String = "",
+    val partnerProductId: String = sku,
+    val isBargainActive: Boolean = false,
+    val isPromoActive: Boolean = false,
+    val isLoyaltyActive: Boolean = false
 ) {
     val allImageUrls: List<String>
         get() = buildList {
@@ -576,6 +580,17 @@ enum class PreOrderStatus(val label: String) {
     DECLINED("Unable to Source / Declined")
 }
 
+enum class PreOrderFulfillmentSource(val label: String) {
+    ADMIN_DIRECT("Admin Direct Supply (Central Stock)"),
+    PARTNER_SOURCED("Privately Sourced via Partner (Admin-Handled)")
+}
+
+enum class OfflinePreOrderPaymentStatus(val label: String) {
+    PENDING_OFFLINE("Pending Offline Settlement (Outside Paystack)"),
+    PAID_OFFLINE_CONFIRMED("Paid Offline Confirmed by Admin")
+}
+
+@Immutable
 data class PreOrderRequest(
     val id: String = "REQ-${UUID.randomUUID().toString().take(6).uppercase()}",
     val customerId: String,
@@ -586,6 +601,8 @@ data class PreOrderRequest(
     val category: String = "Shoppapp Item",
     val preferredSize: String = "Standard",
     val preferredColor: String = "Any",
+    val quantity: Int = 1,
+    val deliveryAddress: String = "",
     val targetBudget: Double = 0.0,
     val description: String = "",
     val photoUrl: String = "",
@@ -593,7 +610,24 @@ data class PreOrderRequest(
     val createdAt: Long = System.currentTimeMillis(),
     val adminResponse: String = "",
     val adminQuotedPrice: Double = 0.0,
-    val customerReply: String = ""
+    val customerReply: String = "",
+    val fulfillmentSource: PreOrderFulfillmentSource = PreOrderFulfillmentSource.ADMIN_DIRECT,
+    val internalSourcedPartnerId: String = "",
+    val internalSourcedPartnerName: String = "",
+    val offlinePaymentStatus: OfflinePreOrderPaymentStatus = OfflinePreOrderPaymentStatus.PENDING_OFFLINE,
+    val paymentChannel: String = "OFFLINE_ONLY",
+    val adminNotes: String = ""
+)
+
+@Immutable
+data class UgcSafetyReport(
+    val id: String = "UGC-${UUID.randomUUID().toString().take(8).uppercase()}",
+    val targetSenderName: String,
+    val messageId: String,
+    val messageExcerpt: String,
+    val reason: String,
+    val roomId: String = "",
+    val reportedAt: Long = System.currentTimeMillis()
 )
 
 enum class CatalogSortOption(val label: String) {
