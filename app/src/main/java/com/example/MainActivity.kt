@@ -431,6 +431,8 @@ fun DeprosApp(
     }
 
     var showFullScreenBrandSplash by rememberSaveable { mutableStateOf(true) }
+    val homeGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val homeListState = androidx.compose.foundation.lazy.rememberLazyListState()
 
     val deepLinkCreds = pendingCloudCredentials?.collectAsState()?.value
     LaunchedEffect(deepLinkCreds) {
@@ -853,7 +855,11 @@ fun DeprosApp(
                     .fillMaxWidth()
             ) {
                 when (currentScreen) {
-                    AppScreen.HOME -> HomeScreen(viewModel = viewModel)
+                    AppScreen.HOME -> HomeScreen(
+                        viewModel = viewModel,
+                        gridState = homeGridState,
+                        listState = homeListState
+                    )
                     AppScreen.PRODUCT_DETAIL -> ProductDetailScreen(viewModel = viewModel)
                     AppScreen.CART -> CartScreen(viewModel = viewModel)
                     AppScreen.CHECKOUT -> CheckoutScreen(viewModel = viewModel)

@@ -36,11 +36,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as lazyListItems
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -120,6 +123,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -177,11 +182,14 @@ import kotlin.math.roundToInt
 @Composable
 fun HomeScreen(
     viewModel: MainViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    gridState: LazyGridState = rememberLazyGridState(),
+    listState: LazyListState = rememberLazyListState()
 ) {
     val context = LocalContext.current
     val allProducts by viewModel.allProducts.collectAsState()
-    val products by viewModel.filteredProducts.collectAsState()
+    val rawProducts by viewModel.filteredProducts.collectAsState()
+    val products = remember(rawProducts) { rawProducts.distinctBy { it.id } }
     val selectedCategory by viewModel.selectedCategory.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     var isSearchExpanded by remember { mutableStateOf(false) }
@@ -219,12 +227,14 @@ fun HomeScreen(
     var isEyeCarePanelExpanded by remember { mutableStateOf(false) }
     val selectedCurrency by viewModel.selectedCurrency.collectAsState()
     val minRatingFilter by viewModel.minRatingFilter.collectAsState()
-    val recentlyViewedProducts by viewModel.recentlyViewedProducts.collectAsState()
+    val rawRecentlyViewedProducts by viewModel.recentlyViewedProducts.collectAsState()
+    val recentlyViewedProducts = remember(rawRecentlyViewedProducts) { rawRecentlyViewedProducts.distinctBy { it.id } }
     val activePriceFormatter: ((Double) -> String)? = remember(selectedCurrency) {
         if (selectedCurrency == StoreCurrency.NGN) null else { amt: Double -> viewModel.formatDisplayPrice(amt) }
     }
 
-    LaunchedEffect(products) {
+    val preloadSignature = remember(products) { products.map { it.id to it.imageUrl } }
+    LaunchedEffect(preloadSignature) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             ProductImageHelper.preloadProductImages(context, products)
         }
@@ -232,8 +242,6 @@ fun HomeScreen(
 
     // Promo countdown ticks inside IsolatedCountdownBadge leaf widgets so catalog scrolling stays 60fps.
 
-    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-    val listState = rememberLazyListState()
     val wishlistSet = remember(wishlistIds) { wishlistIds.toSet() }
     val stableOpenProductDetails = remember(viewModel) {
         { product: Product -> viewModel.openProductDetails(product) }
@@ -1333,7 +1341,7 @@ fun HomeScreen(
                     ) {
 
                         if (adminPromo.isActive) {
-                            item(contentType = "promo_banner") {
+                            item(key = "shelves_promo_banner", contentType = "promo_banner") {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = Color(0xFFB91C1C),
@@ -1375,7 +1383,7 @@ fun HomeScreen(
                         }
 
                         if (products.isEmpty()) {
-                            item(contentType = "empty") {
+                            item(key = "shelves_empty", contentType = "empty") {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
@@ -1484,7 +1492,7 @@ fun HomeScreen(
 
                         // Active Admin Promo Discount Banner
                         if (adminPromo.isActive) {
-                            item(span = { GridItemSpan(gridColumns) }) {
+                            item(key = "grid_promo_banner", span = { GridItemSpan(gridColumns) }, contentType = "promo_banner") {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1580,7 +1588,7 @@ fun HomeScreen(
 
                         // Recently Viewed Horizontal Rail
                         if (recentlyViewedProducts.isNotEmpty() && searchQuery.isBlank() && selectedCategory == null) {
-                            item(span = { GridItemSpan(gridColumns) }) {
+                            item(key = "grid_recently_viewed", span = { GridItemSpan(gridColumns) }, contentType = "recently_viewed") {
                                 Column(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.testTag("home_recently_viewed_section")
@@ -1626,7 +1634,7 @@ fun HomeScreen(
                         }
 
                         // Compact Products Header (Dual side-by-side product catalogs directly below)
-                        item(span = { GridItemSpan(gridColumns) }) {
+                        item(key = "grid_catalog_header", span = { GridItemSpan(gridColumns) }, contentType = "catalog_header") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1654,7 +1662,7 @@ fun HomeScreen(
 
                         // Empty state
                         if (products.isEmpty()) {
-                            item(span = { GridItemSpan(gridColumns) }) {
+                            item(key = "grid_empty", span = { GridItemSpan(gridColumns) }, contentType = "empty") {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
@@ -1720,7 +1728,7 @@ fun HomeScreen(
                         // Horizontal Featured Strip placed cleanly after main 2-column catalog grid
                         if (products.isNotEmpty() && catalogBrowseMode == CatalogBrowseMode.CAROUSEL_AND_GRID) {
                             val horizontalSpotlight = products.take(12)
-                            item(span = { GridItemSpan(gridColumns) }) {
+                            item(key = "grid_featured_showcase", span = { GridItemSpan(gridColumns) }, contentType = "featured_showcase") {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -2157,11 +2165,20 @@ private fun DropdownSearchBar(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            var localSearchDraft by remember(searchQuery) { mutableStateOf(searchQuery) }
+            var localSearchDraft by rememberSaveable { mutableStateOf(searchQuery) }
+            val latestOnSearchQueryChange by rememberUpdatedState(onSearchQueryChange)
+            var lastDispatchedQuery by remember { mutableStateOf(searchQuery) }
+            LaunchedEffect(searchQuery) {
+                if (searchQuery != lastDispatchedQuery && searchQuery != localSearchDraft) {
+                    localSearchDraft = searchQuery
+                }
+                lastDispatchedQuery = searchQuery
+            }
             LaunchedEffect(localSearchDraft) {
-                if (localSearchDraft != searchQuery) {
+                if (localSearchDraft != lastDispatchedQuery) {
                     delay(180L)
-                    onSearchQueryChange(localSearchDraft)
+                    lastDispatchedQuery = localSearchDraft
+                    latestOnSearchQueryChange(localSearchDraft)
                 }
             }
 

@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,6 +112,11 @@ fun ProductStandardCard(
     priceFormatter: ((Double) -> String)? = null
 ) {
     val coroutineScope = rememberCoroutineScope()
+    val currentProduct by rememberUpdatedState(product)
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnAddToCart by rememberUpdatedState(onAddToCart)
+    val currentOnToggleWishlist by rememberUpdatedState(onToggleWishlist)
+    val currentOnToggleRestockWatch by rememberUpdatedState(onToggleRestockWatch)
     var addedFeedback by remember(product.id) { mutableStateOf(false) }
 
     val effectiveColors = remember(product.id, product.availableColors, product.variantPrices) {
@@ -194,7 +200,7 @@ fun ProductStandardCard(
             .clip(CardShape16)
             .clipToBounds()
             .testTag("standard_product_card_${product.id}")
-            .clickable(onClick = onClick),
+            .clickable { currentOnClick() },
         shape = CardShape16,
         colors = CardDefaults.cardColors(
             containerColor = if (isExpired || isShortDated) Color(0xFFFEF2F2) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
@@ -450,30 +456,17 @@ fun ProductStandardCard(
                         }
 
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = when {
-                                    isCatalogLocked -> Icons.Default.Lock
-                                    addedFeedback -> Icons.Default.Check
-                                    else -> Icons.Default.AddShoppingCart
-                                },
-                                contentDescription = when {
-                                    isCatalogLocked -> "Display Only"
-                                    isOutOfStock -> "Out of Stock"
-                                    else -> "Add to Cart"
-                                },
-                                tint = when {
-                                    isCatalogLocked || isOutOfStock -> Color(0xFF9CA3AF).copy(alpha = 0.65f)
-                                    addedFeedback -> SuccessGreen
-                                    else -> MaterialTheme.colorScheme.primary
-                                },
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(18.dp)
+                                    .size(30.dp)
+                                    .clip(CircleShape)
                                     .testTag("card_add_to_cart_icon_${product.id}")
                                     .clickable(enabled = !isCatalogLocked) {
-                                        onAddToCart(product)
+                                        currentOnAddToCart(currentProduct)
                                         if (!isOutOfStock) {
                                             addedFeedback = true
                                             coroutineScope.launch {
@@ -482,17 +475,42 @@ fun ProductStandardCard(
                                             }
                                         }
                                     }
-                            )
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        isCatalogLocked -> Icons.Default.Lock
+                                        addedFeedback -> Icons.Default.Check
+                                        else -> Icons.Default.AddShoppingCart
+                                    },
+                                    contentDescription = when {
+                                        isCatalogLocked -> "Display Only"
+                                        isOutOfStock -> "Out of Stock"
+                                        else -> "Add to Cart"
+                                    },
+                                    tint = when {
+                                        isCatalogLocked || isOutOfStock -> Color(0xFF9CA3AF).copy(alpha = 0.65f)
+                                        addedFeedback -> SuccessGreen
+                                        else -> MaterialTheme.colorScheme.primary
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
 
-                            Icon(
-                                imageVector = if (isWishlisted) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                contentDescription = "Wishlist",
-                                tint = if (isWishlisted) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(18.dp)
+                                    .size(30.dp)
+                                    .clip(CircleShape)
                                     .testTag("card_wishlist_icon_${product.id}")
-                                    .clickable(onClick = onToggleWishlist)
-                            )
+                                    .clickable { currentOnToggleWishlist() }
+                            ) {
+                                Icon(
+                                    imageVector = if (isWishlisted) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    contentDescription = "Wishlist",
+                                    tint = if (isWishlisted) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
 
@@ -553,7 +571,7 @@ fun ProductStandardCard(
                     if (isOutOfStock && onToggleRestockWatch != null) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Surface(
-                            onClick = onToggleRestockWatch,
+                            onClick = { currentOnToggleRestockWatch?.invoke() },
                             shape = RoundedCornerShape(8.dp),
                             color = if (isRestockWatched) SuccessGreen.copy(alpha = 0.16f) else CyberCyan.copy(alpha = 0.14f),
                             border = BorderStroke(1.dp, if (isRestockWatched) SuccessGreen else CyberCyan.copy(alpha = 0.6f)),
@@ -738,7 +756,7 @@ fun ProductStandardCard(
                         FilledIconButton(
                             onClick = {
                                 if (isCatalogLocked) return@FilledIconButton
-                                onAddToCart(product)
+                                currentOnAddToCart(currentProduct)
                                 if (!isOutOfStock) {
                                     addedFeedback = true
                                     coroutineScope.launch {

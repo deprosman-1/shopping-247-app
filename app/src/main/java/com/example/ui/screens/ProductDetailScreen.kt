@@ -92,6 +92,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -159,11 +160,11 @@ fun ProductDetailScreen(
         product != null && viewModel.hasVerifiedDeliveredPurchaseForProduct(product)
     }
 
-    var quantity by remember { mutableIntStateOf(1) }
-    var addedFeedback by remember { mutableStateOf(false) }
-    var showFullScreenImage by remember { mutableStateOf(false) }
-    var appliedBargainPrice by remember { mutableStateOf<Double?>(null) }
-    var bargainResultMsg by remember { mutableStateOf("") }
+    var quantity by remember(product?.id) { mutableIntStateOf(1) }
+    var addedFeedback by remember(product?.id) { mutableStateOf(false) }
+    var showFullScreenImage by remember(product?.id) { mutableStateOf(false) }
+    var appliedBargainPrice by remember(product?.id) { mutableStateOf<Double?>(null) }
+    var bargainResultMsg by remember(product?.id) { mutableStateOf("") }
 
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
@@ -215,7 +216,9 @@ fun ProductDetailScreen(
     val galleryImages = remember(product.id, product.imageUrl, product.galleryUrls, product.variantPrices) {
         product.allImageUrls.ifEmpty { listOf(product.imageUrl) }
     }
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { galleryImages.size })
+    val pagerState = key(product.id) {
+        rememberPagerState(initialPage = 0, pageCount = { galleryImages.size })
+    }
 
     val targetColorImageUrl = remember(product.id, selectedColor.name, selectedBrand, selectedSize, displayColors) {
         product.resolveColorImageUrl(selectedColor.name, selectedBrand, selectedSize, displayColors)
@@ -481,11 +484,12 @@ fun ProductDetailScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) { _, _ ->
+            val detailScrollState = key(product.id) { rememberScrollState() }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (isWideDualAxisMode) Modifier else Modifier.widthIn(max = 500.dp))
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(detailScrollState)
                     .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp)
             ) {
                 // ==============================================================
@@ -1434,8 +1438,8 @@ fun ProductDetailScreen(
                 val totalProductAmount = calculatedUnitPrice * quantity
                 val isThresholdMet = bargainConfig.minCheckoutThreshold <= 0.0 || cartSubtotal >= bargainConfig.minCheckoutThreshold || totalProductAmount >= bargainConfig.minCheckoutThreshold
                 val isEligible = bargainConfig.isActive && isCategoryEligible && isThresholdMet
-                var proposedBargainInput by remember { mutableStateOf("") }
-                var isCappedMsg by remember { mutableStateOf(false) }
+                var proposedBargainInput by remember(product.id) { mutableStateOf("") }
+                var isCappedMsg by remember(product.id) { mutableStateOf(false) }
 
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -1790,8 +1794,8 @@ fun ProductDetailScreen(
                 val reviewsForProduct = remember(allReviews, product.id) {
                     allReviews.filter { it.productId == product.id }
                 }
-                var reviewStars by remember { mutableIntStateOf(5) }
-                var reviewComment by remember { mutableStateOf("") }
+                var reviewStars by remember(product.id) { mutableIntStateOf(5) }
+                var reviewComment by remember(product.id) { mutableStateOf("") }
                 val reviewDateFormat = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
 
                 Card(

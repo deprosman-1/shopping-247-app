@@ -26,8 +26,11 @@ import com.example.util.SecurityUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -83,10 +86,12 @@ class EcommerceRepository(
         }
     }
 
+    private val syncMutex = Mutex()
+
     // Products Flow
-    val allProducts: Flow<List<Product>> = dao.getAllProducts().map { entities ->
-        entities.map { it.toDomain() }
-    }
+    val allProducts: Flow<List<Product>> = dao.getAllProducts()
+        .map { entities -> entities.distinctBy { it.id }.map { it.toDomain() } }
+        .distinctUntilChanged()
 
     suspend fun getProductById(id: String): Product? = withContext(Dispatchers.IO) {
         dao.getProductById(id)?.toDomain()
@@ -960,6 +965,7 @@ class EcommerceRepository(
         if (supabaseSync.isPlaceholderConfig()) {
             return@withContext Result.failure(Exception("Supabase not configured on this device"))
         }
+        syncMutex.withLock {
         try {
             val errors = mutableListOf<String>()
             var syncedProducts = 0
@@ -1234,6 +1240,7 @@ class EcommerceRepository(
         } catch (e: Exception) {
             lastCloudSyncError = e.message
             Result.failure(e)
+        }
         }
     }
 

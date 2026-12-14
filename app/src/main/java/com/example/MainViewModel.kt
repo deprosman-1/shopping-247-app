@@ -97,6 +97,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -426,7 +427,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Products & Filtering
     val allProducts: StateFlow<List<Product>> = repository.allProducts
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .map { list -> list.distinctBy { it.id } }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _selectedCategory = MutableStateFlow<String?>(null)
     val selectedCategory: StateFlow<String?> = _selectedCategory.asStateFlow()
@@ -481,12 +484,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?.split(",")
             ?.map { it.trim() }
             ?.filter { it.isNotBlank() }
+            ?.distinct()
             .orEmpty()
     )
 
     val recentlyViewedProducts: StateFlow<List<Product>> = combine(allProducts, _recentlyViewedProductIds) { products, ids ->
-        ids.mapNotNull { id -> products.find { it.id == id } }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        ids.distinct().mapNotNull { id -> products.find { it.id == id } }
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val availableBrandFilters: StateFlow<List<String>> = combine(allProducts, _selectedCategory) { products, cat ->
         products
@@ -496,7 +500,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .distinct()
             .sorted()
             .take(16)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val baseFilteredFlow = combine(
         allProducts,
@@ -549,8 +553,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val d = getEffectiveDiscountPercent(p.category).let { if (it > 0) it else p.discountPercent }
                 d
             }
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        }.distinctBy { it.id }
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     // Selected Product for single-click full view
     private val _selectedProduct = MutableStateFlow<Product?>(null)
@@ -693,11 +697,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val cartTotalCount: StateFlow<Int> = combine(_cartItems) { items ->
         items.first().sumOf { it.quantity }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), _cartItems.value.sumOf { it.quantity })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, _cartItems.value.sumOf { it.quantity })
 
     val cartSubtotal: StateFlow<Double> = combine(_cartItems) { items ->
         items.first().sumOf { it.unitPrice * it.quantity }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), _cartItems.value.sumOf { it.unitPrice * it.quantity })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, _cartItems.value.sumOf { it.unitPrice * it.quantity })
 
     // Active Checkout Snapshot Persistence (survives OPay/Moniepoint/PalmPay & Share->Shoppapp trips)
     private fun loadPersistedCheckoutSnapshot(): PersistedCheckoutSnapshot {
@@ -2241,12 +2245,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val wishlistIds: StateFlow<Set<String>> = _wishlistIds.asStateFlow()
 
     val wishlistProducts: StateFlow<List<Product>> = combine(allProducts, _wishlistIds) { products, ids ->
-        products.filter { it.id in ids }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        products.filter { it.id in ids }.distinctBy { it.id }
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val wishlistCount: StateFlow<Int> = combine(_wishlistIds) { ids ->
         ids.first().size
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     private fun defaultDeliveryOptions(): List<DeliveryOption> = listOf(
         DeliveryOption("opt_a", "Free local pickup / Zone A Express Delivery", 0.0),
@@ -4301,15 +4305,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showPopupIfFound: Boolean = true,
         onResult: ((isLatest: Boolean, message: String) -> Unit)? = null
     ) {
+        val isPassiveCheck = onResult == null
+        if (isPassiveCheck && (_isRefreshing.value || (System.currentTimeMillis() - _lastSyncTimestamp.value) < 60_000L)) {
+            return
+        }
         viewModelScope.launch {
-            _isRefreshing.value = true
-            _cloudStatusMessage.value = "🔄 Checking for app updates..."
-            val syncRes = repository.fetchAndSyncAllFromCloud()
-            syncStoreProfileWithCloudInternal()
+            if (!isPassiveCheck) {
+                _isRefreshing.value = true
+                _cloudStatusMessage.value = "🔄 Checking for app updates..."
+            }
+            val syncRes = if (isPassiveCheck) Result.success(0) else repository.fetchAndSyncAllFromCloud()
+            if (!isPassiveCheck) {
+                syncStoreProfileWithCloudInternal()
+            }
             val portalUrl = com.example.util.WebPortalExporter.getSavedCustomPortalUrl(getApplication())
             val remoteManifest = repository.supabaseSync.fetchAppUpdateManifest(portalUrl).getOrNull()
-            _isRefreshing.value = false
-            _lastSyncTimestamp.value = System.currentTimeMillis()
+            if (!isPassiveCheck) {
+                _isRefreshing.value = false
+                _lastSyncTimestamp.value = System.currentTimeMillis()
+            }
 
             val (installedCode, installedName) = getInstalledAppVersion()
             val profile = _storeProfile.value
@@ -4566,25 +4580,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Single-click Product View
     fun openProductDetails(product: Product) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            com.example.util.ProductImageHelper.preloadSingleProductGallery(getApplication(), product)
-        }
-        val updatedRecent = (listOf(product.id) + _recentlyViewedProductIds.value.filterNot { it == product.id }).take(12)
-        _recentlyViewedProductIds.value = updatedRecent
-        adminPrefs.edit().putString("recently_viewed_product_ids", updatedRecent.joinToString(",")).apply()
-        _selectedProduct.value = product
-        val firstVariant = product.variantPrices.firstOrNull()
+        val resolvedProduct = allProducts.value.find { it.id == product.id } ?: product
+        _selectedProduct.value = resolvedProduct
+        val firstVariant = resolvedProduct.variantPrices.firstOrNull()
         _detailBrand.value = firstVariant?.brand?.takeIf { it.isNotBlank() }
-            ?: product.availableBrands.firstOrNull() ?: product.brand
+            ?: resolvedProduct.availableBrands.firstOrNull() ?: resolvedProduct.brand
         _detailSize.value = firstVariant?.size?.takeIf { it.isNotBlank() }
-            ?: product.availableSizes.firstOrNull() ?: "Standard"
+            ?: resolvedProduct.availableSizes.firstOrNull() ?: "Standard"
         _detailColor.value = if (firstVariant != null && firstVariant.colorName.isNotBlank()) {
-            product.availableColors.find { it.name.equals(firstVariant.colorName, ignoreCase = true) }
+            resolvedProduct.availableColors.find { it.name.equals(firstVariant.colorName, ignoreCase = true) }
                 ?: ProductColor(firstVariant.colorName, firstVariant.colorHex.ifBlank { "#1E40AF" })
         } else {
-            product.availableColors.firstOrNull() ?: ProductColor("Default", "#1E40AF")
+            resolvedProduct.availableColors.firstOrNull() ?: ProductColor("Default", "#1E40AF")
         }
         navigateTo(AppScreen.PRODUCT_DETAIL)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            com.example.util.ProductImageHelper.preloadSingleProductGallery(getApplication(), resolvedProduct)
+        }
+        viewModelScope.launch {
+            delay(180L)
+            val updatedRecent = (listOf(resolvedProduct.id) + _recentlyViewedProductIds.value.filterNot { it == resolvedProduct.id }).take(12)
+            _recentlyViewedProductIds.value = updatedRecent
+            adminPrefs.edit().putString("recently_viewed_product_ids", updatedRecent.joinToString(",")).apply()
+        }
     }
 
     fun updateSelectedProduct(product: Product) {

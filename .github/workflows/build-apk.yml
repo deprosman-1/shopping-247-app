@@ -38,11 +38,22 @@ jobs:
             yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
           fi
 
+      - name: Compute keystore cache key
+        id: keystore_meta
+        env:
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          STORE_PASS="${SECRET_STORE_PASSWORD:-DeprosMall247Release}"
+          KEY_PASS="${SECRET_KEY_PASSWORD:-$STORE_PASS}"
+          PW_SIG="$(printf '%s:%s' "$STORE_PASS" "$KEY_PASS" | sha256sum | cut -c1-12)"
+          echo "cache_key=247-shopping-release-keystore-v2-$PW_SIG" >> "$GITHUB_OUTPUT"
+
       - name: Restore cached release keystore
         uses: actions/cache@v4
         with:
           path: my-upload-key.jks
-          key: 247-shopping-release-keystore-v1
+          key: ${{ steps.keystore_meta.outputs.cache_key }}
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4

@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,9 +92,10 @@ fun Product3DCard(
     isDeliveredOrdered: Boolean = false
 ) {
     val coroutineScope = rememberCoroutineScope()
-    var rotX by remember { mutableFloatStateOf(0f) }
-    var rotY by remember { mutableFloatStateOf(0f) }
-    var addedFeedback by remember { mutableStateOf(false) }
+    val currentOnClick by rememberUpdatedState(onClick)
+    var rotX by remember(product.id) { mutableFloatStateOf(0f) }
+    var rotY by remember(product.id) { mutableFloatStateOf(0f) }
+    var addedFeedback by remember(product.id) { mutableStateOf(false) }
 
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
@@ -119,7 +121,7 @@ fun Product3DCard(
                 cameraDistance = 16f * density
                 shadowElevation = 8.dp.toPx()
             }
-            .pointerInput(Unit) {
+            .pointerInput(product.id) {
                 detectDragGestures(
                     onDragEnd = {
                         coroutineScope.launch {
@@ -140,7 +142,7 @@ fun Product3DCard(
             }
             .clip(RoundedCornerShape(20.dp))
             .clipToBounds()
-            .clickable(onClick = onClick),
+            .clickable { currentOnClick() },
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)

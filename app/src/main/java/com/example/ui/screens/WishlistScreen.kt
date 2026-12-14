@@ -302,7 +302,7 @@ fun WishlistScreen(
                     .testTag("wishlist_grid")
             ) {
                 // Cloud Sync Status Banner
-                item(span = { GridItemSpan(wishlistCols) }) {
+                item(key = "wishlist_cloud_sync_banner", span = { GridItemSpan(wishlistCols) }, contentType = "sync_banner") {
                     Card(
                         shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(
@@ -340,7 +340,7 @@ fun WishlistScreen(
 
                 // Wishlist Product Cards
                 items(
-                    items = wishlistProducts,
+                    items = wishlistProducts.distinctBy { it.id },
                     key = { it.id },
                     contentType = { "product_card" }
                 ) { product ->

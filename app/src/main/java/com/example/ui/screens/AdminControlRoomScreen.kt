@@ -12386,13 +12386,13 @@ private fun AdminPreOrderItemCard(
     context: Context,
     isWideLayout: Boolean = false
 ) {
-    var selectedStatus by remember(req) { mutableStateOf(req.status) }
-    var quotedPriceInput by remember(req) { mutableStateOf(if (req.adminQuotedPrice > 0) req.adminQuotedPrice.toInt().toString() else "") }
-    var adminResponseText by remember(req) { mutableStateOf(req.adminResponse) }
-    var selectedSource by remember(req) { mutableStateOf(req.fulfillmentSource) }
-    var selectedSourcedPartnerId by remember(req) { mutableStateOf(req.internalSourcedPartnerId) }
-    var selectedOfflinePaymentStatus by remember(req) { mutableStateOf(req.offlinePaymentStatus) }
-    var adminNotesInput by remember(req) { mutableStateOf(req.adminNotes) }
+    var selectedStatus by remember(req.id) { mutableStateOf(req.status) }
+    var quotedPriceInput by remember(req.id) { mutableStateOf(if (req.adminQuotedPrice > 0) req.adminQuotedPrice.toInt().toString() else "") }
+    var adminResponseText by remember(req.id) { mutableStateOf(req.adminResponse) }
+    var selectedSource by remember(req.id) { mutableStateOf(req.fulfillmentSource) }
+    var selectedSourcedPartnerId by remember(req.id) { mutableStateOf(req.internalSourcedPartnerId) }
+    var selectedOfflinePaymentStatus by remember(req.id) { mutableStateOf(req.offlinePaymentStatus) }
+    var adminNotesInput by remember(req.id) { mutableStateOf(req.adminNotes) }
     var statusDropdownExpanded by remember { mutableStateOf(false) }
     val allPartners by viewModel.partnerOrganizations.collectAsState()
 

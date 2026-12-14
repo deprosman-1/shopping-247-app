@@ -129,7 +129,7 @@ fun CategoriesScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(key = "categories_all_card", span = { GridItemSpan(maxLineSpan) }, contentType = "all_card") {
                 val isAll = selectedCategory == null
                 Card(
                     onClick = {

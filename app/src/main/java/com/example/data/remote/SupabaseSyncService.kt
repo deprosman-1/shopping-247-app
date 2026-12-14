@@ -1880,7 +1880,7 @@ class SupabaseSyncService(
             var offset = 0
 
             while (true) {
-                val url = "$baseUrl/rest/v1/products?select=*&limit=$pageSize&offset=$offset"
+                val url = "$baseUrl/rest/v1/products?select=*&order=id.asc&limit=$pageSize&offset=$offset"
                 val request = Request.Builder()
                     .url(url)
                     .addSupabaseAuthHeaders()
@@ -1993,7 +1993,7 @@ class SupabaseSyncService(
                 if (pageCount < pageSize) break
                 offset += pageCount
             }
-            Result.success(productsList)
+            Result.success(productsList.distinctBy { it.id })
         } catch (e: Exception) {
             Log.e("SupabaseSyncService", "Fetch products exception", e)
             Result.failure(e)
