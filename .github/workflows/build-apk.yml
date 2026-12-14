@@ -96,10 +96,10 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Run Launch Readiness Robolectric Tests
-        run: gradle :app:testDebugUnitTest --tests com.example.LaunchReadinessVerificationTest --tests com.example.MultiPartnerEscrowDashboardTest --tests com.example.CashlessEscrowSystemVerificationTest --tests com.example.MerchantAppLauncherTest --no-daemon -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+        run: gradle :app:testDebugUnitTest --tests com.example.LaunchReadinessVerificationTest --tests com.example.MultiPartnerEscrowDashboardTest --tests com.example.CashlessEscrowSystemVerificationTest --tests com.example.MerchantAppLauncherTest --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
 
       - name: Build Release APK & Play Console AAB
-        run: gradle :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+        run: gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
 
       - name: Package APK & AAB for download
         run: |
