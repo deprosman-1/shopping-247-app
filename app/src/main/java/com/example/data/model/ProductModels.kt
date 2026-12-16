@@ -341,8 +341,26 @@ data class Customer(
     val createdAt: Long = System.currentTimeMillis(),
     val isAdmin: Boolean = false,
     val wishlistProductIds: List<String> = emptyList(),
-    val signUpPassword: String = ""
+    val signUpPassword: String = "",
+    val state: String = "",
+    val pickupStationId: String = "",
+    val deliveryZoneTier: String = "",
+    val deliveryConditionId: String = "cond_pickup",
+    val streetAddress: String = ""
 )
+
+@Immutable
+data class CartReservationLock(
+    val lockId: String,
+    val productId: String,
+    val variantKey: String,
+    val quantity: Int,
+    val reservedBySessionOrUser: String,
+    val reservationExpiresAtMs: Long,
+    val updatedAtMs: Long = System.currentTimeMillis()
+) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = reservationExpiresAtMs <= nowMs
+}
 
 data class AdminBargainConfig(
     val isActive: Boolean = true,
@@ -535,6 +553,8 @@ data class StoreProfileConfig(
     val payOnArrivalMinNaira: Double = 2000.0,
     val payOnArrivalMaxNaira: Double = 200000.0,
     val payOnArrivalEligibleZones: String = "Lagos,Abuja,Rivers,Ogun,Oyo,Kano,Enugu,Pickup Station",
+    val vipPackagePriceNaira: Double = 10000.0,
+    val vipPackageRules: String = "Curated luxury gift wrapping, fragile-care handling & priority concierge delivery for estates, hotels, and corporate venues.",
     val updatedAt: Long = 0L
 )
 
@@ -569,7 +589,9 @@ data class CustomerDeliveryInfo(
 data class DeliveryOption(
     val id: String,
     val title: String,
-    val price: Double
+    val price: Double,
+    val description: String = "",
+    val rules: String = ""
 )
 
 enum class PreOrderStatus(val label: String) {

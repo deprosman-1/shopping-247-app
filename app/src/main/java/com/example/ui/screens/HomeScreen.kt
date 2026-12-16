@@ -229,6 +229,24 @@ fun HomeScreen(
     val minRatingFilter by viewModel.minRatingFilter.collectAsState()
     val rawRecentlyViewedProducts by viewModel.recentlyViewedProducts.collectAsState()
     val recentlyViewedProducts = remember(rawRecentlyViewedProducts) { rawRecentlyViewedProducts.distinctBy { it.id } }
+    val cartLocks by viewModel.cartLocks.collectAsState()
+    var lockNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(cartLocks.size) {
+        lockNowMs = System.currentTimeMillis()
+        while (cartLocks.isNotEmpty()) {
+            kotlinx.coroutines.delay(5000L)
+            lockNowMs = System.currentTimeMillis()
+        }
+    }
+    var visibleGridLimit by remember(
+        selectedCategory,
+        searchQuery,
+        sortOption,
+        priceRangeFilter,
+        inStockOnly,
+        selectedBrandFilter,
+        minRatingFilter
+    ) { mutableStateOf(24) }
     val activePriceFormatter: ((Double) -> String)? = remember(selectedCurrency) {
         if (selectedCurrency == StoreCurrency.NGN) null else { amt: Double -> viewModel.formatDisplayPrice(amt) }
     }
@@ -1462,6 +1480,8 @@ fun HomeScreen(
                                                     },
                                                     isCatalogLocked = isLocked,
                                                     isDeliveredOrdered = isDeliveredOrdered,
+                                                    isReservedInAnotherCart = viewModel.isReservedInAnotherCart(product, lockNowMs),
+                                                    availableStockOverride = viewModel.availableStockForCurrentSession(product, lockNowMs),
                                                     priceFormatter = activePriceFormatter,
                                                     modifier = Modifier.width(168.dp)
                                                 )
@@ -1624,6 +1644,8 @@ fun HomeScreen(
                                                 isRestockWatched = backInStockIds.contains(recentProd.id),
                                                 isCatalogLocked = locked,
                                                 isDeliveredOrdered = delivered,
+                                                isReservedInAnotherCart = viewModel.isReservedInAnotherCart(recentProd, lockNowMs),
+                                                availableStockOverride = viewModel.availableStockForCurrentSession(recentProd, lockNowMs),
                                                 priceFormatter = activePriceFormatter,
                                                 modifier = Modifier.width(156.dp)
                                             )
@@ -1696,9 +1718,10 @@ fun HomeScreen(
                             }
                         }
 
-                        // Dual Side-by-Side Product Catalog Cards in the Central Space
+                        // Dual Side-by-Side Product Catalog Cards in the Central Space (Load-More Streaming, Zero Numbered Pagination)
+                        val visibleGridProducts = products.take(visibleGridLimit)
                         items(
-                            items = products,
+                            items = visibleGridProducts,
                             key = { "grid_${it.id}" },
                             contentType = { "product_card" }
                         ) { product ->
@@ -1721,8 +1744,28 @@ fun HomeScreen(
                                 },
                                 isCatalogLocked = isLocked,
                                 isDeliveredOrdered = isDeliveredOrdered,
+                                isReservedInAnotherCart = viewModel.isReservedInAnotherCart(product, lockNowMs),
+                                availableStockOverride = viewModel.availableStockForCurrentSession(product, lockNowMs),
                                 priceFormatter = activePriceFormatter
                             )
+                        }
+
+                        if (products.size > visibleGridLimit) {
+                            item(key = "grid_load_more", span = { GridItemSpan(gridColumns) }, contentType = "load_more") {
+                                OutlinedButton(
+                                    onClick = { visibleGridLimit += 24 },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .testTag("home_load_more_products_button")
+                                ) {
+                                    Text(
+                                        text = "Load More Products (${products.size - visibleGridLimit} remaining)",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
 
                         // Horizontal Featured Strip placed cleanly after main 2-column catalog grid
@@ -1779,6 +1822,8 @@ fun HomeScreen(
                                                 },
                                                 isCatalogLocked = isLocked,
                                                 isDeliveredOrdered = isDeliveredOrdered,
+                                                isReservedInAnotherCart = viewModel.isReservedInAnotherCart(product, lockNowMs),
+                                                availableStockOverride = viewModel.availableStockForCurrentSession(product, lockNowMs),
                                                 priceFormatter = activePriceFormatter,
                                                 modifier = Modifier.width(166.dp)
                                             )

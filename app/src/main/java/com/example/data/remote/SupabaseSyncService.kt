@@ -789,6 +789,11 @@ class SupabaseSyncService(
             if (customer.signUpPassword.isNotBlank()) {
                 put("signup_credential", customer.signUpPassword)
             }
+            if (customer.state.isNotBlank()) put("state", customer.state)
+            if (customer.pickupStationId.isNotBlank()) put("pickup_station_id", customer.pickupStationId)
+            if (customer.deliveryZoneTier.isNotBlank()) put("delivery_zone_tier", customer.deliveryZoneTier)
+            if (customer.deliveryConditionId.isNotBlank()) put("delivery_condition_id", customer.deliveryConditionId)
+            if (customer.streetAddress.isNotBlank()) put("street_address", customer.streetAddress)
         }
     }
 
@@ -1821,7 +1826,467 @@ class SupabaseSyncService(
             $$;
             GRANT EXECUTE ON FUNCTION public.debit_wallet_for_order(TEXT, TEXT, NUMERIC, TEXT) TO anon, authenticated, service_role;
 
-            -- 6. FORCE POSTGREST SCHEMA CACHE RELOAD
+            -- 6. ENTERPRISE MULTI-PARTNER ESCROW, SUBACCOUNTS, BATCHES, DISPUTES, CART LOCKS & PICKUP HUBS
+            DO $$ BEGIN CREATE EXTENSION IF NOT EXISTS pgcrypto; EXCEPTION WHEN OTHERS THEN NULL; END $$;
+            DO $$ BEGIN CREATE EXTENSION IF NOT EXISTS pg_cron; EXCEPTION WHEN OTHERS THEN NULL; END $$;
+            DO $$ BEGIN CREATE EXTENSION IF NOT EXISTS pg_net; EXCEPTION WHEN OTHERS THEN NULL; END $$;
+
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS cashless_state TEXT DEFAULT 'unpaid';
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS cashless_payment_mode TEXT DEFAULT 'ONLINE_ONE_TIME_ACCOUNT';
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS virtual_account_number TEXT DEFAULT '';
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS virtual_account_bank TEXT DEFAULT '';
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS virtual_account_name TEXT DEFAULT '';
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS virtual_account_expires_at BIGINT DEFAULT 0;
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS doorstep_qr_payload TEXT DEFAULT '';
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_otp_hash TEXT DEFAULT '';
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ;
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS otp_verified_at TIMESTAMPTZ;
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS escrow_expires_at TIMESTAMPTZ;
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS dispute_flag BOOLEAN DEFAULT FALSE;
+            ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS vat_amount NUMERIC DEFAULT 0;
+
+            ALTER TABLE public.products ADD COLUMN IF NOT EXISTS partner_product_id TEXT DEFAULT '';
+            ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_bargain_active BOOLEAN DEFAULT FALSE;
+            ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_promo_active BOOLEAN DEFAULT FALSE;
+            ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_loyalty_active BOOLEAN DEFAULT FALSE;
+
+            ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS state TEXT DEFAULT '';
+            ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS pickup_station_id TEXT DEFAULT '';
+            ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS delivery_zone_tier TEXT DEFAULT '';
+            ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS delivery_condition_id TEXT DEFAULT 'cond_pickup';
+            ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS street_address TEXT DEFAULT '';
+
+            ALTER TABLE public.store_profile ADD COLUMN IF NOT EXISTS vip_package_price_naira DOUBLE PRECISION DEFAULT 10000;
+            ALTER TABLE public.store_profile ADD COLUMN IF NOT EXISTS vip_package_rules TEXT DEFAULT 'Curated luxury gift wrapping, fragile-care handling, & priority concierge courier for estates, hotels, and corporate venues.';
+
+            CREATE TABLE IF NOT EXISTS public.profiles (
+                id TEXT PRIMARY KEY,
+                auth_user_id UUID UNIQUE,
+                role TEXT NOT NULL DEFAULT 'CUSTOMER',
+                partner_id TEXT DEFAULT '',
+                full_name TEXT NOT NULL DEFAULT '',
+                email TEXT UNIQUE,
+                phone_number TEXT DEFAULT '',
+                security_pin_hash TEXT DEFAULT '',
+                account_deletion_status TEXT NOT NULL DEFAULT 'ACTIVE',
+                deletion_requested_at TIMESTAMPTZ,
+                deleted_at TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS public.partner_mous (
+                id TEXT PRIMARY KEY,
+                partner_id TEXT NOT NULL UNIQUE,
+                business_name TEXT NOT NULL DEFAULT '',
+                bargain_agreed BOOLEAN NOT NULL DEFAULT FALSE,
+                promo_agreed BOOLEAN NOT NULL DEFAULT FALSE,
+                loyalty_agreed BOOLEAN NOT NULL DEFAULT FALSE,
+                admin_commission_percent NUMERIC NOT NULL DEFAULT 10.0,
+                partner_share_percent NUMERIC NOT NULL DEFAULT 90.0,
+                commission_splits JSONB NOT NULL DEFAULT '{}'::jsonb,
+                signature_hash TEXT NOT NULL DEFAULT '',
+                is_signed BOOLEAN NOT NULL DEFAULT FALSE,
+                signed_at TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS public.partner_products (
+                id TEXT PRIMARY KEY,
+                partner_id TEXT NOT NULL,
+                partner_product_id TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'General',
+                brand TEXT NOT NULL DEFAULT '',
+                initial_stock INT NOT NULL DEFAULT 0,
+                remaining_stock INT NOT NULL DEFAULT 0,
+                base_price_kobo BIGINT NOT NULL DEFAULT 0,
+                is_bargain_active BOOLEAN NOT NULL DEFAULT FALSE,
+                is_promo_active BOOLEAN NOT NULL DEFAULT FALSE,
+                is_loyalty_active BOOLEAN NOT NULL DEFAULT FALSE,
+                is_catalog_locked BOOLEAN NOT NULL DEFAULT FALSE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS public.partner_subaccounts (
+                partner_id TEXT PRIMARY KEY,
+                business_name TEXT NOT NULL,
+                subaccount_code TEXT DEFAULT '',
+                recipient_code TEXT DEFAULT '',
+                bank_name TEXT DEFAULT '',
+                bank_code TEXT DEFAULT '',
+                account_number TEXT DEFAULT '',
+                split_type TEXT NOT NULL DEFAULT 'percentage',
+                split_value NUMERIC NOT NULL DEFAULT 85.0,
+                admin_fee_percent NUMERIC NOT NULL DEFAULT 15.0,
+                is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS public.escrow_transactions (
+                id TEXT PRIMARY KEY,
+                order_id TEXT NOT NULL UNIQUE,
+                customer_id TEXT NOT NULL DEFAULT 'guest',
+                customer_phone TEXT DEFAULT '',
+                partner_id TEXT DEFAULT '',
+                partner_name TEXT DEFAULT '',
+                subaccount_code TEXT DEFAULT '',
+                paystack_reference TEXT UNIQUE,
+                payment_mode TEXT NOT NULL DEFAULT 'ONLINE_ONE_TIME_ACCOUNT',
+                virtual_account_number TEXT DEFAULT '',
+                virtual_account_bank TEXT DEFAULT '',
+                virtual_account_name TEXT DEFAULT '',
+                virtual_account_expires_at TIMESTAMPTZ,
+                doorstep_qr_payload TEXT DEFAULT '',
+                amount_kobo BIGINT NOT NULL DEFAULT 0,
+                admin_split_kobo BIGINT NOT NULL DEFAULT 0,
+                partner_split_kobo BIGINT NOT NULL DEFAULT 0,
+                currency TEXT NOT NULL DEFAULT 'NGN',
+                escrow_status TEXT NOT NULL DEFAULT 'unpaid',
+                delivery_otp_hash TEXT DEFAULT '',
+                delivered_at TIMESTAMPTZ,
+                otp_verified_at TIMESTAMPTZ,
+                otp_gps_coords TEXT DEFAULT '',
+                rider_id TEXT DEFAULT '',
+                escrow_expires_at TIMESTAMPTZ,
+                released_at TIMESTAMPTZ,
+                refunded_at TIMESTAMPTZ,
+                dispute_flag BOOLEAN NOT NULL DEFAULT FALSE,
+                dispute_category TEXT DEFAULT '',
+                dispute_photo_url TEXT DEFAULT '',
+                partner_splits_json TEXT DEFAULT '[]',
+                expected_exact_amount_kobo BIGINT DEFAULT 0,
+                paid_amount_kobo BIGINT DEFAULT 0,
+                payment_status TEXT DEFAULT 'PENDING',
+                handover_verified_at TIMESTAMPTZ,
+                escrow_release_due_at TIMESTAMPTZ,
+                escrow_release_mode TEXT DEFAULT 'HELD',
+                batch_id TEXT DEFAULT '',
+                note TEXT DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS public.escrow_payouts (
+                id TEXT PRIMARY KEY,
+                payout_key TEXT NOT NULL UNIQUE,
+                order_id TEXT NOT NULL,
+                recipient_type TEXT NOT NULL,
+                partner_id TEXT DEFAULT '',
+                partner_name TEXT DEFAULT '',
+                recipient_code TEXT DEFAULT '',
+                subaccount_code TEXT DEFAULT '',
+                amount_kobo BIGINT NOT NULL DEFAULT 0,
+                paystack_transfer_ref TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending',
+                trigger_source TEXT NOT NULL DEFAULT 'cron',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS public.shipment_batches (
+                id TEXT PRIMARY KEY,
+                order_id TEXT NOT NULL,
+                partner_id TEXT NOT NULL DEFAULT '',
+                partner_name TEXT NOT NULL DEFAULT 'Shoppapp Central',
+                delivery_type TEXT NOT NULL DEFAULT 'DOORSTEP',
+                pickup_station_id TEXT DEFAULT '',
+                eta_start TIMESTAMPTZ,
+                eta_end TIMESTAMPTZ,
+                arrived_at TIMESTAMPTZ,
+                pickup_deadline_at TIMESTAMPTZ,
+                is_pickup_overdue BOOLEAN NOT NULL DEFAULT FALSE,
+                paystack_delivery_pin_hash TEXT NOT NULL DEFAULT '',
+                handover_verified_at TIMESTAMPTZ,
+                batch_status TEXT NOT NULL DEFAULT 'PROCESSING',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS public.batch_items (
+                id TEXT PRIMARY KEY,
+                batch_id TEXT NOT NULL REFERENCES public.shipment_batches(id) ON DELETE CASCADE,
+                order_id TEXT NOT NULL,
+                partner_id TEXT NOT NULL DEFAULT '',
+                partner_product_id TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                quantity INT NOT NULL DEFAULT 1,
+                unit_price_kobo BIGINT NOT NULL DEFAULT 0,
+                discount_kobo BIGINT NOT NULL DEFAULT 0,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS public.disputes (
+                id TEXT PRIMARY KEY,
+                order_id TEXT NOT NULL,
+                batch_id TEXT DEFAULT '',
+                customer_id TEXT NOT NULL DEFAULT '',
+                partner_id TEXT NOT NULL DEFAULT '',
+                fault_category TEXT NOT NULL DEFAULT 'DEFECTIVE',
+                reason TEXT NOT NULL DEFAULT '',
+                evidence_urls TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+                refund_status TEXT NOT NULL DEFAULT 'OPEN_FROZEN',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                resolved_at TIMESTAMPTZ
+            );
+
+            CREATE TABLE IF NOT EXISTS public.paystack_audit_logs (
+                id TEXT PRIMARY KEY,
+                order_id TEXT DEFAULT '',
+                reference TEXT DEFAULT '',
+                partner_id TEXT DEFAULT '',
+                event_type TEXT NOT NULL,
+                actor_role TEXT NOT NULL DEFAULT 'PAYSTACK',
+                expected_amount_kobo BIGINT DEFAULT 0,
+                paid_amount_kobo BIGINT DEFAULT 0,
+                payload_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS public.audit_logs (
+                id TEXT PRIMARY KEY,
+                order_id TEXT DEFAULT '',
+                actor_role TEXT NOT NULL DEFAULT 'SYSTEM',
+                actor_id TEXT NOT NULL DEFAULT 'system',
+                action TEXT NOT NULL,
+                details_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            -- REAL-TIME ATOMIC CART RESERVATION LOCKS (15-MIN TTL)
+            CREATE TABLE IF NOT EXISTS public.cart_reservations (
+                lock_id TEXT PRIMARY KEY,
+                product_id TEXT NOT NULL,
+                variant_key TEXT NOT NULL DEFAULT '',
+                quantity INT NOT NULL CHECK (quantity >= 1),
+                reserved_by_session_or_user TEXT NOT NULL,
+                reservation_expires_at TIMESTAMPTZ NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS idx_cart_res_product_variant ON public.cart_reservations(product_id, variant_key, reservation_expires_at);
+            CREATE INDEX IF NOT EXISTS idx_cart_res_holder ON public.cart_reservations(reserved_by_session_or_user);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_cart_res_unique_holder_item ON public.cart_reservations(product_id, variant_key, reserved_by_session_or_user);
+
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.cart_reservations TO anon, authenticated, service_role;
+            ALTER TABLE public.cart_reservations ENABLE ROW LEVEL SECURITY;
+            DROP POLICY IF EXISTS "Cart Reservations Public Read & Session Write" ON public.cart_reservations;
+            CREATE POLICY "Cart Reservations Public Read & Session Write" ON public.cart_reservations FOR ALL TO anon, authenticated USING (TRUE) WITH CHECK (TRUE);
+
+            CREATE OR REPLACE FUNCTION public.release_expired_cart_locks()
+            RETURNS INT LANGUAGE plpgsql SECURITY DEFINER AS $$
+            DECLARE v_deleted INT := 0;
+            BEGIN
+                WITH deleted AS (
+                    DELETE FROM public.cart_reservations WHERE reservation_expires_at <= NOW() RETURNING lock_id
+                )
+                SELECT COUNT(*) INTO v_deleted FROM deleted;
+                RETURN v_deleted;
+            END;
+            $$;
+
+            CREATE OR REPLACE FUNCTION public.reserve_cart_item_atomic(
+                p_product_id TEXT,
+                p_variant_key TEXT DEFAULT '',
+                p_quantity INT DEFAULT 1,
+                p_session_or_user TEXT DEFAULT '',
+                p_ttl_minutes INT DEFAULT 15
+            )
+            RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
+            DECLARE
+                v_stock INT := 0;
+                v_reserved_other INT := 0;
+                v_existing RECORD;
+                v_expires_at TIMESTAMPTZ := NOW() + make_interval(mins => GREATEST(1, COALESCE(p_ttl_minutes, 15)));
+                v_clean_variant TEXT := COALESCE(p_variant_key, '');
+                v_clean_qty INT := GREATEST(1, COALESCE(p_quantity, 1));
+                v_lock_id TEXT;
+            BEGIN
+                IF COALESCE(TRIM(p_product_id), '') = '' OR COALESCE(TRIM(p_session_or_user), '') = '' THEN
+                    RETURN jsonb_build_object('ok', false, 'reason', 'invalid_arguments', 'message', 'Product ID and session ID are required.');
+                END IF;
+                DELETE FROM public.cart_reservations WHERE reservation_expires_at <= NOW();
+                SELECT COALESCE(stock_quantity, 0) INTO v_stock FROM public.products WHERE id = p_product_id FOR UPDATE;
+                IF NOT FOUND THEN
+                    SELECT COALESCE(remaining_stock, 0) INTO v_stock FROM public.partner_products WHERE id = p_product_id OR partner_product_id = p_product_id FOR UPDATE;
+                END IF;
+                IF v_stock IS NULL OR v_stock <= 0 THEN
+                    RETURN jsonb_build_object('ok', false, 'reason', 'out_of_stock', 'available', 0, 'message', 'Product is currently out of stock.');
+                END IF;
+                SELECT COALESCE(SUM(quantity), 0) INTO v_reserved_other FROM public.cart_reservations
+                WHERE product_id = p_product_id AND reservation_expires_at > NOW() AND reserved_by_session_or_user <> p_session_or_user;
+                IF (v_stock - v_reserved_other) < v_clean_qty THEN
+                    RETURN jsonb_build_object('ok', false, 'reason', 'reserved_by_other_cart', 'available', GREATEST(0, v_stock - v_reserved_other), 'reserved_other', v_reserved_other, 'message', 'Currently Reserved in Another Cart');
+                END IF;
+                SELECT * INTO v_existing FROM public.cart_reservations
+                WHERE product_id = p_product_id AND variant_key = v_clean_variant AND reserved_by_session_or_user = p_session_or_user FOR UPDATE;
+                IF FOUND THEN
+                    v_lock_id := v_existing.lock_id;
+                    UPDATE public.cart_reservations SET quantity = v_clean_qty, reservation_expires_at = v_expires_at, updated_at = NOW() WHERE lock_id = v_lock_id;
+                ELSE
+                    v_lock_id := 'LOCK-' || p_product_id || '-' || substr(md5(p_session_or_user || '-' || v_clean_variant), 1, 8);
+                    INSERT INTO public.cart_reservations(lock_id, product_id, variant_key, quantity, reserved_by_session_or_user, reservation_expires_at)
+                    VALUES (v_lock_id, p_product_id, v_clean_variant, v_clean_qty, p_session_or_user, v_expires_at);
+                END IF;
+                RETURN jsonb_build_object('ok', true, 'lock_id', v_lock_id, 'product_id', p_product_id, 'variant_key', v_clean_variant, 'quantity', v_clean_qty, 'reserved_by_session_or_user', p_session_or_user, 'reservation_expires_at', v_expires_at, 'remaining_available', GREATEST(0, v_stock - v_reserved_other - v_clean_qty));
+            END;
+            $$;
+
+            CREATE OR REPLACE FUNCTION public.release_cart_reservation(
+                p_product_id TEXT DEFAULT '',
+                p_variant_key TEXT DEFAULT '',
+                p_session_or_user TEXT DEFAULT ''
+            )
+            RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
+            DECLARE v_deleted INT := 0;
+            BEGIN
+                IF COALESCE(TRIM(p_session_or_user), '') = '' THEN RETURN jsonb_build_object('ok', false, 'deleted', 0); END IF;
+                IF COALESCE(TRIM(p_product_id), '') = '' THEN
+                    WITH d AS (DELETE FROM public.cart_reservations WHERE reserved_by_session_or_user = p_session_or_user RETURNING lock_id)
+                    SELECT COUNT(*) INTO v_deleted FROM d;
+                ELSE
+                    WITH d AS (DELETE FROM public.cart_reservations WHERE product_id = p_product_id AND variant_key = COALESCE(p_variant_key, '') AND reserved_by_session_or_user = p_session_or_user RETURNING lock_id)
+                    SELECT COUNT(*) INTO v_deleted FROM d;
+                END IF;
+                RETURN jsonb_build_object('ok', true, 'deleted', v_deleted);
+            END;
+            $$;
+
+            CREATE OR REPLACE FUNCTION public.transfer_guest_cart_locks_to_user(p_guest_session_id TEXT, p_customer_id TEXT)
+            RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
+            DECLARE v_row RECORD; v_transferred INT := 0;
+            BEGIN
+                IF COALESCE(TRIM(p_guest_session_id), '') = '' OR COALESCE(TRIM(p_customer_id), '') = '' THEN
+                    RETURN jsonb_build_object('ok', false, 'transferred', 0);
+                END IF;
+                DELETE FROM public.cart_reservations WHERE reservation_expires_at <= NOW();
+                FOR v_row IN SELECT * FROM public.cart_reservations WHERE reserved_by_session_or_user = p_guest_session_id FOR UPDATE LOOP
+                    UPDATE public.cart_reservations
+                    SET quantity = GREATEST(quantity, v_row.quantity), reservation_expires_at = GREATEST(reservation_expires_at, v_row.reservation_expires_at), updated_at = NOW()
+                    WHERE product_id = v_row.product_id AND variant_key = v_row.variant_key AND reserved_by_session_or_user = p_customer_id;
+                    IF FOUND THEN DELETE FROM public.cart_reservations WHERE lock_id = v_row.lock_id;
+                    ELSE UPDATE public.cart_reservations SET reserved_by_session_or_user = p_customer_id, updated_at = NOW() WHERE lock_id = v_row.lock_id;
+                    END IF;
+                    v_transferred := v_transferred + 1;
+                END LOOP;
+                RETURN jsonb_build_object('ok', true, 'transferred', v_transferred);
+            END;
+            $$;
+
+            GRANT EXECUTE ON FUNCTION public.release_expired_cart_locks() TO anon, authenticated, service_role;
+            GRANT EXECUTE ON FUNCTION public.reserve_cart_item_atomic(TEXT, TEXT, INT, TEXT, INT) TO anon, authenticated, service_role;
+            GRANT EXECUTE ON FUNCTION public.release_cart_reservation(TEXT, TEXT, TEXT) TO anon, authenticated, service_role;
+            GRANT EXECUTE ON FUNCTION public.transfer_guest_cart_locks_to_user(TEXT, TEXT) TO anon, authenticated, service_role;
+
+            -- PICKUP STATIONS & NIGERIAN HUBS (RIVERS, LAGOS, ABUJA)
+            CREATE TABLE IF NOT EXISTS public.pickup_stations (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                state TEXT NOT NULL,
+                city TEXT DEFAULT '',
+                address TEXT DEFAULT '',
+                phone TEXT DEFAULT '',
+                opening_hours TEXT DEFAULT 'Mon-Sat 8:00 AM - 6:00 PM',
+                station_fee_naira DOUBLE PRECISION DEFAULT 1500,
+                partner_id TEXT DEFAULT '',
+                zone_tier TEXT DEFAULT 'Zone A: Core/Same Area',
+                working_days_hours TEXT DEFAULT 'Mon-Sat: 8:00 AM - 6:00 PM',
+                public_holiday_status TEXT DEFAULT 'Open 10:00 AM - 3:00 PM on Public Holidays',
+                is_active BOOLEAN DEFAULT TRUE
+            );
+            ALTER TABLE public.pickup_stations ADD COLUMN IF NOT EXISTS zone_tier TEXT DEFAULT 'Zone A: Core/Same Area';
+            ALTER TABLE public.pickup_stations ADD COLUMN IF NOT EXISTS working_days_hours TEXT DEFAULT 'Mon-Sat: 8:00 AM - 6:00 PM';
+            ALTER TABLE public.pickup_stations ADD COLUMN IF NOT EXISTS public_holiday_status TEXT DEFAULT 'Open 10:00 AM - 3:00 PM on Public Holidays';
+
+            GRANT SELECT ON TABLE public.pickup_stations TO anon, authenticated;
+            ALTER TABLE public.pickup_stations ENABLE ROW LEVEL SECURITY;
+            DROP POLICY IF EXISTS "Pickup Stations Public Read" ON public.pickup_stations;
+            CREATE POLICY "Pickup Stations Public Read" ON public.pickup_stations FOR SELECT TO anon, authenticated USING (TRUE);
+
+            INSERT INTO public.pickup_stations(
+                id, name, state, city, address, phone, opening_hours, station_fee_naira,
+                zone_tier, working_days_hours, public_holiday_status, is_active
+            ) VALUES
+                ('stn_rivers_rukpokwu', 'Rukpokwu / Eliozu Hub', 'Rivers', 'Port Harcourt', 'Plot 14 Airport Road, Rukpokwu / Eliozu Junction, Port Harcourt, Rivers State', '+2348091002201', 'Mon-Sat: 8:00 AM - 6:00 PM', 1500, 'Zone B: Neighboring Metropolis', 'Mon-Sat: 8:00 AM - 6:00 PM', 'Open 10:00 AM - 3:00 PM on Public Holidays (Closed Christmas & New Year Day)', TRUE),
+                ('stn_rivers_gra2', 'GRA Phase 2 Hub', 'Rivers', 'Port Harcourt', 'No. 22 Sani Abacha Road, New GRA Phase 2, Port Harcourt, Rivers State', '+2348091002202', 'Mon-Sat: 8:00 AM - 7:00 PM', 1500, 'Zone A: Core/Same Area', 'Mon-Sat: 8:00 AM - 7:00 PM', 'Open 10:00 AM - 4:00 PM on Public Holidays', TRUE),
+                ('stn_lagos_ikeja', 'Ikeja Computer Village Hub', 'Lagos', 'Lagos', '18 Kodesoh Street, Ikeja Underbridge, Ikeja, Lagos State', '+2348091001101', 'Mon-Sat: 8:00 AM - 7:00 PM', 1500, 'Zone A: Core/Same Area', 'Mon-Sat: 8:00 AM - 7:00 PM', 'Open 10:00 AM - 4:00 PM on Public Holidays', TRUE),
+                ('stn_lagos_lekki', 'Lekki Phase 1 Hub', 'Lagos', 'Lagos', 'Suite 4 Admiralty Way, Lekki Phase 1, Lagos State', '+2348091001102', 'Mon-Sat: 8:30 AM - 6:30 PM', 1500, 'Zone B: Neighboring Metropolis', 'Mon-Sat: 8:30 AM - 6:30 PM', 'Open 11:00 AM - 3:00 PM on Public Holidays', TRUE),
+                ('stn_abuja_wuse2', 'Wuse II Aminu Kano Hub', 'FCT (Abuja)', 'Abuja', 'Plot 412 Aminu Kano Crescent, Wuse II, Abuja FCT', '+2348091003301', 'Mon-Sat: 8:00 AM - 6:00 PM', 1500, 'Zone A: Core/Same Area', 'Mon-Sat: 8:00 AM - 6:00 PM', 'Open 10:00 AM - 3:00 PM on Public Holidays', TRUE),
+                ('stn_abuja_garki', 'Garki Area 11 Hub', 'FCT (Abuja)', 'Abuja', 'Suite 12 Gimbiya Street, Area 11, Garki, Abuja FCT', '+2348091003302', 'Mon-Sat: 8:30 AM - 6:00 PM', 1500, 'Zone B: Neighboring Metropolis', 'Mon-Sat: 8:30 AM - 6:00 PM', 'Closed on Federal Public Holidays', TRUE)
+            ON CONFLICT (id) DO UPDATE SET
+                name = EXCLUDED.name, state = EXCLUDED.state, city = EXCLUDED.city, address = EXCLUDED.address,
+                zone_tier = EXCLUDED.zone_tier, working_days_hours = EXCLUDED.working_days_hours,
+                public_holiday_status = EXCLUDED.public_holiday_status, is_active = TRUE;
+
+            -- ACCOUNT DELETION ESCROW SAFETY GUARD RPC
+            CREATE OR REPLACE FUNCTION public.request_customer_account_deletion(p_customer_id TEXT)
+            RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
+            DECLARE
+                v_blocking_escrow INT := 0;
+                v_blocking_dispute INT := 0;
+                v_blocking_orders INT := 0;
+                v_blocking_batches INT := 0;
+            BEGIN
+                SELECT COUNT(*) INTO v_blocking_escrow FROM public.escrow_transactions
+                WHERE customer_id = p_customer_id
+                  AND escrow_status IN ('in_escrow_awaiting_delivery', 'in_escrow_1hr_inspection', 'disputed_hold', 'HELD', 'INSPECTION_ACTIVE', 'FROZEN_DISPUTE');
+
+                SELECT COUNT(*) INTO v_blocking_dispute FROM public.disputes
+                WHERE customer_id = p_customer_id AND refund_status IN ('OPEN_FROZEN', 'UNDER_REVIEW');
+
+                SELECT COUNT(*) INTO v_blocking_orders FROM public.orders
+                WHERE customer_id = p_customer_id
+                  AND (
+                      UPPER(COALESCE(status, '')) IN ('OUT_FOR_DELIVERY', 'PENDING_VERIFICATION', 'PENDING', 'CONFIRMED')
+                      OR LOWER(COALESCE(cashless_state, '')) IN ('unpaid', 'in_escrow_awaiting_delivery', 'in_escrow_1hr_inspection', 'disputed_hold')
+                      OR UPPER(COALESCE(escrow_status, '')) IN ('HELD', 'DELIVERY_CONFIRMED', 'DISPUTED')
+                  );
+
+                SELECT COUNT(*) INTO v_blocking_batches FROM public.shipment_batches
+                WHERE customer_id = p_customer_id
+                  AND handover_verified_at IS NULL
+                  AND UPPER(COALESCE(batch_status, '')) NOT IN ('CANCELLED', 'REFUNDED', 'HANDED_OVER');
+
+                IF v_blocking_escrow > 0 OR v_blocking_dispute > 0 OR v_blocking_orders > 0 OR v_blocking_batches > 0 THEN
+                    RETURN jsonb_build_object(
+                        'allowed', false,
+                        'blocking_escrow_count', v_blocking_escrow,
+                        'blocking_dispute_count', v_blocking_dispute,
+                        'blocking_orders_count', v_blocking_orders,
+                        'blocking_batches_count', v_blocking_batches,
+                        'message', 'Account deletion blocked: you have active orders in transit, awaiting payment, or locked in Paystack Escrow.'
+                    );
+                END IF;
+
+                UPDATE public.profiles
+                SET account_deletion_status = 'DELETED', deletion_requested_at = COALESCE(deletion_requested_at, NOW()), deleted_at = NOW(), updated_at = NOW()
+                WHERE id = p_customer_id OR auth_user_id::TEXT = p_customer_id;
+
+                DELETE FROM public.cart_reservations WHERE reserved_by_session_or_user = p_customer_id;
+                DELETE FROM public.saved_payment_cards WHERE customer_id = p_customer_id;
+                DELETE FROM public.customers WHERE id = p_customer_id;
+
+                RETURN jsonb_build_object('allowed', true, 'message', 'Account and saved personal data deleted.');
+            END;
+            $$;
+            GRANT EXECUTE ON FUNCTION public.request_customer_account_deletion(TEXT) TO anon, authenticated, service_role;
+
+            DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.cart_reservations; EXCEPTION WHEN OTHERS THEN NULL; END $$;
+            DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.escrow_transactions; EXCEPTION WHEN OTHERS THEN NULL; END $$;
+            DO $$ BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.shipment_batches; EXCEPTION WHEN OTHERS THEN NULL; END $$;
+
+            DO $$
+            DECLARE v_existing_cart_job BIGINT;
+            BEGIN
+                SELECT jobid INTO v_existing_cart_job FROM cron.job WHERE jobname = 'release_expired_cart_locks_1min' LIMIT 1;
+                IF v_existing_cart_job IS NULL THEN
+                    PERFORM cron.schedule('release_expired_cart_locks_1min', '* * * * *', 'SELECT public.release_expired_cart_locks();');
+                END IF;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END $$;
+
+            -- 7. FORCE POSTGREST SCHEMA CACHE RELOAD
             NOTIFY pgrst, 'reload schema';
         """.trimIndent()
     }
@@ -2050,7 +2515,12 @@ class SupabaseSyncService(
                                         createdAt = createdAt,
                                         isAdmin = isAdmin,
                                         wishlistProductIds = wishlist,
-                                        signUpPassword = signUpCred
+                                        signUpPassword = signUpCred,
+                                        state = obj.optCleanString("state"),
+                                        pickupStationId = obj.optCleanString("pickup_station_id"),
+                                        deliveryZoneTier = obj.optCleanString("delivery_zone_tier"),
+                                        deliveryConditionId = obj.optCleanString("delivery_condition_id").ifBlank { "cond_pickup" },
+                                        streetAddress = obj.optCleanString("street_address")
                                     )
                                 )
                             }
@@ -2183,21 +2653,18 @@ class SupabaseSyncService(
             }
         }
         val rawCashlessMode = obj.optCleanString("cashless_payment_mode")
-        val parsedCashlessMode = com.example.data.model.CashlessPaymentMode.entries.firstOrNull {
-            it.name.equals(rawCashlessMode, ignoreCase = true)
-        } ?: when {
-            paymentReference.startsWith("CONV-", ignoreCase = true) ||
-                rawNote.contains("Conventional", ignoreCase = true) ||
-                pMethod == com.example.data.model.PaymentMethod.OPAY ||
-                pMethod == com.example.data.model.PaymentMethod.MONIEPOINT ||
-                pMethod == com.example.data.model.PaymentMethod.PALMPAY ||
-                pMethod == com.example.data.model.PaymentMethod.POS_TRANSFER ->
-                com.example.data.model.CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT
-            pMethod == com.example.data.model.PaymentMethod.SAVED_CARD ->
-                com.example.data.model.CashlessPaymentMode.SAVED_CARD
-            pMethod == com.example.data.model.PaymentMethod.WALLET ->
-                com.example.data.model.CashlessPaymentMode.WALLET
-            else -> com.example.data.model.CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT
+        val parsedCashlessMode = if (rawCashlessMode.isNotBlank()) {
+            com.example.data.model.CashlessPaymentMode.fromDbOrName(rawCashlessMode)
+        } else {
+            when (pMethod) {
+                com.example.data.model.PaymentMethod.SAVED_CARD ->
+                    com.example.data.model.CashlessPaymentMode.SAVED_CARD
+                com.example.data.model.PaymentMethod.WALLET ->
+                    com.example.data.model.CashlessPaymentMode.WALLET
+                com.example.data.model.PaymentMethod.CASH_ON_DELIVERY ->
+                    com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
+                else -> com.example.data.model.CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT
+            }
         }
         val parsedEscrowAmt = if (obj.isNull("escrow_amount")) 0.0 else obj.optDouble("escrow_amount", 0.0)
         val parsedEscrowReleaseAt = obj.optLong("escrow_release_at", 0L)
@@ -3430,10 +3897,7 @@ class SupabaseSyncService(
     }
 
     internal fun hasConfiguredMerchantDetails(profile: StoreProfileConfig): Boolean {
-        return profile.opayAccountNumber.isNotBlank() ||
-            profile.moniepointAccountNumber.isNotBlank() ||
-            profile.palmpayAccountNumber.isNotBlank() ||
-            profile.posTerminalId.isNotBlank() ||
+        return profile.posTerminalId.isNotBlank() ||
             profile.extraBankAccountNumber.isNotBlank() ||
             profile.paystackPublicKey.isNotBlank() ||
             profile.paystackEdgeFunctionBaseUrl.isNotBlank() ||
@@ -3459,12 +3923,6 @@ class SupabaseSyncService(
             put("whatsapp_number", profile.whatsappNumber)
             put("support_email", profile.supportEmail)
             put("store_address", profile.storeAddress)
-            put("opay_account_number", profile.opayAccountNumber)
-            put("opay_account_name", profile.opayAccountName)
-            put("moniepoint_account_number", profile.moniepointAccountNumber)
-            put("moniepoint_account_name", profile.moniepointAccountName)
-            put("palmpay_account_number", profile.palmpayAccountNumber)
-            put("palmpay_account_name", profile.palmpayAccountName)
             put("pos_terminal_id", profile.posTerminalId)
             put("pos_terminal_name", profile.posTerminalName)
             put("extra_bank_name", profile.extraBankName)
@@ -3486,6 +3944,8 @@ class SupabaseSyncService(
             put("pay_on_arrival_min_naira", profile.payOnArrivalMinNaira)
             put("pay_on_arrival_max_naira", profile.payOnArrivalMaxNaira)
             put("pay_on_arrival_eligible_zones", profile.payOnArrivalEligibleZones)
+            put("vip_package_price_naira", profile.vipPackagePriceNaira)
+            put("vip_package_rules", profile.vipPackageRules)
             put("updated_at", profile.updatedAt)
         } else {
             put("id", "odiya_main")
@@ -3496,12 +3956,6 @@ class SupabaseSyncService(
             put("whatsappNumber", profile.whatsappNumber)
             put("supportEmail", profile.supportEmail)
             put("storeAddress", profile.storeAddress)
-            put("opayAccountNumber", profile.opayAccountNumber)
-            put("opayAccountName", profile.opayAccountName)
-            put("moniepointAccountNumber", profile.moniepointAccountNumber)
-            put("moniepointAccountName", profile.moniepointAccountName)
-            put("palmpayAccountNumber", profile.palmpayAccountNumber)
-            put("palmpayAccountName", profile.palmpayAccountName)
             put("posTerminalId", profile.posTerminalId)
             put("posTerminalName", profile.posTerminalName)
             put("extraBankName", profile.extraBankName)
@@ -3523,6 +3977,8 @@ class SupabaseSyncService(
             put("payOnArrivalMinNaira", profile.payOnArrivalMinNaira)
             put("payOnArrivalMaxNaira", profile.payOnArrivalMaxNaira)
             put("payOnArrivalEligibleZones", profile.payOnArrivalEligibleZones)
+            put("vipPackagePriceNaira", profile.vipPackagePriceNaira)
+            put("vipPackageRules", profile.vipPackageRules)
             put("updatedAt", profile.updatedAt)
         }
     }
@@ -3599,6 +4055,15 @@ class SupabaseSyncService(
                 "pay_on_arrival_eligible_zones",
                 "payOnArrivalEligibleZones",
                 fallback.payOnArrivalEligibleZones
+            ),
+            vipPackagePriceNaira = obj.optDouble(
+                if (isSnakeCase) "vip_package_price_naira" else "vipPackagePriceNaira",
+                fallback.vipPackagePriceNaira
+            ).takeIf { !it.isNaN() && it >= 0.0 } ?: fallback.vipPackagePriceNaira,
+            vipPackageRules = str(
+                "vip_package_rules",
+                "vipPackageRules",
+                fallback.vipPackageRules
             ),
             updatedAt = obj.optLong(if (isSnakeCase) "updated_at" else "updatedAt", 0L)
         )
@@ -4782,6 +5247,178 @@ class SupabaseSyncService(
                     )
                 }
                 Result.success(list)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reserveCartItemAtomicRpc(
+        productId: String,
+        variantKey: String,
+        quantity: Int,
+        sessionOrUser: String,
+        ttlMinutes: Int = 15
+    ): Result<com.example.data.model.CartReservationLock> = withContext(Dispatchers.IO) {
+        if (isPlaceholderConfig()) {
+            return@withContext Result.failure(Exception("Supabase not configured"))
+        }
+        try {
+            val baseUrl = cleanUrl(config.url)
+            val payload = JSONObject().apply {
+                put("p_product_id", productId)
+                put("p_variant_key", variantKey)
+                put("p_quantity", quantity)
+                put("p_session_or_user", sessionOrUser)
+                put("p_ttl_minutes", ttlMinutes)
+            }
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/rpc/reserve_cart_item_atomic")
+                .addSupabaseAuthHeaders()
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string()?.trim().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(Exception("RPC reserve_cart_item_atomic HTTP ${resp.code}: $raw"))
+                }
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                    ?: return@withContext Result.failure(Exception("Invalid RPC response"))
+                if (!json.optBoolean("ok", false)) {
+                    val msg = json.optString("message", "Currently Reserved in Another Cart")
+                    return@withContext Result.failure(IllegalStateException(msg))
+                }
+                val expiresStr = json.optString("reservation_expires_at", "")
+                val expiresMs = runCatching {
+                    java.time.Instant.parse(expiresStr).toEpochMilli()
+                }.getOrDefault(System.currentTimeMillis() + ttlMinutes * 60_000L)
+                Result.success(
+                    com.example.data.model.CartReservationLock(
+                        lockId = json.optString("lock_id", "LOCK-$productId"),
+                        productId = productId,
+                        variantKey = variantKey,
+                        quantity = json.optInt("quantity", quantity),
+                        reservedBySessionOrUser = sessionOrUser,
+                        reservationExpiresAtMs = expiresMs
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun releaseCartReservationRpc(
+        productId: String,
+        variantKey: String,
+        sessionOrUser: String
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (isPlaceholderConfig()) return@withContext Result.success(true)
+        try {
+            val baseUrl = cleanUrl(config.url)
+            val payload = JSONObject().apply {
+                put("p_product_id", productId)
+                put("p_variant_key", variantKey)
+                put("p_session_or_user", sessionOrUser)
+            }
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/rpc/release_cart_reservation")
+                .addSupabaseAuthHeaders()
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                Result.success(resp.isSuccessful)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun transferGuestCartLocksToUserRpc(
+        guestSessionId: String,
+        customerId: String
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (isPlaceholderConfig()) return@withContext Result.success(true)
+        try {
+            val baseUrl = cleanUrl(config.url)
+            val payload = JSONObject().apply {
+                put("p_guest_session_id", guestSessionId)
+                put("p_customer_id", customerId)
+            }
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/rpc/transfer_guest_cart_locks_to_user")
+                .addSupabaseAuthHeaders()
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                Result.success(resp.isSuccessful)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchActiveCartReservations(): Result<List<com.example.data.model.CartReservationLock>> = withContext(Dispatchers.IO) {
+        if (isPlaceholderConfig()) return@withContext Result.success(emptyList())
+        try {
+            val baseUrl = cleanUrl(config.url)
+            val nowIso = toIsoTimestamp(System.currentTimeMillis())
+            val encodedNow = java.net.URLEncoder.encode(nowIso, "UTF-8")
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/cart_reservations?select=*&reservation_expires_at=gt.$encodedNow&limit=300")
+                .addSupabaseAuthHeaders()
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string()?.trim().orEmpty()
+                if (!resp.isSuccessful || !raw.startsWith("[")) return@withContext Result.success(emptyList())
+                val arr = JSONArray(raw)
+                val list = (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val pid = o.optString("product_id", "").trim()
+                    if (pid.isBlank()) return@mapNotNull null
+                    val expIso = o.optString("reservation_expires_at", "")
+                    val expMs = runCatching { java.time.Instant.parse(expIso).toEpochMilli() }.getOrDefault(0L)
+                    if (expMs <= System.currentTimeMillis()) return@mapNotNull null
+                    com.example.data.model.CartReservationLock(
+                        lockId = o.optString("lock_id", ""),
+                        productId = pid,
+                        variantKey = o.optString("variant_key", ""),
+                        quantity = o.optInt("quantity", 1).coerceAtLeast(1),
+                        reservedBySessionOrUser = o.optString("reserved_by_session_or_user", ""),
+                        reservationExpiresAtMs = expMs
+                    )
+                }
+                Result.success(list)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun requestCustomerAccountDeletionRpc(customerId: String): Result<Pair<Boolean, String>> = withContext(Dispatchers.IO) {
+        if (isPlaceholderConfig()) return@withContext Result.success(true to "Deleted locally.")
+        try {
+            val baseUrl = cleanUrl(config.url)
+            val payload = JSONObject().apply { put("p_customer_id", customerId) }
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/rpc/request_customer_account_deletion")
+                .addSupabaseAuthHeaders()
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string()?.trim().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(Exception("Account deletion RPC HTTP ${resp.code}: $raw"))
+                }
+                val json = runCatching { JSONObject(raw) }.getOrNull() ?: JSONObject()
+                val allowed = json.optBoolean("allowed", false)
+                val msg = json.optString("message", if (allowed) "Account deleted." else "Account deletion blocked.")
+                Result.success(allowed to msg)
             }
         } catch (e: Exception) {
             Result.failure(e)

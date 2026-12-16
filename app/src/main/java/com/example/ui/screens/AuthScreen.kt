@@ -104,6 +104,7 @@ import com.example.data.model.OrderStatus
 import com.example.data.model.SavedAddress
 import com.example.ui.components.ChangeDeliveryAndPickupStationDialog
 import com.example.ui.components.CustomerActivePickupBatchesSection
+import com.example.ui.components.CustomerLocationHierarchySelector
 import com.example.ui.components.DualAxisScrollContainer
 import com.example.ui.components.NearestPickupStationDropdown
 import com.example.ui.components.PickupStationConditionsAndReturnPolicyCard
@@ -138,7 +139,9 @@ fun AuthScreen(
     val loyaltyAccount by viewModel.loyaltyAccount.collectAsState()
     val savedAddresses by viewModel.savedAddresses.collectAsState()
     val pickupStations by viewModel.pickupStations.collectAsState()
+    val selectedPickupState by viewModel.selectedPickupState.collectAsState()
     val selectedPickupStation by viewModel.selectedPickupStation.collectAsState()
+    val deliveryOptions by viewModel.deliveryOptions.collectAsState()
     val isFollowingStore by viewModel.isFollowingStore.collectAsState()
     val userWallet by viewModel.userWallet.collectAsState()
     val walletNairaFormat = remember {
@@ -156,7 +159,12 @@ fun AuthScreen(
     var signUpPhone by remember { mutableStateOf("") }
     var signUpPassword by remember { mutableStateOf("") }
     var signUpAddress by remember { mutableStateOf("") }
-    var signUpPickupStation by remember(selectedPickupStation) { mutableStateOf(selectedPickupStation) }
+    var signUpState by remember(selectedPickupState) { mutableStateOf(selectedPickupState) }
+    var signUpPickupStation by remember(selectedPickupStation) { mutableStateOf<com.example.data.model.PickupStation?>(selectedPickupStation) }
+    var signUpZoneTier by remember(selectedPickupStation) {
+        mutableStateOf(selectedPickupStation.zoneTier.ifBlank { DeliveryZoneHelper.areaTiers.first() })
+    }
+    var signUpDeliveryCondId by remember { mutableStateOf(viewModel.selectedDeliveryConditionId.value) }
     var showAddAddressDialog by remember { mutableStateOf(false) }
     var showChangeLocationDialog by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
@@ -684,6 +692,30 @@ fun AuthScreen(
                         }
 
                         Card(
+                            onClick = { viewModel.switchWorkspace(com.example.ActiveWorkspace.STAFF_POS) },
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.6f)),
+                            colors = CardDefaults.cardColors(containerColor = SuccessGreen.copy(alpha = 0.09f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_staff_pos_portal_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.LocalShipping, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(24.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text("Staff / Rider POS Terminal", fontWeight = FontWeight.Black, fontSize = 13.sp, color = SuccessGreen)
+                                    Text("Generate Paystack NUBAN / QR, verify Arrival Payment & Handover OTP", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+
+                        Card(
                             onClick = { viewModel.navigateTo(AppScreen.HELP_SUPPORT) },
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(1.2.dp, CyberCyan.copy(alpha = 0.55f)),
@@ -983,21 +1015,20 @@ fun AuthScreen(
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                     modifier = Modifier.fillMaxWidth().testTag("auth_signup_password_input")
                                 )
-                                OutlinedTextField(
-                                    value = signUpAddress,
-                                    onValueChange = { signUpAddress = it },
-                                    label = { Text("Delivery Address (Optional)") },
-                                    placeholder = { Text("Street number, Area, Landmark, City/State") },
-                                    leadingIcon = { Icon(Icons.Default.Home, contentDescription = null) },
-                                    minLines = 2,
-                                    modifier = Modifier.fillMaxWidth().testTag("auth_signup_address_input")
-                                )
-                                NearestPickupStationDropdown(
+                                CustomerLocationHierarchySelector(
                                     stations = pickupStations,
+                                    deliveryOptions = deliveryOptions,
+                                    selectedState = signUpState,
+                                    onSelectState = { signUpState = it },
                                     selectedStation = signUpPickupStation,
                                     onSelectStation = { signUpPickupStation = it },
-                                    label = "Nearest Shoppapp Pickup Station",
-                                    dropdownTestTag = "auth_signup_pickup_station_dropdown"
+                                    selectedZoneTier = signUpZoneTier,
+                                    onSelectZoneTier = { signUpZoneTier = it },
+                                    streetAddress = signUpAddress,
+                                    onStreetAddressChange = { signUpAddress = it },
+                                    selectedDeliveryConditionId = signUpDeliveryCondId,
+                                    onSelectDeliveryConditionId = { signUpDeliveryCondId = it },
+                                    testTagPrefix = "auth_signup"
                                 )
                                 Button(
                                     onClick = {
@@ -1012,6 +1043,9 @@ fun AuthScreen(
                                             address = signUpAddress,
                                             email = "",
                                             preferredPickupStation = signUpPickupStation,
+                                            state = signUpState,
+                                            deliveryZoneTier = signUpZoneTier,
+                                            deliveryConditionId = signUpDeliveryCondId,
                                             onSuccess = {
                                                 Toast.makeText(context, "✅ Account Created!", Toast.LENGTH_LONG).show()
                                             },

@@ -91,14 +91,45 @@ object DeliveryZoneHelper {
         "Taraba", "Yobe", "Zamfara"
     )
 
+    val areaTiers: List<String> = listOf(
+        "Zone A: Core/Same Area",
+        "Zone B: Neighboring Metropolis",
+        "Zone C: Outskirts/Extended Area"
+    )
+
     val defaultPickupStations: List<PickupStation> = listOf(
+        PickupStation(
+            id = "stn_rivers_rukpokwu",
+            regionName = "South-South",
+            state = "Rivers",
+            stationName = "Rukpokwu / Eliozu Hub",
+            address = "Plot 14 Airport Road, Rukpokwu / Eliozu Junction, Port Harcourt, Rivers State",
+            contactPhone = "+2348091002201",
+            zoneTier = "Zone B: Neighboring Metropolis",
+            workingDaysHours = "Mon–Sat: 8:00 AM – 6:00 PM",
+            publicHolidayStatus = "Open 10:00 AM – 3:00 PM on Public Holidays (Closed Christmas & New Year)"
+        ),
+        PickupStation(
+            id = "stn_rivers_gra2",
+            regionName = "South-South",
+            state = "Rivers",
+            stationName = "GRA Phase 2 Hub",
+            address = "No. 22 Sani Abacha Road, New GRA Phase 2, Port Harcourt, Rivers State",
+            contactPhone = "+2348091002202",
+            zoneTier = "Zone A: Core/Same Area",
+            workingDaysHours = "Mon–Sat: 8:00 AM – 7:00 PM",
+            publicHolidayStatus = "Open 10:00 AM – 4:00 PM on Public Holidays"
+        ),
         PickupStation(
             id = "stn_lagos_ikeja",
             regionName = "Lagos Mainland",
             state = "Lagos",
             stationName = "Shoppapp Ikeja Hub Station",
-            address = "18 Allen Avenue, Ikeja, Lagos",
-            contactPhone = "+2348000000101"
+            address = "18 Allen Avenue / Kodesoh Street, Ikeja, Lagos",
+            contactPhone = "+2348000000101",
+            zoneTier = "Zone A: Core/Same Area",
+            workingDaysHours = "Mon–Sat: 8:00 AM – 7:00 PM",
+            publicHolidayStatus = "Open 10:00 AM – 4:00 PM on Public Holidays"
         ),
         PickupStation(
             id = "stn_lagos_yaba",
@@ -106,7 +137,10 @@ object DeliveryZoneHelper {
             state = "Lagos",
             stationName = "Shoppapp Yaba / Surulere Hub",
             address = "42 Commercial Avenue, Sabo, Yaba, Lagos",
-            contactPhone = "+2348000000102"
+            contactPhone = "+2348000000102",
+            zoneTier = "Zone B: Neighboring Metropolis",
+            workingDaysHours = "Mon–Sat: 8:30 AM – 6:30 PM",
+            publicHolidayStatus = "Open 10:00 AM – 3:00 PM on Public Holidays"
         ),
         PickupStation(
             id = "stn_lagos_lekki",
@@ -114,7 +148,10 @@ object DeliveryZoneHelper {
             state = "Lagos",
             stationName = "Shoppapp Lekki Phase 1 Station",
             address = "Plot 12 Admiralty Way, Lekki Phase 1, Lagos",
-            contactPhone = "+2348000000103"
+            contactPhone = "+2348000000103",
+            zoneTier = "Zone B: Neighboring Metropolis",
+            workingDaysHours = "Mon–Sat: 8:30 AM – 6:30 PM",
+            publicHolidayStatus = "Open 11:00 AM – 3:00 PM on Public Holidays"
         ),
         PickupStation(
             id = "stn_abuja_wuse",
@@ -122,7 +159,21 @@ object DeliveryZoneHelper {
             state = "FCT Abuja",
             stationName = "Shoppapp Wuse II Central Station",
             address = "88 Aminu Kano Crescent, Wuse II, Abuja",
-            contactPhone = "+2348000000104"
+            contactPhone = "+2348000000104",
+            zoneTier = "Zone A: Core/Same Area",
+            workingDaysHours = "Mon–Sat: 8:00 AM – 6:00 PM",
+            publicHolidayStatus = "Open 10:00 AM – 3:00 PM on Public Holidays"
+        ),
+        PickupStation(
+            id = "stn_abuja_garki",
+            regionName = "Abuja FCT",
+            state = "FCT Abuja",
+            stationName = "Garki Area 11 Hub",
+            address = "Suite 12 Gimbiya Street, Area 11, Garki, Abuja",
+            contactPhone = "+2348091003302",
+            zoneTier = "Zone B: Neighboring Metropolis",
+            workingDaysHours = "Mon–Sat: 8:30 AM – 6:00 PM",
+            publicHolidayStatus = "Closed on Federal Public Holidays"
         ),
         PickupStation(
             id = "stn_oyo_ibadan",
@@ -130,7 +181,10 @@ object DeliveryZoneHelper {
             state = "Oyo",
             stationName = "Shoppapp Ibadan Ring Road Station",
             address = "24 MKO Abiola Way (Ring Road), Ibadan, Oyo",
-            contactPhone = "+2348000000105"
+            contactPhone = "+2348000000105",
+            zoneTier = "Zone A: Core/Same Area",
+            workingDaysHours = "Mon–Sat: 8:00 AM – 6:00 PM",
+            publicHolidayStatus = "Open 10:00 AM – 3:00 PM on Public Holidays"
         ),
         PickupStation(
             id = "stn_ogun_abeokuta",
@@ -138,15 +192,10 @@ object DeliveryZoneHelper {
             state = "Ogun",
             stationName = "Shoppapp Abeokuta Oke-Ilewo Hub",
             address = "15 Lalubu Street, Oke-Ilewo, Abeokuta, Ogun",
-            contactPhone = "+2348000000106"
-        ),
-        PickupStation(
-            id = "stn_rivers_ph",
-            regionName = "South-South",
-            state = "Rivers",
-            stationName = "Shoppapp Port Harcourt GRA Station",
-            address = "11 Aba Road, New GRA, Port Harcourt, Rivers",
-            contactPhone = "+2348000000107"
+            contactPhone = "+2348000000106",
+            zoneTier = "Zone B: Neighboring Metropolis",
+            workingDaysHours = "Mon–Sat: 8:30 AM – 5:30 PM",
+            publicHolidayStatus = "Closed on Public Holidays"
         ),
         PickupStation(
             id = "stn_edo_benin",
@@ -154,7 +203,10 @@ object DeliveryZoneHelper {
             state = "Edo",
             stationName = "Shoppapp Benin City Airport Road Hub",
             address = "30 Airport Road, Oredo, Benin City, Edo",
-            contactPhone = "+2348000000108"
+            contactPhone = "+2348000000108",
+            zoneTier = "Zone A: Core/Same Area",
+            workingDaysHours = "Mon–Sat: 8:00 AM – 6:00 PM",
+            publicHolidayStatus = "Open 10:00 AM – 3:00 PM on Public Holidays"
         ),
         PickupStation(
             id = "stn_enugu_ind",
@@ -162,7 +214,10 @@ object DeliveryZoneHelper {
             state = "Enugu",
             stationName = "Shoppapp Enugu Independence Layout Station",
             address = "19 Okpara Avenue, Independence Layout, Enugu",
-            contactPhone = "+2348000000109"
+            contactPhone = "+2348000000109",
+            zoneTier = "Zone A: Core/Same Area",
+            workingDaysHours = "Mon–Sat: 8:00 AM – 6:00 PM",
+            publicHolidayStatus = "Open 10:00 AM – 3:00 PM on Public Holidays"
         ),
         PickupStation(
             id = "stn_anambra_awka",
@@ -170,7 +225,10 @@ object DeliveryZoneHelper {
             state = "Anambra",
             stationName = "Shoppapp Awka & Onitsha Pickup Hub",
             address = "44 Zik Avenue, Awka, Anambra",
-            contactPhone = "+2348000000110"
+            contactPhone = "+2348000000110",
+            zoneTier = "Zone B: Neighboring Metropolis",
+            workingDaysHours = "Mon–Sat: 8:30 AM – 6:00 PM",
+            publicHolidayStatus = "Closed on Public Holidays"
         ),
         PickupStation(
             id = "stn_kano_nassarawa",
@@ -178,7 +236,10 @@ object DeliveryZoneHelper {
             state = "Kano",
             stationName = "Shoppapp Kano Nassarawa GRA Station",
             address = "14 Lamido Crescent, Nassarawa GRA, Kano",
-            contactPhone = "+2348000000111"
+            contactPhone = "+2348000000111",
+            zoneTier = "Zone A: Core/Same Area",
+            workingDaysHours = "Mon–Sat: 8:00 AM – 6:00 PM",
+            publicHolidayStatus = "Open 10:00 AM – 2:00 PM on Public Holidays"
         ),
         PickupStation(
             id = "stn_kaduna_barnawa",
@@ -186,7 +247,10 @@ object DeliveryZoneHelper {
             state = "Kaduna",
             stationName = "Shoppapp Kaduna Central Pickup Station",
             address = "22 Ahmadu Bello Way, Kaduna",
-            contactPhone = "+2348000000112"
+            contactPhone = "+2348000000112",
+            zoneTier = "Zone B: Neighboring Metropolis",
+            workingDaysHours = "Mon–Sat: 8:30 AM – 5:30 PM",
+            publicHolidayStatus = "Closed on Public Holidays"
         ),
         PickupStation(
             id = "stn_plateau_jos",
@@ -194,7 +258,10 @@ object DeliveryZoneHelper {
             state = "Plateau",
             stationName = "Shoppapp Jos Ahmadu Bello Station",
             address = "9 Ahmadu Bello Way, Jos, Plateau",
-            contactPhone = "+2348000000113"
+            contactPhone = "+2348000000113",
+            zoneTier = "Zone C: Outskirts/Extended Area",
+            workingDaysHours = "Mon–Sat: 9:00 AM – 5:30 PM",
+            publicHolidayStatus = "Closed on Public Holidays"
         ),
         PickupStation(
             id = "stn_bauchi_central",
@@ -202,9 +269,32 @@ object DeliveryZoneHelper {
             state = "Bauchi",
             stationName = "Shoppapp Bauchi Central Pickup Hub",
             address = "7 Maiduguri Road, GRA, Bauchi",
-            contactPhone = "+2348000000114"
+            contactPhone = "+2348000000114",
+            zoneTier = "Zone C: Outskirts/Extended Area",
+            workingDaysHours = "Mon–Sat: 9:00 AM – 5:00 PM",
+            publicHolidayStatus = "Closed on Public Holidays"
         )
     )
+
+    fun normalizeStateName(raw: String): String {
+        val clean = raw.trim()
+        return if (clean.contains("Abuja", ignoreCase = true) || clean.equals("FCT", ignoreCase = true)) {
+            "FCT Abuja"
+        } else {
+            allNigeriaStates.firstOrNull { it.equals(clean, ignoreCase = true) } ?: clean
+        }
+    }
+
+    fun stationsForState(stations: List<PickupStation>, state: String): List<PickupStation> {
+        val norm = normalizeStateName(state)
+        val active = stations.filter { it.isActive }
+        if (norm.isBlank()) return active
+        val exact = active.filter { normalizeStateName(it.state).equals(norm, ignoreCase = true) }
+        if (exact.isNotEmpty()) return exact
+        val region = regionForState(norm)
+        return active.filter { it.regionName.equals(region, ignoreCase = true) }
+            .ifEmpty { active }
+    }
 
     fun regionForState(state: String): String {
         return nigeriaRegionsAndStates.entries
@@ -216,7 +306,11 @@ object DeliveryZoneHelper {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_PICKUP_STATIONS_JSON, null)
         val decoded = PickupStation.decodeListFromJson(raw)
-        return decoded.ifEmpty { defaultPickupStations }
+        if (decoded.isEmpty()) return defaultPickupStations
+        val mergedById = linkedMapOf<String, PickupStation>()
+        defaultPickupStations.forEach { mergedById[it.id] = it }
+        decoded.forEach { mergedById[it.id] = it }
+        return mergedById.values.toList()
     }
 
     fun savePickupStations(context: Context, stations: List<PickupStation>) {

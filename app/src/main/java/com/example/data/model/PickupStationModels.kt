@@ -69,7 +69,10 @@ data class PickupStation(
     val stationName: String,
     val address: String,
     val contactPhone: String = "",
-    val isActive: Boolean = true
+    val isActive: Boolean = true,
+    val zoneTier: String = "Zone A: Core/Same Area",
+    val workingDaysHours: String = "Mon–Sat: 8:00 AM – 6:00 PM",
+    val publicHolidayStatus: String = "Open 10:00 AM – 3:00 PM on Public Holidays"
 ) {
     companion object {
         fun encodeListToJson(list: List<PickupStation>): String {
@@ -84,6 +87,9 @@ data class PickupStation(
                         put("address", st.address)
                         put("contactPhone", st.contactPhone)
                         put("isActive", st.isActive)
+                        put("zoneTier", st.zoneTier)
+                        put("workingDaysHours", st.workingDaysHours)
+                        put("publicHolidayStatus", st.publicHolidayStatus)
                     }
                 )
             }
@@ -102,12 +108,18 @@ data class PickupStation(
                     if (id.isBlank() || stationName.isBlank()) return@mapNotNull null
                     PickupStation(
                         id = id,
-                        regionName = o.optString("regionName", "Lagos Mainland Same-Day").trim(),
+                        regionName = o.optString("regionName", "Lagos Mainland").trim(),
                         state = o.optString("state", "Lagos").trim(),
                         stationName = stationName,
                         address = o.optString("address", "").trim(),
                         contactPhone = o.optString("contactPhone", "").trim(),
-                        isActive = o.optBoolean("isActive", true)
+                        isActive = o.optBoolean("isActive", true),
+                        zoneTier = o.optString("zoneTier", "Zone A: Core/Same Area").trim()
+                            .ifBlank { "Zone A: Core/Same Area" },
+                        workingDaysHours = o.optString("workingDaysHours", "Mon–Sat: 8:00 AM – 6:00 PM").trim()
+                            .ifBlank { "Mon–Sat: 8:00 AM – 6:00 PM" },
+                        publicHolidayStatus = o.optString("publicHolidayStatus", "Open 10:00 AM – 3:00 PM on Public Holidays").trim()
+                            .ifBlank { "Open 10:00 AM – 3:00 PM on Public Holidays" }
                     )
                 }
             } catch (_: Exception) {

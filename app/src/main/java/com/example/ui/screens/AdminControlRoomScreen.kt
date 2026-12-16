@@ -491,6 +491,8 @@ fun AdminControlRoomScreen(
                     }
                 }
             } else {
+            WorkspaceSwitcherBar(viewModel = viewModel)
+
             // Prominent Direct ENTER STORE FRONT Switch Banner (Compact size)
             Surface(
                 color = CyberCyan.copy(alpha = 0.12f),
@@ -6582,7 +6584,6 @@ private fun AdminOrderWorkflowActionsRow(
 ) {
     val adminStoreProfile by viewModel.storeProfile.collectAsState()
     var showRiderOtpDialog by remember { mutableStateOf(false) }
-    var showConfirmConventionalPinDialog by remember { mutableStateOf(false) }
 
     if (showRiderOtpDialog) {
         RiderOtpHandoverModal(
@@ -6597,76 +6598,6 @@ private fun AdminOrderWorkflowActionsRow(
                 ) { ok, msg ->
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     if (ok) showRiderOtpDialog = false
-                }
-            }
-        )
-    }
-
-    if (showConfirmConventionalPinDialog) {
-        var pinInput by remember(order.orderId) { mutableStateOf("") }
-        var channelNote by remember(order.orderId) {
-            mutableStateOf("OPay / Moniepoint -> ${adminStoreProfile.storeName} Conventional Bank")
-        }
-        AlertDialog(
-            onDismissRequest = { showConfirmConventionalPinDialog = false },
-            title = {
-                Text(
-                    text = "Confirm Conventional Credit -> 1-Hr Escrow (${order.orderId})",
-                    fontWeight = FontWeight.Black,
-                    fontSize = 15.sp
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Enter your Admin Action PIN after verifying credit on ${adminStoreProfile.extraBankName.ifBlank { "Admin Conventional Bank" }} / OPay / Moniepoint. This locks funds in Escrow and issues the customer's 4-digit Delivery OTP.",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = pinInput,
-                        onValueChange = { pinInput = it.filter { c -> c.isDigit() }.take(8) },
-                        label = { Text("Admin Confirmation PIN") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_conventional_pin_input")
-                    )
-                    OutlinedTextField(
-                        value = channelNote,
-                        onValueChange = { channelNote = it },
-                        label = { Text("Settlement Channel Label") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = pinInput.length >= 4,
-                    onClick = {
-                        viewModel.confirmAdminConventionalTransferIntoEscrow(
-                            orderId = order.orderId,
-                            channelLabel = channelNote,
-                            adminPin = pinInput
-                        ) { ok, _, msg ->
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            if (ok) showConfirmConventionalPinDialog = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PaystackNavy),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("admin_conventional_confirm_submit_button")
-                ) {
-                    Text("Verify Credit & Lock Escrow", fontWeight = FontWeight.Black)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showConfirmConventionalPinDialog = false }) {
-                    Text("Cancel")
                 }
             }
         )
@@ -6709,33 +6640,18 @@ private fun AdminOrderWorkflowActionsRow(
                             }
                         },
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(1.2f)
                             .heightIn(min = 48.dp)
                             .testTag("admin_recheck_paystack_${order.orderId}")
                     ) {
-                        Text("Check Paystack", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = { showConfirmConventionalPinDialog = true },
-                        border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("admin_confirm_conventional_escrow_button_${order.orderId}")
-                    ) {
                         Icon(
                             imageVector = if (isPaystackFailed) Icons.Default.Warning else Icons.Default.Verified,
-                            contentDescription = "Confirm Conventional Credit into Escrow",
-                            tint = SuccessGreen,
+                            contentDescription = "Verify Paystack Settlement",
+                            tint = if (isPaystackFailed) Color(0xFFF59E0B) else PaystackTeal,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Confirm Alert → Escrow",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Black,
-                            color = SuccessGreen
-                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Check Paystack Settlement", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 order.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY ||
@@ -8829,11 +8745,41 @@ private fun SupabaseCloudTab(
                                     text = "1. Export APK from AI Studio & export index.html above.\n" +
                                         "2. Create a public repo on GitHub (tap 'GitHub Pages' above) & upload index.html.\n" +
                                         "3. In GitHub repo → Settings → Pages → Branch: main → Save to get your live https://USER.github.io/REPO/ URL.\n" +
-                                        "4. In GitHub repo → Releases → Draft a new release → attach your .apk & copy its download URL into Store & Security below.",
+                                        "4. In GitHub repo → Releases → Draft a new release → attach your .apk & copy its download URL into Store & Security below.\n" +
+                                        "5. Auto CI (.github/workflows/): Set Repo Secrets SUPABASE_ACCESS_TOKEN (sbp_...), SUPABASE_PROJECT_REF, SUPABASE_URL, SUPABASE_ANON_KEY, PAYSTACK_PUBLIC_KEY, PAYSTACK_SECRET_KEY, ADMIN_ACTION_PIN, CRON_SECRET, ADMIN_PAYSTACK_RECIPIENT_CODE, STORE_PASSWORD & KEY_PASSWORD.",
                                     fontSize = 10.sp,
                                     lineHeight = 14.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                TextButton(
+                                    onClick = {
+                                        val ghChecklist = """
+                                            === SHOPPAPP GITHUB SETTINGS & CI SECRETS CHECKLIST ===
+                                            Repo -> Settings -> Secrets and variables -> Actions:
+                                            - SUPABASE_ACCESS_TOKEN=sbp_... (Personal Access Token from supabase.com/dashboard/account/tokens)
+                                            - SUPABASE_PROJECT_REF=your_project_ref
+                                            - SUPABASE_URL=https://your_project_ref.supabase.co
+                                            - SUPABASE_ANON_KEY=sb_publishable_... (or anon JWT)
+                                            - PAYSTACK_PUBLIC_KEY=pk_live_...
+                                            - PAYSTACK_SECRET_KEY=sk_live_...
+                                            - ADMIN_ACTION_PIN=2468
+                                            - CRON_SECRET=your_random_cron_secret
+                                            - ADMIN_PAYSTACK_RECIPIENT_CODE=RCP_...
+                                            - STORE_PASSWORD=your_keystore_store_password
+                                            - KEY_PASSWORD=your_keystore_key_password
+
+                                            Workflows included:
+                                            - .github/workflows/deploy-supabase-functions.yml (runs schema_and_rls.sql + migrations + 9 Edge Functions)
+                                            - .github/workflows/build-apk.yml (builds signed APK & AAB + publishes to GitHub Releases)
+                                        """.trimIndent()
+                                        copyToClipboard("GitHub CI & Secrets", ghChecklist, "Copied GitHub Secrets & Workflows checklist!")
+                                    },
+                                    modifier = Modifier.height(48.dp).testTag("copy_github_ci_checklist_button")
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy GitHub Secrets Checklist", modifier = Modifier.size(14.dp), tint = CyberCyan)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Copy GitHub Actions & Secrets Checklist", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
+                                }
                             }
                         }
                     }
@@ -9708,6 +9654,125 @@ private fun SalesAnalyticsTab(
             )
         }
 
+        // Daily Sales Aggregations + Next-Day Paystack Split Profit Tracker Card (Instant Date Filter, Load-More Stream)
+        val todayYmd = remember { viewModel.formatYmd(System.currentTimeMillis()) }
+        var dailyDateFilter by remember { mutableStateOf(todayYmd) }
+        var visibleDailyCustomers by remember(dailyDateFilter, orders.size) { mutableStateOf(15) }
+        val dailyAggregate = remember(dailyDateFilter, orders) {
+            viewModel.computeDailySalesAggregates(dailyDateFilter.trim().ifBlank { null })
+        }
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.5.dp, PaystackTeal.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("admin_daily_sales_aggregations_card")
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "DAILY SALES AGGREGATIONS & NEXT-DAY SPLIT TRACKER",
+                    fontWeight = FontWeight.Black,
+                    fontSize = 12.5.sp,
+                    color = PaystackTeal
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = dailyDateFilter == todayYmd,
+                        onClick = { dailyDateFilter = todayYmd },
+                        label = { Text("Today ($todayYmd)", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.testTag("daily_sales_today_chip")
+                    )
+                    FilterChip(
+                        selected = dailyDateFilter.isBlank(),
+                        onClick = { dailyDateFilter = "" },
+                        label = { Text("All Dates", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.testTag("daily_sales_all_dates_chip")
+                    )
+                }
+                OutlinedTextField(
+                    value = dailyDateFilter,
+                    onValueChange = { dailyDateFilter = it.trim() },
+                    label = { Text("Instant Date Filter (YYYY-MM-DD or blank for All)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("daily_sales_date_input")
+                )
+                AnalyticsRow("Total Daily Sales (All Customers)", nairaFormat.format(dailyAggregate.totalDailySalesAllCustomers))
+                AnalyticsRow("Next-Day Paystack Split Pool", nairaFormat.format(dailyAggregate.expectedNextDayPaystackSplitTotal))
+                AnalyticsRow("Admin MOU Profit Share", nairaFormat.format(dailyAggregate.adminTenPercentProfitTotal))
+                AnalyticsRow("Partner Net Settlement Share", nairaFormat.format(dailyAggregate.partnerNetShareTotal))
+                AnalyticsRow("Active Buyers / Orders Count", "${dailyAggregate.perCustomerSales.size} customers • ${dailyAggregate.orderCount} orders")
+
+                if (dailyAggregate.perCustomerSales.isEmpty()) {
+                    Text(
+                        text = "No verified sales recorded for the selected date filter.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    HorizontalDivider()
+                    Text(
+                        text = "PER-CUSTOMER DAILY SALES SUM (${dailyAggregate.perCustomerSales.size})",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 11.sp,
+                        color = CyberCyan
+                    )
+                    dailyAggregate.perCustomerSales.take(visibleDailyCustomers).forEach { row ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(row.customerName, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text(
+                                        "${row.customerPhone} • ${row.orderCount} order(s) • Last: ${row.latestTransactionTimestamp}",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        nairaFormat.format(row.totalSalesNaira),
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.5.sp,
+                                        color = SuccessGreen
+                                    )
+                                    Text(
+                                        "Profit: ${nairaFormat.format(row.adminProfitNaira)}",
+                                        fontSize = 10.sp,
+                                        color = AccentGold,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (dailyAggregate.perCustomerSales.size > visibleDailyCustomers) {
+                        OutlinedButton(
+                            onClick = { visibleDailyCustomers += 15 },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("daily_sales_load_more_button")
+                        ) {
+                            Text("Load More Customers (${dailyAggregate.perCustomerSales.size - visibleDailyCustomers} remaining)")
+                        }
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(8.dp))
         Text("Inventory Overview", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
 
@@ -10354,6 +10419,10 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
         items(deliveryOptions, key = { it.id }) { option ->
             var titleInput by remember(option.title) { mutableStateOf(option.title) }
             var priceInput by remember(option.price) { mutableStateOf(option.price.toInt().toString()) }
+            var rulesInput by remember(option.rules, option.description) {
+                mutableStateOf(option.rules.ifBlank { option.description })
+            }
+            val isVipPackage = option.id == "cond_vip"
 
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -10361,7 +10430,12 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Text(text = "Condition ID: ${option.id}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
+                    Text(
+                        text = if (isVipPackage) "Condition ID: ${option.id} • VIP SPECIAL PACKAGE" else "Condition ID: ${option.id}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isVipPackage) AccentGold else CyberCyan
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = titleInput,
@@ -10375,17 +10449,28 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
                         onValueChange = { priceInput = it },
                         label = { Text("Fee Amount (₦)") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("delivery_option_price_${option.id}")
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = rulesInput,
+                        onValueChange = { rulesInput = it },
+                        label = { Text(if (isVipPackage) "VIP Package Rules & Special Locations" else "Delivery Rules / Description") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth().testTag("delivery_option_rules_${option.id}")
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = {
                             val priceVal = priceInput.toDoubleOrNull() ?: 0.0
-                            viewModel.updateDeliveryOption(option.id, titleInput, priceVal)
+                            if (isVipPackage) {
+                                viewModel.updateVipPackageConfig(priceVal, rulesInput.trim())
+                            }
+                            viewModel.updateDeliveryOption(option.id, titleInput, priceVal, rulesInput.trim())
                             Toast.makeText(context, "Delivery Condition Updated Successfully!", Toast.LENGTH_SHORT).show()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.align(Alignment.End)
+                        modifier = Modifier.align(Alignment.End).testTag("delivery_option_save_${option.id}")
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -12937,10 +13022,6 @@ private fun AdminSecuritySettingsTab(
     var whatsappInput by remember(storeProfile.whatsappNumber) { mutableStateOf(storeProfile.whatsappNumber) }
     var emailInput by remember(storeProfile.supportEmail) { mutableStateOf(storeProfile.supportEmail) }
     var addressInput by remember(storeProfile.storeAddress) { mutableStateOf(storeProfile.storeAddress) }
-    var opayNumberInput by remember(storeProfile.opayAccountNumber) { mutableStateOf(storeProfile.opayAccountNumber) }
-    var opayNameInput by remember(storeProfile.opayAccountName) { mutableStateOf(storeProfile.opayAccountName) }
-    var moniepointNumberInput by remember(storeProfile.moniepointAccountNumber) { mutableStateOf(storeProfile.moniepointAccountNumber) }
-    var moniepointNameInput by remember(storeProfile.moniepointAccountName) { mutableStateOf(storeProfile.moniepointAccountName) }
     var maintenanceEnabledInput by remember(storeProfile.isMaintenanceMode) { mutableStateOf(storeProfile.isMaintenanceMode) }
     var maintenanceMessageInput by remember(storeProfile.maintenanceMessage) {
         mutableStateOf(
@@ -13142,7 +13223,7 @@ private fun AdminSecuritySettingsTab(
 
                     HorizontalDivider()
                     Text(
-                        text = "SHOPPAPP ADMIN CONVENTIONAL BANK ACCOUNT (OPAY • MONIEPOINT • CARD ESCROW SETTLEMENT)",
+                        text = "UNIFORM PAYSTACK MERCHANT SETTLEMENT & POS CONFIG",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Black,
                         color = SuccessGreen
@@ -13154,12 +13235,11 @@ private fun AdminSecuritySettingsTab(
                         border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("admin_conventional_account_explainer")
+                            .testTag("admin_uniform_paystack_explainer")
                     ) {
                         Text(
-                            text = "• OPay & Moniepoint customers/POS merchants: use this Shoppapp Conventional Bank Account (or Admin OPay/Moniepoint below) instead of Paystack-Titan 1-time NUBANs -> Admin confirms alert to lock 1-Hr Escrow + 4-digit OTP.\n" +
-                                "• Card users (Visa/MC/Verve): pay via Paystack Gateway -> Paystack holds in Escrow for 1 hr after delivery OTP and settles to your Shoppapp settlement bank.\n" +
-                                "• Paystack-Titan / Wema & Linked Banks: use the Paystack 1-Time Virtual Account.",
+                            text = "• 100% Uniform Paystack Settlement Architecture: all online customer payments redirect cleanly to Paystack's official hosted portal (Card • Bank • Transfer • USSD) with automated Paystack Split & Escrow.\n" +
+                                "• Legacy manual OPay, Moniepoint, and PalmPay admin transfer configurations have been retired. In-person pickup payments use the Staff / Rider POS Terminal.",
                             fontSize = 10.5.sp,
                             lineHeight = 14.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -13170,7 +13250,7 @@ private fun AdminSecuritySettingsTab(
                     OutlinedTextField(
                         value = extraBankNameInput,
                         onValueChange = { extraBankNameInput = it },
-                        label = { Text("Admin Conventional Bank Name (OPay/Moniepoint & Settlement)") },
+                        label = { Text("Primary Paystack Settlement Bank Name") },
                         placeholder = { Text("e.g. Access Bank, Zenith Bank, GTBank, UBA, First Bank") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
@@ -13181,7 +13261,7 @@ private fun AdminSecuritySettingsTab(
                         OutlinedTextField(
                             value = extraBankNumberInput,
                             onValueChange = { extraBankNumberInput = it.filter { c -> c.isDigit() || c.isWhitespace() } },
-                            label = { Text("Shoppapp Conventional Acct No.") },
+                            label = { Text("Settlement Acct No.") },
                             placeholder = { Text("10-digit NUBAN") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -13191,51 +13271,11 @@ private fun AdminSecuritySettingsTab(
                         OutlinedTextField(
                             value = extraBankHolderInput,
                             onValueChange = { extraBankHolderInput = it },
-                            label = { Text("Shoppapp Account Name") },
+                            label = { Text("Settlement Account Name") },
                             placeholder = { Text("Shoppapp") },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f).testTag("admin_extra_bank_holder_input")
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = opayNumberInput,
-                            onValueChange = { opayNumberInput = it.filter { c -> c.isDigit() || c.isWhitespace() } },
-                            label = { Text("Admin OPay Acct No. (Optional)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).testTag("admin_opay_number_input")
-                        )
-                        OutlinedTextField(
-                            value = opayNameInput,
-                            onValueChange = { opayNameInput = it },
-                            label = { Text("OPay Account Name") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).testTag("admin_opay_name_input")
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = moniepointNumberInput,
-                            onValueChange = { moniepointNumberInput = it.filter { c -> c.isDigit() || c.isWhitespace() } },
-                            label = { Text("Admin Moniepoint Acct No. (Optional)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).testTag("admin_moniepoint_number_input")
-                        )
-                        OutlinedTextField(
-                            value = moniepointNameInput,
-                            onValueChange = { moniepointNameInput = it },
-                            label = { Text("Moniepoint Account Name") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).testTag("admin_moniepoint_name_input")
                         )
                     }
 
@@ -13393,7 +13433,7 @@ private fun AdminSecuritySettingsTab(
                     Button(
                         onClick = {
                             viewModel.updateStoreProfile(
-                                StoreProfileConfig(
+                                storeProfile.copy(
                                     storeName = storeNameInput.trim().ifBlank { "Shoppapp" },
                                     tagline = taglineInput.trim().ifBlank { "Shopping with ease and comfort" },
                                     phoneNumber = phoneInput.trim(),
@@ -13401,12 +13441,12 @@ private fun AdminSecuritySettingsTab(
                                     whatsappNumber = whatsappInput.trim(),
                                     supportEmail = emailInput.trim(),
                                     storeAddress = addressInput.trim(),
-                                    opayAccountNumber = opayNumberInput.trim(),
-                                    opayAccountName = opayNameInput.trim().ifBlank { "Shoppapp" },
-                                    moniepointAccountNumber = moniepointNumberInput.trim(),
-                                    moniepointAccountName = moniepointNameInput.trim().ifBlank { "Shoppapp" },
-                                    palmpayAccountNumber = storeProfile.palmpayAccountNumber,
-                                    palmpayAccountName = storeProfile.palmpayAccountName.ifBlank { "Shoppapp" },
+                                    opayAccountNumber = "",
+                                    opayAccountName = "",
+                                    moniepointAccountNumber = "",
+                                    moniepointAccountName = "",
+                                    palmpayAccountNumber = "",
+                                    palmpayAccountName = "",
                                     posTerminalId = posTerminalIdInput.trim(),
                                     posTerminalName = posTerminalNameInput.trim(),
                                     extraBankName = extraBankNameInput.trim(),

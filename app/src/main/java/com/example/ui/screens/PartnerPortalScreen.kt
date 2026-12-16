@@ -248,6 +248,8 @@ fun PartnerPortalScreen(
                     .fillMaxSize()
                     .then(if (isWideDualAxisMode) Modifier else Modifier.widthIn(max = 560.dp))
             ) {
+                WorkspaceSwitcherBar(viewModel = viewModel)
+
                 TabRow(
                     selectedTabIndex = selectedTab,
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
@@ -334,11 +336,7 @@ fun PartnerPortalScreen(
                     var monthlyHostingPayment by rememberSaveable { mutableStateOf("15000") }
                     var commissionPercent by rememberSaveable { mutableStateOf("10.0") }
 
-                    // Dedicated Folder Settlement Accounts
-                    var opayNumber by rememberSaveable { mutableStateOf("") }
-                    var opayName by rememberSaveable { mutableStateOf("") }
-                    var monieNumber by rememberSaveable { mutableStateOf("") }
-                    var monieName by rememberSaveable { mutableStateOf("") }
+                    // Dedicated Paystack Split Settlement Account
                     var paystackBankCode by rememberSaveable { mutableStateOf("999992") }
                     var paystackAccountNum by rememberSaveable { mutableStateOf("") }
                     var paystackAccountName by rememberSaveable { mutableStateOf("") }
@@ -903,7 +901,7 @@ fun PartnerPortalScreen(
                             }
                         }
 
-                        // 4. Dedicated Partner Folder Payment Accounts (OPay & Moniepoint)
+                        // 4. Dedicated Paystack Automated Split Settlement Account
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
@@ -911,50 +909,15 @@ fun PartnerPortalScreen(
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.AccountBalance, contentDescription = null, tint = OPayGreen, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.AccountBalance, contentDescription = null, tint = PaystackTeal, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("4. Partner Folder Settlement Accounts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+                                    Text("4. Paystack Split Settlement Bank", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
                                 }
                                 Text(
-                                    text = "Each Partner Folder holds separate Paystack & OPay settlement accounts with automated payment alerts to both Shoppapp & your business.",
+                                    text = "Each Partner Folder receives automated Next-Day Paystack Split settlement directly to your 10-digit NUBAN using your signed MOU percentage formula.",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(
-                                        value = opayNumber,
-                                        onValueChange = { opayNumber = it.filter { c -> c.isDigit() } },
-                                        label = { Text("OPay Account No.") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedTextField(
-                                        value = opayName,
-                                        onValueChange = { opayName = it },
-                                        label = { Text("OPay Account Name") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(
-                                        value = monieNumber,
-                                        onValueChange = { monieNumber = it.filter { c -> c.isDigit() } },
-                                        label = { Text("Moniepoint Account No.") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedTextField(
-                                        value = monieName,
-                                        onValueChange = { monieName = it },
-                                        label = { Text("Moniepoint Account Name") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                HorizontalDivider()
                                 Text(
                                     text = "Paystack Automated Split Settlement Bank",
                                     fontSize = 11.5.sp,
@@ -1094,10 +1057,10 @@ fun PartnerPortalScreen(
                                     ownerPhone = ownerPhone,
                                     businessAddress = businessAddress,
                                     primaryCategory = selectedCategories.joinToString(", "),
-                                    opayAccountNumber = opayNumber,
-                                    opayAccountName = opayName,
-                                    moniepointAccountNumber = monieNumber,
-                                    moniepointAccountName = monieName,
+                                    opayAccountNumber = "",
+                                    opayAccountName = "",
+                                    moniepointAccountNumber = "",
+                                    moniepointAccountName = "",
                                     agreementDate = agreementDate,
                                     hostingDuration = hostingDuration,
                                     agreedQuantityPerPeriod = qty,
@@ -1107,8 +1070,8 @@ fun PartnerPortalScreen(
                                     partnerSignatureName = partnerSignatoryName.ifBlank { ownerName },
                                     partnerSignatureStrokes = partnerSignatureStrokes,
                                     paystackBankCode = paystackBankCode,
-                                    paystackAccountNumber = paystackAccountNum.ifBlank { opayNumber.ifBlank { monieNumber } },
-                                    paystackAccountName = paystackAccountName.ifBlank { opayName.ifBlank { monieName.ifBlank { businessName } } },
+                                    paystackAccountNumber = paystackAccountNum,
+                                    paystackAccountName = paystackAccountName.ifBlank { businessName },
                                     autoDeductHostingFromPaystackSplit = autoDeductHostingSplit,
                                     nextOfKinName = nextOfKinName,
                                     nextOfKinGender = nextOfKinGender,

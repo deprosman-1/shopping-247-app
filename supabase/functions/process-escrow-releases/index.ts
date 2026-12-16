@@ -81,8 +81,6 @@ async function releaseSingleEscrowOrder(
   const adminSplitKobo = Math.max(0, totalKobo - partnerSplitKobo);
   const partnerId = String(tx.partner_id ?? "").trim();
   const subaccountCode = String(tx.subaccount_code ?? "").trim();
-  const paymentMode = String(tx.payment_mode ?? "").trim().toUpperCase();
-  const isAdminConventional = paymentMode === "ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT";
 
   let partnerRecipientCode = "";
   if (partnerId) {
@@ -94,7 +92,6 @@ async function releaseSingleEscrowOrder(
     partnerRecipientCode = String(rule?.recipient_code ?? "").trim();
   }
 
-  // Transition state first (DB trigger verifies no dispute freeze & valid transition)
   const nowIso = new Date().toISOString();
   const releaseMode = triggerSource === "buyer_early_release"
     ? "RELEASED_CUSTOMER"
@@ -117,7 +114,7 @@ async function releaseSingleEscrowOrder(
     return { ok: false, orderId, message: updateErr.message };
   }
 
-  // Execute Idempotent Admin & Partner Split Payouts via Paystack Transfers (or settle Admin Conventional Bank directly)
+  // Execute Idempotent Admin & Partner Split Payouts uniformly via Paystack Transfers
   if (adminSplitKobo > 0) {
     const adminPayoutKey = `${orderId}::ADMIN`;
     const { data: existingAdminPayout } = await supabase
@@ -127,27 +124,20 @@ async function releaseSingleEscrowOrder(
       .maybeSingle();
 
     if (!existingAdminPayout) {
-      const xfer = isAdminConventional
-        ? {
-          ok: true,
-          transferRef: `SETTLED-CONVENTIONAL-ADM-${orderId}`,
-          status: "success",
-          message: "Funds already held in Shoppapp Admin Conventional Bank — released from 1-Hr Escrow",
-        }
-        : await initiatePaystackTransfer(
-          paystackSecret,
-          adminSplitKobo,
-          adminRecipientCode,
-          `ADM-${orderId}`,
-          `Shoppapp Admin Settlement (${orderId})`,
-        );
+      const xfer = await initiatePaystackTransfer(
+        paystackSecret,
+        adminSplitKobo,
+        adminRecipientCode,
+        `ADM-${orderId}`,
+        `Shoppapp Admin Settlement (${orderId})`,
+      );
       await supabase.from("escrow_payouts").insert({
         id: `PAY-${orderId}-ADM`,
         payout_key: adminPayoutKey,
         order_id: orderId,
         recipient_type: "ADMIN",
         partner_id: "",
-        recipient_code: isAdminConventional ? "ADMIN_CONVENTIONAL_BANK" : (adminRecipientCode || "PRIMARY_BALANCE"),
+        recipient_code: adminRecipientCode || "PRIMARY_BALANCE",
         subaccount_code: "",
         amount_kobo: adminSplitKobo,
         paystack_transfer_ref: xfer.transferRef,
@@ -193,20 +183,13 @@ async function releaseSingleEscrowOrder(
           .maybeSingle();
         const pRecipientCode = String(pRule?.recipient_code ?? "").trim();
 
-        const xfer = isAdminConventional
-          ? {
-            ok: true,
-            transferRef: `SETTLED-CONVENTIONAL-PRT-${orderId}-${splitPartnerId}`,
-            status: "success",
-            message: `Partner (${splitPartnerName}) split released from 1-Hr Escrow`,
-          }
-          : await initiatePaystackTransfer(
-            paystackSecret,
-            splitKobo,
-            pRecipientCode,
-            `PRT-${orderId}-${splitPartnerId}`.slice(0, 48),
-            `Shoppapp Partner Split Payout (${splitPartnerName} • ${orderId})`,
-          );
+        const xfer = await initiatePaystackTransfer(
+          paystackSecret,
+          splitKobo,
+          pRecipientCode,
+          `PRT-${orderId}-${splitPartnerId}`.slice(0, 48),
+          `Shoppapp Partner Split Payout (${splitPartnerName} • ${orderId})`,
+        );
         await supabase.from("escrow_payouts").insert({
           id: `PAY-${orderId}-PRT-${splitPartnerId}`,
           payout_key: partnerPayoutKey,
@@ -232,20 +215,13 @@ async function releaseSingleEscrowOrder(
       .maybeSingle();
 
     if (!existingPartnerPayout) {
-      const xfer = isAdminConventional
-        ? {
-          ok: true,
-          transferRef: `SETTLED-CONVENTIONAL-PRT-${orderId}`,
-          status: "success",
-          message: "Partner split due from Shoppapp Admin Conventional Bank upon 1-Hr Escrow release",
-        }
-        : await initiatePaystackTransfer(
-          paystackSecret,
-          partnerSplitKobo,
-          partnerRecipientCode,
-          `PRT-${orderId}`,
-          `Shoppapp Partner Split Payout (${partnerId || orderId})`,
-        );
+      const xfer = await initiatePaystackTransfer(
+        paystackSecret,
+        partnerSplitKobo,
+        partnerRecipientCode,
+        `PRT-${orderId}`,
+        `Shoppapp Partner Split Payout (${partnerId || orderId})`,
+      );
       await supabase.from("escrow_payouts").insert({
         id: `PAY-${orderId}-PRT`,
         payout_key: partnerPayoutKey,

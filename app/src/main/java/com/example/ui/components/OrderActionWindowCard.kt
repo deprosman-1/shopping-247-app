@@ -607,14 +607,7 @@ fun OrderPodPaystackAccountCard(
                         accountNumber = resolvedAcctNum,
                         accountName = resolvedAcctName,
                         storeName = storeProfile.storeName.ifBlank { "Shoppapp" },
-                        amountNaira = order.totalAmount,
-                        adminConventionalBankName = storeProfile.extraBankName,
-                        adminConventionalAccountNumber = storeProfile.extraBankAccountNumber,
-                        adminConventionalAccountName = storeProfile.extraBankAccountName.ifBlank { storeProfile.storeName },
-                        adminOpayNumber = storeProfile.opayAccountNumber,
-                        adminOpayName = storeProfile.opayAccountName,
-                        adminMoniepointNumber = storeProfile.moniepointAccountNumber,
-                        adminMoniepointName = storeProfile.moniepointAccountName
+                        amountNaira = order.totalAmount
                     )
                 }
             }

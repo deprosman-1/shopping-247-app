@@ -1254,7 +1254,18 @@ class EcommerceRepository(
         entities.map { it.toDomain() }
     }
 
-    suspend fun registerCustomer(fullName: String, password: String, phone: String, address: String = "", email: String = ""): Result<Customer> = withContext(Dispatchers.IO) {
+    suspend fun registerCustomer(
+        fullName: String,
+        password: String,
+        phone: String,
+        address: String = "",
+        email: String = "",
+        state: String = "",
+        pickupStationId: String = "",
+        deliveryZoneTier: String = "",
+        deliveryConditionId: String = "cond_pickup",
+        streetAddress: String = address
+    ): Result<Customer> = withContext(Dispatchers.IO) {
         try {
             val cleanPhone = phone.trim()
             val phoneKey = normalizePhoneKey(cleanPhone)
@@ -1280,7 +1291,12 @@ class EcommerceRepository(
                 deliveryAddress = address.trim(),
                 createdAt = System.currentTimeMillis(),
                 isAdmin = false,
-                signUpPassword = hashedPassword
+                signUpPassword = hashedPassword,
+                state = state.trim(),
+                pickupStationId = pickupStationId.trim(),
+                deliveryZoneTier = deliveryZoneTier.trim(),
+                deliveryConditionId = deliveryConditionId.trim().ifBlank { "cond_pickup" },
+                streetAddress = streetAddress.trim().ifBlank { address.trim() }
             )
             val entity = CustomerEntity(
                 id = customer.id,

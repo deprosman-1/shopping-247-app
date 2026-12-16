@@ -432,7 +432,7 @@ Deno.serve(async (req: Request) => {
       .map((c: unknown) => String(c ?? "").trim().toLowerCase())
       .filter((c: string) => ALLOWED_CHANNELS.has(c));
     const baseChannels = sanitizedChannels.length > 0 ? sanitizedChannels : DEFAULT_CHANNELS;
-    // Guarantee Nigeria bank (OPay), bank_transfer, and ussd remain available whenever not in CARD_ONLY mode
+    // Guarantee Nigeria bank, bank_transfer, and ussd remain available whenever not in CARD_ONLY mode
     const mergedChannels = paymentMode === "CARD_ONLY"
       ? (cardUsageRequested ? ["card"] : ["bank", "bank_transfer", "ussd"])
       : Array.from(new Set([...baseChannels, "bank", "bank_transfer", "ussd"]));
@@ -442,7 +442,7 @@ Deno.serve(async (req: Request) => {
       amount: amountKobo,
       email,
       currency: "NGN",
-      // Omit restrictive `channels` on ALL_CHANNELS when cards are enabled so Paystack shows ALL dashboard-enabled channels (OPay, Bank, Transfer, USSD, Card, QR, Payattitude)
+      // Omit restrictive `channels` on ALL_CHANNELS when cards are enabled so Paystack shows ALL dashboard-enabled Paystack channels (Bank, Transfer, USSD, Card, QR, Payattitude)
       ...(paymentMode === "ALL_CHANNELS" && cardUsageRequested ? {} : { channels }),
       ...(reference ? { reference } : {}),
       callback_url: callbackUrl,

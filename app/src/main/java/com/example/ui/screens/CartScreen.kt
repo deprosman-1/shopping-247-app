@@ -92,6 +92,7 @@ fun CartScreen(
     val isWideDualAxisMode by viewModel.isWideDualAxisMode.collectAsState()
     val flatShippingConfig by viewModel.flatShippingFeeConfig.collectAsState()
     val selectedCurrency by viewModel.selectedCurrency.collectAsState()
+    val cartLocks by viewModel.cartLocks.collectAsState()
     val deliveryFee = when {
         cartItems.isEmpty() -> 0.0
         flatShippingConfig.isActive -> flatShippingConfig.amount
@@ -360,8 +361,12 @@ fun CartScreen(
                         key = { it.cartItemId },
                         contentType = { "cart_item" }
                     ) { item ->
+                        val lockExpiresAtMs = remember(item.product.id, cartLocks) {
+                            viewModel.currentSessionLockExpiresAt(item.product.id)
+                        }
                         CartItemCard(
                             item = item,
+                            lockExpiresAtMs = lockExpiresAtMs,
                             neededAmountForBargain = if (isBargainActive) 0.0 else neededAmount,
                             onIncrease = { viewModel.updateCartQuantity(item.cartItemId, 1) },
                             onIncreaseBy = { delta -> viewModel.updateCartQuantity(item.cartItemId, delta) },
@@ -426,6 +431,7 @@ fun CartScreen(
 @Composable
 private fun CartItemCard(
     item: CartItem,
+    lockExpiresAtMs: Long = 0L,
     neededAmountForBargain: Double = 0.0,
     onIncrease: () -> Unit,
     onIncreaseBy: (Int) -> Unit = {},
@@ -523,6 +529,19 @@ private fun CartItemCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                         )
                     }
+                }
+
+                if (lockExpiresAtMs > 0L) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    com.example.ui.components.IsolatedCountdownBadge(
+                        expiresAtMs = lockExpiresAtMs,
+                        isActive = true,
+                        prefix = "HOLD ",
+                        expiredText = "HOLD EXPIRED",
+                        containerColor = Color(0xFF0F766E).copy(alpha = 0.14f),
+                        textColor = Color(0xFF0F766E),
+                        textSize = 9.5.sp
+                    )
                 }
 
                 if (item.isBargained) {

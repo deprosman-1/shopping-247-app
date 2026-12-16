@@ -463,9 +463,8 @@ class MerchantAppLauncherTest {
 
         composeRule.onNodeWithTag("direct_bank_portal_launcher_section").assertIsDisplayed()
         composeRule.onNodeWithTag("open_bank_portal_kuda").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("open_bank_portal_opay").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("open_bank_portal_moniepoint").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("open_bank_portal_palmpay").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("open_bank_portal_gtbank").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("open_bank_portal_access").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("open_bank_portal_all_banks").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("open_bank_portal_kuda").performClick()
@@ -478,61 +477,31 @@ class MerchantAppLauncherTest {
     }
 
     @Test
-    fun opayAndMoniepointPortals_routeToAdminConventionalAccount_whileLinkedBanksUsePaystackOneTimeAccount() {
-        assertTrue(MerchantAppLauncher.isOpayOrMoniepointPortal("opay"))
-        assertTrue(MerchantAppLauncher.isOpayOrMoniepointPortal("moniepoint"))
-        assertFalse(MerchantAppLauncher.isOpayOrMoniepointPortal("kuda"))
-        assertFalse(MerchantAppLauncher.isOpayOrMoniepointPortal("gtbank"))
-
+    fun allBankPortals_routeUniformlyToPaystackOneTimeVirtualAccount() {
         val opayDest = MerchantAppLauncher.resolvePortalTransferDestination(
             portalId = "opay",
             paystackOneTimeBankName = "Paystack-Titan",
             paystackOneTimeAccountNumber = "9630123456",
             paystackOneTimeAccountName = "Shoppapp / Chidi",
-            adminConventionalBankName = "Access Bank",
-            adminConventionalAccountNumber = "0099887766",
-            adminConventionalAccountName = "Shoppapp",
-            adminOpayNumber = "8123456789",
-            adminOpayName = "Shoppapp OPay",
-            adminMoniepointNumber = "5566778899",
-            adminMoniepointName = "Shoppapp Moniepoint",
             storeName = "Shoppapp"
         )
-        assertTrue(opayDest.isAdminConventionalAccount)
-        assertEquals("Access Bank", opayDest.bankName)
-        assertEquals("0099887766", opayDest.accountNumber)
-        assertEquals("Shoppapp", opayDest.accountName)
+        assertFalse(opayDest.isAdminConventionalAccount)
+        assertEquals("Paystack-Titan", opayDest.bankName)
+        assertEquals("9630123456", opayDest.accountNumber)
 
-        val monieDest = MerchantAppLauncher.resolvePortalTransferDestination(
-            portalId = "moniepoint",
+        val gtbankDest = MerchantAppLauncher.resolvePortalTransferDestination(
+            portalId = "gtbank",
             paystackOneTimeBankName = "Paystack-Titan",
             paystackOneTimeAccountNumber = "9630123456",
             paystackOneTimeAccountName = "Shoppapp / Chidi",
-            adminConventionalBankName = "Access Bank",
-            adminConventionalAccountNumber = "0099887766",
-            adminConventionalAccountName = "Shoppapp",
             storeName = "Shoppapp"
         )
-        assertTrue(monieDest.isAdminConventionalAccount)
-        assertEquals("0099887766", monieDest.accountNumber)
-
-        val kudaDest = MerchantAppLauncher.resolvePortalTransferDestination(
-            portalId = "kuda",
-            paystackOneTimeBankName = "Paystack-Titan",
-            paystackOneTimeAccountNumber = "9630123456",
-            paystackOneTimeAccountName = "Shoppapp / Chidi",
-            adminConventionalBankName = "Access Bank",
-            adminConventionalAccountNumber = "0099887766",
-            adminConventionalAccountName = "Shoppapp",
-            storeName = "Shoppapp"
-        )
-        assertFalse(kudaDest.isAdminConventionalAccount)
-        assertEquals("Paystack-Titan", kudaDest.bankName)
-        assertEquals("9630123456", kudaDest.accountNumber)
+        assertFalse(gtbankDest.isAdminConventionalAccount)
+        assertEquals("Paystack-Titan", gtbankDest.bankName)
+        assertEquals("9630123456", gtbankDest.accountNumber)
 
         val shadowPm = Shadows.shadowOf(app.packageManager)
-        installFakeMerchantApp(shadowPm, "team.opay.pay", "team.opay.pay.MainActivity")
-        installFakeMerchantApp(shadowPm, "com.moniepoint.personal", "com.moniepoint.personal.MainActivity")
+        installFakeMerchantApp(shadowPm, "com.gtbank.gtworldv1", "com.gtbank.gtworldv1.MainActivity")
         installFakeMerchantApp(shadowPm, "com.kudabank.app", "com.kudabank.app.MainActivity")
 
         val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -549,31 +518,20 @@ class MerchantAppLauncherTest {
                         expiresAtMs = System.currentTimeMillis() + 30 * 60_000L,
                         reference = "PSK-1TIME-7722",
                         isPaymentConfirmed = false,
-                        storeName = "Shoppapp",
-                        adminConventionalBankName = "Access Bank",
-                        adminConventionalAccountNumber = "0099887766",
-                        adminConventionalAccountName = "Shoppapp"
+                        storeName = "Shoppapp"
                     )
                 }
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("open_bank_portal_opay").performScrollTo().performClick()
+        composeRule.onNodeWithTag("open_bank_portal_gtbank").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertEquals("0099887766", cm.primaryClip?.getItemAt(0)?.text?.toString())
-        val opayIntent = Shadows.shadowOf(app).nextStartedActivity
-        assertNotNull(opayIntent)
-        assertEquals("team.opay.pay", opayIntent.component?.packageName ?: opayIntent.`package`)
-        assertEquals("0099887766", opayIntent.getStringExtra("account_number"))
-
-        composeRule.onNodeWithTag("open_bank_portal_moniepoint").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertEquals("0099887766", cm.primaryClip?.getItemAt(0)?.text?.toString())
-        val monieIntent = Shadows.shadowOf(app).nextStartedActivity
-        assertNotNull(monieIntent)
-        assertEquals("com.moniepoint.personal", monieIntent.component?.packageName ?: monieIntent.`package`)
-        assertEquals("0099887766", monieIntent.getStringExtra("account_number"))
+        assertEquals("9630123456", cm.primaryClip?.getItemAt(0)?.text?.toString())
+        val gtIntent = Shadows.shadowOf(app).nextStartedActivity
+        assertNotNull(gtIntent)
+        assertEquals("com.gtbank.gtworldv1", gtIntent.component?.packageName ?: gtIntent.`package`)
+        assertEquals("9630123456", gtIntent.getStringExtra("account_number"))
 
         composeRule.onNodeWithTag("open_bank_portal_kuda").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -585,7 +543,7 @@ class MerchantAppLauncherTest {
     }
 
     @Test
-    fun checkoutScreen_displaysAndSelectsOpayMoniepointAdminConventionalRail() {
+    fun checkoutScreen_displaysUniformPaystackRailsWithoutManualOpayMoniepointConfig() {
         runBlocking {
             dao.insertProduct(
                 ProductEntity(
@@ -613,14 +571,6 @@ class MerchantAppLauncherTest {
             pumpLooper(6)
             val prod = viewModel.allProducts.value.first { it.id == "merch-conv-prod" }
             viewModel.addToCart(prod, "Shoppapp", "Standard", ProductColor("Black", "#111827"), 1) { _, _ -> }
-            viewModel.updateStoreProfile(
-                viewModel.storeProfile.value.copy(
-                    extraBankName = "Access Bank",
-                    extraBankAccountNumber = "0099887766",
-                    extraBankAccountName = "Shoppapp"
-                ),
-                syncToCloud = false
-            )
             pumpLooper(4)
         }
 
@@ -634,21 +584,14 @@ class MerchantAppLauncherTest {
         composeRule.onNodeWithText("Proceed with Delivery", substring = true).performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("checkout_mode_a_admin_conventional").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("checkout_mode_a_admin_conventional").performClick()
+        composeRule.onNodeWithTag("checkout_mode_a_virtual_account").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_a_card_ussd").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_a_admin_conventional").assertDoesNotExist()
+        composeRule.onNodeWithTag("checkout_mode_a_card_ussd").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("admin_conventional_transfer_card", useUnmergedTree = true)
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeRule.onNodeWithTag("open_conv_opay_portal_button", useUnmergedTree = true)
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeRule.onNodeWithTag("open_conv_moniepoint_portal_button", useUnmergedTree = true)
-            .performScrollTo()
-            .assertIsDisplayed()
         composeRule.onNodeWithTag("send_orders_and_receipt_button")
             .performScrollTo()
-            .assertTextContains("Pay OPay / Moniepoint to Admin", substring = true)
+            .assertIsDisplayed()
     }
 }

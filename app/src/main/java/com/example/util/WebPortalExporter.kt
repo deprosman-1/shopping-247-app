@@ -983,7 +983,7 @@ object WebPortalExporter {
           </div>
 
           <div class="status-note" id="officialPaymentAccountsNote" style="margin-bottom:12px;">
-            <strong>Official Paystack Payment Channels:</strong> Pay via <strong>Paystack One-Time Account</strong>, <strong>Paystack Gateway</strong> (Debit/Credit Cards: Mastercard, Verve, Visa; Bank Transfer; USSD; OPay), or <strong>OPay (via Paystack 1-Time Account)</strong>. All confirmed payments are protected in 24-hour Escrow and card details are encrypted via Paystack PCI-DSS Level 1 HTTPS/TLS.
+            <strong>Official Uniform Paystack Payment Portal:</strong> Pay securely via <strong>Paystack Gateway</strong> (Debit/Credit Cards: Mastercard, Verve, Visa; Bank Transfer; USSD). All confirmed payments are protected in Escrow with automated MOU Split settlement and encrypted via Paystack PCI-DSS Level 1 HTTPS/TLS.
           </div>
 
           <div class="field-grid">
@@ -998,14 +998,13 @@ object WebPortalExporter {
             <div>
               <label class="label" for="coPayment">Payment Method *</label>
               <select class="select" id="coPayment" onchange="toggleTransferHint()">
-                <option value="PAYSTACK">Paystack One-Time Account &amp; Gateway (Card • Transfer • USSD • OPay)</option>
-                <option value="OPAY">OPay (via Paystack One-Time Account)</option>
+                <option value="PAYSTACK">Uniform Paystack Portal (Card • Bank Transfer • USSD)</option>
               </select>
             </div>
             <div id="paystackModeRow">
               <label class="label" for="coPaystackMode">Paystack Channel Mode</label>
               <select class="select" id="coPaystackMode">
-                <option value="ALL_CHANNELS">All Channels (Card + Bank + Transfer + USSD + OPay)</option>
+                <option value="ALL_CHANNELS">All Paystack Channels (Card + Bank + Transfer + USSD)</option>
                 <option value="CARD_ONLY">Debit / Credit Card Only (Mastercard / Verve / Visa)</option>
                 <option value="CARD_AND_TRANSFER">Card + Bank Transfer Only</option>
               </select>

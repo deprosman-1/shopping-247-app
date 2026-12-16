@@ -159,7 +159,6 @@ import com.example.data.model.UserWallet
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Checkbox
-import com.example.ui.components.AdminConventionalAccountTransferCard
 import com.example.ui.components.ChangeDeliveryAndPickupStationDialog
 import com.example.ui.components.CustomerDeliveryOtpBanner
 import com.example.ui.components.CustomerOneTimeVirtualAccountCard
@@ -250,11 +249,15 @@ fun CheckoutScreen(
     val pickupLateFeeNaira by viewModel.pickupLateFeeNaira.collectAsState()
     val vatPercent by viewModel.vatPercent.collectAsState()
     val selectedCurrency by viewModel.selectedCurrency.collectAsState()
+    val selectedConditionId by viewModel.selectedDeliveryConditionId.collectAsState()
     var selectedDeliveryOption by remember { mutableStateOf<com.example.data.model.DeliveryOption?>(null) }
 
-    LaunchedEffect(deliveryOptions) {
-        if (selectedDeliveryOption == null && deliveryOptions.isNotEmpty()) {
-            selectedDeliveryOption = deliveryOptions.first()
+    LaunchedEffect(deliveryOptions, selectedConditionId) {
+        if (deliveryOptions.isNotEmpty()) {
+            val matched = deliveryOptions.firstOrNull { it.id == selectedConditionId }
+            if (selectedDeliveryOption == null || matched != null) {
+                selectedDeliveryOption = matched ?: deliveryOptions.first()
+            }
         }
     }
 
@@ -282,8 +285,7 @@ fun CheckoutScreen(
     var selectedCashlessMode by rememberSaveable { mutableStateOf(CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT) }
     val selectedPaymentMethod = remember(selectedCashlessMode) {
         when (selectedCashlessMode) {
-            CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT,
-            CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT -> PaymentMethod.PAYSTACK
+            CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT -> PaymentMethod.PAYSTACK
             CashlessPaymentMode.ONLINE_CARD_USSD, CashlessPaymentMode.SAVED_CARD -> PaymentMethod.SAVED_CARD
             CashlessPaymentMode.WALLET -> PaymentMethod.WALLET
             CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT, CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK -> PaymentMethod.CASH_ON_DELIVERY
@@ -560,7 +562,10 @@ fun CheckoutScreen(
                         SelectDeliveryConditionStep(
                             deliveryOptions = deliveryOptions,
                             selectedOption = selectedDeliveryOption,
-                            onSelectOption = { selectedDeliveryOption = it },
+                            onSelectOption = {
+                                selectedDeliveryOption = it
+                                viewModel.selectDeliveryCondition(it.id)
+                            },
                             deliveryZones = DeliveryZoneHelper.zones,
                             selectedZone = selectedDeliveryZone,
                             onSelectZone = { viewModel.selectDeliveryZone(it) },
@@ -1124,13 +1129,28 @@ private fun SelectDeliveryConditionStep(
                         onClick = { onSelectOption(option) }
                     )
                     Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = option.title,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        if (option.description.isNotBlank()) {
+                            Text(
+                                text = option.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (option.rules.isNotBlank()) {
+                            Text(
+                                text = "Rules: ${option.rules}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AccentGold
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -1470,8 +1490,6 @@ private fun PaymentConfirmedStatusStep(
                 CheckoutPaymentOutcome.FAILED_TRANSACTION -> "Failed Transaction"
                 CheckoutPaymentOutcome.AWAITING_PAYMENT -> when {
                     isDoorstep -> "Pay on Arrival — Awaiting Doorstep Payment"
-                    order?.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ->
-                        "Awaiting Admin Bank Alert (OPay / Moniepoint)"
                     else -> "Awaiting Paystack Instant Transfer"
                 }
             }
@@ -1541,8 +1559,6 @@ private fun PaymentConfirmedStatusStep(
                                 }
                             isDoorstep ->
                                 "Order reserved as awaiting_arrival_payment. When your rider arrives, inspect the sealed parcel and pay the exact amount via 1-Time Virtual Account or Doorstep QR / SMS Link."
-                            order?.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ->
-                                "Transfer the exact Naira amount from OPay or Moniepoint to the ${storeProfile.storeName} Admin Conventional Account below, then tap 'I Sent Transfer'. Admin confirms the alert to lock funds in 1-Hour Escrow & issue your 4-digit Delivery OTP."
                             else ->
                                 "Transfer the exact Naira amount (${nairaFormat.format(order?.totalAmount ?: 0.0)}) into the 1-Time Paystack Account within 30:00. Payments below or above the stated payable amount are automatically declined."
                         },
@@ -1639,86 +1655,29 @@ private fun PaymentConfirmedStatusStep(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            val isAdminConventionalMode = order?.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT
             if (order != null && !isConfirmed && !isDoorstep) {
-                if (isAdminConventionalMode) {
-                    AdminConventionalAccountTransferCard(
-                        bankName = order.virtualBankName.ifBlank { storeProfile.extraBankName },
-                        accountNumber = order.virtualAccountNumber.ifBlank { storeProfile.extraBankAccountNumber },
-                        accountName = order.virtualAccountName.ifBlank {
-                            storeProfile.extraBankAccountName.ifBlank { storeProfile.storeName }
-                        },
+                val acctNum = order.virtualAccountNumber.ifBlank { checkoutOneTimeAcct?.accountNumber.orEmpty() }
+                if (acctNum.isNotBlank()) {
+                    CustomerOneTimeVirtualAccountCard(
+                        bankName = order.virtualBankName.ifBlank { checkoutOneTimeAcct?.bankName ?: "Paystack-Titan" },
+                        accountNumber = acctNum,
+                        accountName = order.virtualAccountName.ifBlank { checkoutOneTimeAcct?.accountName ?: storeProfile.storeName },
                         amountNaira = order.totalAmount,
-                        storeName = storeProfile.storeName,
-                        adminOpayNumber = storeProfile.opayAccountNumber,
-                        adminOpayName = storeProfile.opayAccountName.ifBlank { storeProfile.storeName },
-                        adminMoniepointNumber = storeProfile.moniepointAccountNumber,
-                        adminMoniepointName = storeProfile.moniepointAccountName.ifBlank { storeProfile.storeName },
+                        expiresAtMs = order.virtualAccountExpiresAtMs.takeIf { it > 0L }
+                            ?: checkoutOneTimeAcct?.expiresAtMs?.takeIf { it > 0L }
+                            ?: (System.currentTimeMillis() + MainViewModel.ONE_TIME_VIRTUAL_ACCOUNT_MS),
                         reference = order.paymentReference,
-                        isEscrowLocked = false,
-                        onNotifyAdminPaid = {
-                            viewModel.notifyAdminConventionalTransferSent(
-                                orderId = order.orderId,
-                                channelUsed = "OPay / Moniepoint / Bank"
-                            ) { _, msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            }
-                        },
-                        onCheckEscrowStatus = {
-                            viewModel.syncCashlessEscrowDashboardFromCloud { _, _ -> }
-                            viewModel.refreshSingleOrderTracking(order.orderId) { _, _ ->
-                                val latest = viewModel.allOrders.value.firstOrNull { it.orderId == order.orderId }
-                                val msg = if (latest?.isCreditAlertConfirmed == true ||
-                                    (latest != null && latest.cashlessState != CashlessEscrowState.UNPAID)
-                                ) {
-                                    "Escrow locked! 4-digit Delivery OTP issued."
-                                } else {
-                                    "Awaiting Admin confirmation of your bank alert for ${order.orderId}."
+                        isPaymentConfirmed = false,
+                        storeName = storeProfile.storeName,
+                        onCheckStatus = {
+                            if (order.paymentReference.isNotBlank()) {
+                                viewModel.verifyPaystackPayment(order.paymentReference, order.orderId) { _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                             }
                         }
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                } else {
-                    val acctNum = order.virtualAccountNumber.ifBlank { checkoutOneTimeAcct?.accountNumber.orEmpty() }
-                    if (acctNum.isNotBlank()) {
-                        CustomerOneTimeVirtualAccountCard(
-                            bankName = order.virtualBankName.ifBlank { checkoutOneTimeAcct?.bankName ?: "Paystack-Titan" },
-                            accountNumber = acctNum,
-                            accountName = order.virtualAccountName.ifBlank { checkoutOneTimeAcct?.accountName ?: storeProfile.storeName },
-                            amountNaira = order.totalAmount,
-                            expiresAtMs = order.virtualAccountExpiresAtMs.takeIf { it > 0L }
-                                ?: checkoutOneTimeAcct?.expiresAtMs?.takeIf { it > 0L }
-                                ?: (System.currentTimeMillis() + MainViewModel.ONE_TIME_VIRTUAL_ACCOUNT_MS),
-                            reference = order.paymentReference,
-                            isPaymentConfirmed = false,
-                            storeName = storeProfile.storeName,
-                            adminConventionalBankName = storeProfile.extraBankName,
-                            adminConventionalAccountNumber = storeProfile.extraBankAccountNumber,
-                            adminConventionalAccountName = storeProfile.extraBankAccountName.ifBlank { storeProfile.storeName },
-                            adminOpayNumber = storeProfile.opayAccountNumber,
-                            adminOpayName = storeProfile.opayAccountName.ifBlank { storeProfile.storeName },
-                            adminMoniepointNumber = storeProfile.moniepointAccountNumber,
-                            adminMoniepointName = storeProfile.moniepointAccountName.ifBlank { storeProfile.storeName },
-                            onNotifyConventionalTransferSent = { ch ->
-                                viewModel.notifyAdminConventionalTransferSent(
-                                    orderId = order.orderId,
-                                    channelUsed = ch
-                                ) { _, msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                            onCheckStatus = {
-                                if (order.paymentReference.isNotBlank()) {
-                                    viewModel.verifyPaystackPayment(order.paymentReference, order.orderId) { _, msg ->
-                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            }
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
                 }
             }
 
@@ -3243,10 +3202,13 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             }
         }
         if (partnerFolder != null || partnerSplitBreakdown != null) {
-            val hostStoreAcct = storeProfile.opayAccountNumber.ifBlank { storeProfile.moniepointAccountNumber }.ifBlank { storeProfile.storeName }
+            val hostStoreAcct = storeProfile.storeName
             val partnerDestAcct = partnerFolder?.let {
-                it.opayAccountNumber.ifBlank { it.moniepointAccountNumber }.ifBlank { it.businessName }
-            } ?: (partnerCartItems.firstOrNull()?.product?.partnerName ?: "Partner Account")
+                val bankLabel = com.example.data.remote.PaystackGatewayService.SUPPORTED_NIGERIAN_SETTLEMENT_BANKS
+                    .firstOrNull { b -> b.code == it.paystackBankCode }?.name
+                    ?: it.paystackAccountNumber
+                it.paystackSubaccountCode.ifBlank { bankLabel }.ifBlank { it.businessName }
+            } ?: (partnerCartItems.firstOrNull()?.product?.partnerName ?: "Partner Subaccount")
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = AccentGold.copy(alpha = 0.14f),
@@ -3272,20 +3234,20 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "• Auto-Deducted to ${storeProfile.storeName} Account ($hostStoreAcct): ${nairaFormat.format(pShare247)}",
+                            text = "• Auto-Deducted MOU Split to $hostStoreAcct: ${nairaFormat.format(pShare247)}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = SuccessGreen
                         )
                         Text(
-                            text = "• Remaining Balance to Partner Account ($partnerDestAcct): ${nairaFormat.format(pNet)}",
+                            text = "• Remaining Balance to Partner Subaccount ($partnerDestAcct): ${nairaFormat.format(pNet)}",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = CyberCyan
                         )
                     }
                     Text(
-                        text = "Automated payment alerts notify both ${storeProfile.storeName} & the Partner upon payment.",
+                        text = "Settled uniformly via Paystack Split after 1-hour inspection escrow.",
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -3302,13 +3264,13 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "CHOOSE THE RIGHT PAYMENT RAIL FOR YOUR BANK, OPAY / MONIEPOINT, OR CARD",
+                    text = "UNIFORM PAYSTACK MERCHANT CHECKOUT & 1-HOUR ESCROW",
                     fontWeight = FontWeight.Black,
                     fontSize = 11.5.sp,
                     color = CyberCyan
                 )
                 Text(
-                    text = "• Paystack-Titan / Wema / Linked Banks (GTBank, Access, Zenith, UBA, Kuda, PalmPay): Use the Paystack 1-Time Virtual Account below.\n• OPay & Moniepoint Users / POS Merchants: Pay into ${storeProfile.storeName}'s Admin Conventional Account below (since OPay/Moniepoint merchants reject Paystack-Titan accounts); funds lock in 1-Hour Post-Delivery Escrow.\n• Card Users (${storeProfile.paystackAcceptedCardBrands}): Paystack processes your card directly, holds funds in Escrow for 1 hour after Delivery OTP, and releases to Admin (${storeProfile.storeName}).",
+                    text = "• Paystack One-Time Virtual Account: Instant automated NUBAN transfer with live webhook escrow lock.\n• Paystack Merchant Portal (Card / Bank / USSD): Direct redirect to Paystack's official hosted portal (${storeProfile.paystackAcceptedCardBrands}), returning automatically to callback verification.",
                     style = MaterialTheme.typography.bodySmall,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp,
@@ -3317,13 +3279,6 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
-
-        val effectiveOpayNum = MerchantAppLauncher.sanitizeAccountNumberForClipboard(
-            partnerFolder?.opayAccountNumber?.takeIf { it.isNotBlank() }
-                ?: storeProfile.opayAccountNumber
-        )
-        val effectiveOpayName = partnerFolder?.opayAccountName?.takeIf { it.isNotBlank() }
-            ?: storeProfile.opayAccountName.ifBlank { storeProfile.storeName }
 
         val paystackUiState by viewModel.paystackCheckoutState.collectAsState()
         val checkoutOneTimeAccount by viewModel.checkoutOneTimeAccount.collectAsState()
@@ -3553,8 +3508,8 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         )
 
         PaymentOptionCard(
-            title = "Paystack One-Time Virtual Account (Paystack-Titan / Wema / Linked Banks)",
-            subtitle = "Strictly for Paystack-Titan, Wema, Kuda, GTBank, Access, Zenith, UBA, PalmPay • Instant Webhook Escrow",
+            title = "Paystack One-Time Virtual Account (Paystack-Titan / Wema)",
+            subtitle = "Any Nigerian Bank App • Exact Naira Matching • Instant Webhook Escrow",
             brandColor = PaystackTeal,
             icon = Icons.Default.AccountBalance,
             isSelected = selectedCashlessMode == CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT,
@@ -3563,7 +3518,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Generates a unique Paystack-Titan / Wema virtual account with exact Naira matching and a 30:00 countdown. Note: OPay & Moniepoint merchants reject Paystack-Titan NUBANs — use the Admin Conventional Account option directly below if paying via OPay or Moniepoint.",
+                    text = "Generates a unique Paystack-Titan / Wema virtual account with exact Naira matching and a 30:00 countdown. Transfers confirm via webhook and lock in 1-Hour Post-Delivery Escrow.",
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -3578,23 +3533,6 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         reference = oneTime.reference,
                         isPaymentConfirmed = paystackUiState.isVerifiedPaid,
                         storeName = storeProfile.storeName,
-                        adminConventionalBankName = storeProfile.extraBankName,
-                        adminConventionalAccountNumber = storeProfile.extraBankAccountNumber,
-                        adminConventionalAccountName = storeProfile.extraBankAccountName.ifBlank { storeProfile.storeName },
-                        adminOpayNumber = effectiveOpayNum,
-                        adminOpayName = effectiveOpayName,
-                        adminMoniepointNumber = storeProfile.moniepointAccountNumber,
-                        adminMoniepointName = storeProfile.moniepointAccountName.ifBlank { storeProfile.storeName },
-                        onNotifyConventionalTransferSent = activePendingOrder?.let { pending ->
-                            { ch ->
-                                viewModel.notifyAdminConventionalTransferSent(
-                                    orderId = pending.orderId,
-                                    channelUsed = ch
-                                ) { _, msg ->
-                                    Toast.makeText(paystackContext, msg, Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        },
                         onCheckStatus = {
                             if (oneTime.reference.isNotBlank()) {
                                 viewModel.verifyPaystackPayment(oneTime.reference, activePendingOrder?.orderId) { _, msg ->
@@ -3604,49 +3542,6 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         }
                     )
                 }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        PaymentOptionCard(
-            title = "OPay, Moniepoint & Any Bank → Admin Escrow (${storeProfile.storeName})",
-            subtitle = "Use OPay, Moniepoint or any conventional bank • Locked in Escrow & released to Shoppapp after 1 hour",
-            brandColor = AccentGold,
-            icon = Icons.Default.AccountBalance,
-            isSelected = selectedCashlessMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT,
-            onSelect = { onSelectCashlessMode(CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT) },
-            modifier = Modifier.testTag("checkout_mode_a_admin_conventional")
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Pay directly into ${storeProfile.storeName}'s Admin Conventional Bank Account from OPay, Moniepoint, POS, or any Nigerian bank app. Verified payments lock under the exact same 4-digit Delivery OTP & 1-Hour Escrow before release to Shoppapp.",
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                AdminConventionalAccountTransferCard(
-                    bankName = storeProfile.extraBankName,
-                    accountNumber = storeProfile.extraBankAccountNumber,
-                    accountName = storeProfile.extraBankAccountName.ifBlank { storeProfile.storeName },
-                    amountNaira = remainingDueAfterWallet,
-                    storeName = storeProfile.storeName,
-                    adminOpayNumber = effectiveOpayNum,
-                    adminOpayName = effectiveOpayName,
-                    adminMoniepointNumber = storeProfile.moniepointAccountNumber,
-                    adminMoniepointName = storeProfile.moniepointAccountName.ifBlank { storeProfile.storeName },
-                    reference = activePendingOrder?.paymentReference ?: paymentReference,
-                    isEscrowLocked = activePendingOrder?.isCreditAlertConfirmed == true,
-                    onNotifyAdminPaid = activePendingOrder?.let { pending ->
-                        {
-                            viewModel.notifyAdminConventionalTransferSent(
-                                orderId = pending.orderId,
-                                channelUsed = "OPay / Moniepoint / Bank"
-                            ) { _, msg ->
-                                Toast.makeText(paystackContext, msg, Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    }
-                )
             }
         }
 
@@ -4138,8 +4033,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                     text = when {
                         selectedCashlessMode.isDoorstep -> "RESERVING PAY-ON-ARRIVAL ORDER..."
                         selectedCashlessMode == CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT -> "GENERATING 1-TIME VIRTUAL ACCOUNT..."
-                        selectedCashlessMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT -> "PREPARING ADMIN CONVENTIONAL ESCROW ORDER..."
-                        else -> "STARTING PAYSTACK CHECKOUT..."
+                        else -> "REDIRECTING TO PAYSTACK MERCHANT PORTAL..."
                     },
                     fontWeight = FontWeight.Black
                 )
@@ -4155,10 +4049,8 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                             "Place Pay-on-Arrival Order — Doorstep QR / Link ($formattedTotal)"
                         CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT ->
                             "Get 1-Time Paystack Account & Pay $formattedTotal"
-                        CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ->
-                            "Pay OPay / Moniepoint to Admin (${storeProfile.storeName}) ($formattedTotal)"
                         CashlessPaymentMode.ONLINE_CARD_USSD, CashlessPaymentMode.SAVED_CARD ->
-                            "Pay Card / USSD via Paystack → Admin Escrow ($formattedTotal)"
+                            "Pay Card / USSD via Paystack Portal → Escrow ($formattedTotal)"
                         CashlessPaymentMode.WALLET ->
                             "Pay $formattedTotal from Wallet (Escrow Locked)"
                     },

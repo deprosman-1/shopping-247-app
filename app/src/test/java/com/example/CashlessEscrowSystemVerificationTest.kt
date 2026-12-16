@@ -498,68 +498,43 @@ class CashlessEscrowSystemVerificationTest {
     }
 
     @Test
-    fun opayMoniepointAdminConventionalAccount_confirmsWithPin_locksInEscrow_andReleasesAfterOneHour() = runBlocking {
-        viewModel.updateStoreProfile(
-            viewModel.storeProfile.value.copy(
-                extraBankName = "Zenith Bank",
-                extraBankAccountNumber = "1011223344",
-                extraBankAccountName = "Shoppapp",
-                opayAccountNumber = "8123456789",
-                opayAccountName = "Shoppapp OPay",
-                moniepointAccountNumber = "5566778899",
-                moniepointAccountName = "Shoppapp Moniepoint"
-            ),
-            syncToCloud = false
-        )
-        pumpLooper(4)
-
-        val prod = seedPartnerProduct(id = "prod-opay-conv-1", price = 60_000.0)
+    fun uniformPaystackStaffPosTerminal_locksInEscrow_andReleasesAfterOneHour() = runBlocking {
+        val prod = seedPartnerProduct(id = "prod-pos-paystack-1", price = 60_000.0)
         viewModel.addToCart(prod, "Shoppapp", "44mm", ProductColor("Midnight", "#111827"))
         pumpLooper()
 
         var startedOk = false
-        var convOrder: Order? = null
+        var posOrder: Order? = null
         viewModel.startCashlessPaystackOrder(
             customerName = "Bola Adesina",
             customerEmail = "bola@shoppapp.ng",
             customerPhone = "08060001122",
             deliveryAddress = "14 Allen Avenue, Ikeja, Lagos",
             deliveryZoneLabel = "Lagos",
-            cashlessMode = CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT,
-            deliveryConditionTitle = "Standard",
+            cashlessMode = CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK,
+            deliveryConditionTitle = "Standard Doorstep Delivery",
             deliveryFeeAmount = 0.0
         ) { ok, ord, _, _ ->
             startedOk = ok
-            convOrder = ord
+            posOrder = ord
         }
         pumpLooper(14)
 
         assertTrue(startedOk)
-        assertNotNull(convOrder)
-        val orderId = convOrder!!.orderId
-        assertEquals(CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT, convOrder!!.cashlessPaymentMode)
-        assertEquals("Zenith Bank", convOrder!!.virtualBankName)
-        assertEquals("1011223344", convOrder!!.virtualAccountNumber)
-        assertEquals(CashlessEscrowState.UNPAID, convOrder!!.cashlessState)
+        assertNotNull(posOrder)
+        val orderId = posOrder!!.orderId
+        assertEquals(CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK, posOrder!!.cashlessPaymentMode)
+        assertEquals(CashlessEscrowState.UNPAID, posOrder!!.cashlessState)
 
-        // Customer notifies Admin that OPay/Moniepoint transfer was sent
-        var notifiedOk = false
-        viewModel.notifyAdminConventionalTransferSent(orderId, "OPay") { ok, _ -> notifiedOk = ok }
-        pumpLooper(6)
-        assertTrue(notifiedOk)
-        assertTrue(viewModel.escrowAuditLogs.value.any { it.orderId == orderId && it.action == "CUSTOMER_SENT_CONVENTIONAL_TRANSFER_ALERT" })
-
-        // Wrong PIN rejected
-        var wrongPinOk = true
-        viewModel.confirmAdminConventionalTransferIntoEscrow(orderId, "OPay", "9999") { ok, _, _ -> wrongPinOk = ok }
-        pumpLooper(6)
-        assertFalse(wrongPinOk)
-        assertEquals(CashlessEscrowState.UNPAID, viewModel.allOrders.value.first { it.orderId == orderId }.cashlessState)
-
-        // Valid PIN 2468 locks into Escrow & issues 4-digit OTP
+        // Dispatch / Station Staff settles via Paystack POS Terminal -> locks in Escrow & issues 4-digit OTP
         var confirmedOk = false
         var issuedOtp = ""
-        viewModel.confirmAdminConventionalTransferIntoEscrow(orderId, "OPay -> Admin Conventional", "2468") { ok, otp, _ ->
+        viewModel.confirmStaffPosPaymentAndLockEscrow(
+            orderId = orderId,
+            staffName = "Hub Staff Ada",
+            channelUsed = "Paystack POS Terminal",
+            referenceOverride = "POS-PSK-$orderId"
+        ) { ok, otp, _ ->
             confirmedOk = ok
             issuedOtp = otp
         }
@@ -594,22 +569,11 @@ class CashlessEscrowSystemVerificationTest {
     }
 
     @Test
-    fun `conventional bank transfer and admin confirm orders lock in escrow and release to Shoppapp after 1 hour`() = runBlocking {
-        val currentProfile = viewModel.storeProfile.value
-        viewModel.updateStoreProfile(
-            currentProfile.copy(
-                extraBankName = "GTBank",
-                extraBankAccountNumber = "0123456789",
-                extraBankAccountName = "Shoppapp Enterprises",
-                moniepointAccountNumber = "8881112223"
-            ),
-            syncToCloud = false
-        )
-        val prod = seedPartnerProduct(id = "prod-gtb-conv-1", price = 40_000.0)
+    fun `uniform paystack one time account and admin confirm lock in escrow and release after 1 hour`() = runBlocking {
+        val prod = seedPartnerProduct(id = "prod-psk-vacct-1", price = 40_000.0)
         viewModel.addToCart(prod, "Shoppapp", "Standard", ProductColor("Black", "#000000"))
         pumpLooper()
 
-        // Order starts in ONLINE_ONE_TIME_ACCOUNT, then customer pays Admin account via Moniepoint/Conventional Bank
         var placedOrder: Order? = null
         viewModel.startCashlessPaystackOrder(
             customerName = "Chinedu Okafor",
@@ -618,7 +582,7 @@ class CashlessEscrowSystemVerificationTest {
             deliveryAddress = "52 Admiralty Way, Lekki Phase 1, Lagos",
             deliveryZoneLabel = "Lagos",
             cashlessMode = CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT,
-            deliveryConditionTitle = "Standard",
+            deliveryConditionTitle = "Standard Doorstep Delivery",
             deliveryFeeAmount = 0.0
         ) { _, ord, _, _ ->
             placedOrder = ord
@@ -626,18 +590,10 @@ class CashlessEscrowSystemVerificationTest {
         pumpLooper(12)
         assertNotNull(placedOrder)
         val orderId = placedOrder!!.orderId
+        assertEquals(CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT, placedOrder!!.cashlessPaymentMode)
 
-        var alertedOk = false
-        viewModel.notifyAdminConventionalTransferSent(orderId, "Moniepoint / GTBank") { ok, _ ->
-            alertedOk = ok
-        }
-        pumpLooper(6)
-        assertTrue(alertedOk)
-        val switchedOrder = viewModel.allOrders.value.first { it.orderId == orderId }
-        assertEquals(CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT, switchedOrder.cashlessPaymentMode)
-
-        // Admin confirms from Orders Tab (CONFIRMED -> DELIVERED) without bypassing Escrow
-        viewModel.updateOrderStatus(orderId, OrderStatus.CONFIRMED, "Verified GTBank credit alert")
+        // Admin confirms Paystack webhook settlement from Orders Tab (CONFIRMED -> DELIVERED) without bypassing Escrow
+        viewModel.updateOrderStatus(orderId, OrderStatus.CONFIRMED, "Verified Paystack Virtual Account settlement")
         pumpLooper(12)
         val afterConfirm = viewModel.allOrders.value.first { it.orderId == orderId }
         assertEquals(EscrowStatus.HELD, afterConfirm.escrowStatus)
@@ -653,7 +609,7 @@ class CashlessEscrowSystemVerificationTest {
         assertEquals(CashlessEscrowState.IN_ESCROW_1HR_INSPECTION, afterDeliver.cashlessState)
         assertTrue(afterDeliver.escrowExpiresAtMs >= afterDeliver.deliveredAtMs + MainViewModel.ONE_HOUR_INSPECTION_ESCROW_MS - 1_000L)
 
-        // Auto-release after 1 hour settles to Shoppapp account
+        // Auto-release after 1 hour settles splits
         viewModel.processExpiredEscrowReleasesLocalAndCloud(nowMillis = afterDeliver.escrowExpiresAtMs + 1_000L)
         pumpLooper(12)
         val afterRelease = viewModel.allOrders.value.first { it.orderId == orderId }

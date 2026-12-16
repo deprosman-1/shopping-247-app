@@ -103,30 +103,6 @@ object MerchantAppLauncher {
 
     val supportedBankPortals: List<NigerianBankPortal> = listOf(
         NigerianBankPortal(
-            id = "opay",
-            displayName = "OPay",
-            shortLabel = "OPay",
-            packageNames = listOf("team.opay.pay", "team.opay.pay.merchant", "com.opay.pay"),
-            playStoreUrl = "https://play.google.com/store/apps/details?id=team.opay.pay",
-            brandAccentHex = 0xFF00C48C
-        ),
-        NigerianBankPortal(
-            id = "moniepoint",
-            displayName = "Moniepoint",
-            shortLabel = "Moniepoint",
-            packageNames = listOf("com.moniepoint.personal", "com.moniepoint.business"),
-            playStoreUrl = "https://play.google.com/store/apps/details?id=com.moniepoint.personal",
-            brandAccentHex = 0xFF1D4ED8
-        ),
-        NigerianBankPortal(
-            id = "palmpay",
-            displayName = "PalmPay",
-            shortLabel = "PalmPay",
-            packageNames = listOf("com.transsnet.palmpay", "com.palmpay.business"),
-            playStoreUrl = "https://play.google.com/store/apps/details?id=com.transsnet.palmpay",
-            brandAccentHex = 0xFF7C3AED
-        ),
-        NigerianBankPortal(
             id = "kuda",
             displayName = "Kuda Bank",
             shortLabel = "Kuda",
@@ -595,9 +571,7 @@ object MerchantAppLauncher {
         }
     }
 
-    fun isOpayOrMoniepointPortal(portalId: String): Boolean =
-        portalId.equals("opay", ignoreCase = true) ||
-            portalId.equals("moniepoint", ignoreCase = true)
+    fun isOpayOrMoniepointPortal(portalId: String): Boolean = false
 
     fun resolvePortalTransferDestination(
         portalId: String,
@@ -615,40 +589,7 @@ object MerchantAppLauncher {
     ): ResolvedPortalTransferDestination {
         val cleanPaystackAcct = sanitizeAccountNumberForClipboard(paystackOneTimeAccountNumber)
             .ifBlank { paystackOneTimeAccountNumber.trim() }
-        val cleanConvAcct = sanitizeAccountNumberForClipboard(adminConventionalAccountNumber)
-        val cleanOpayAcct = sanitizeAccountNumberForClipboard(adminOpayNumber)
-        val cleanMonieAcct = sanitizeAccountNumberForClipboard(adminMoniepointNumber)
         val safeStore = storeName.ifBlank { "Shoppapp" }
-
-        if (isOpayOrMoniepointPortal(portalId)) {
-            if (cleanConvAcct.isNotBlank()) {
-                return ResolvedPortalTransferDestination(
-                    bankName = adminConventionalBankName.ifBlank { "$safeStore Conventional Bank" },
-                    accountNumber = cleanConvAcct,
-                    accountName = adminConventionalAccountName.ifBlank { safeStore },
-                    isAdminConventionalAccount = true,
-                    railBadge = "Admin Conventional Account ($safeStore) • Accepted by OPay & Moniepoint"
-                )
-            }
-            if (portalId.equals("opay", ignoreCase = true) && cleanOpayAcct.isNotBlank()) {
-                return ResolvedPortalTransferDestination(
-                    bankName = "OPay",
-                    accountNumber = cleanOpayAcct,
-                    accountName = adminOpayName.ifBlank { safeStore },
-                    isAdminConventionalAccount = true,
-                    railBadge = "Admin OPay Merchant Account ($safeStore)"
-                )
-            }
-            if (portalId.equals("moniepoint", ignoreCase = true) && cleanMonieAcct.isNotBlank()) {
-                return ResolvedPortalTransferDestination(
-                    bankName = "Moniepoint MFB",
-                    accountNumber = cleanMonieAcct,
-                    accountName = adminMoniepointName.ifBlank { safeStore },
-                    isAdminConventionalAccount = true,
-                    railBadge = "Admin Moniepoint Merchant Account ($safeStore)"
-                )
-            }
-        }
 
         return ResolvedPortalTransferDestination(
             bankName = paystackOneTimeBankName.ifBlank { "Paystack-Titan" },

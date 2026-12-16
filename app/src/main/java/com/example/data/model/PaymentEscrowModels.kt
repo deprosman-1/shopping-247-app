@@ -9,14 +9,9 @@ enum class CashlessPaymentMode(val title: String, val subtitle: String, val isDo
         subtitle = "Instant single-use bank transfer (Paystack-Titan / Wema / Linked Banks) • 30:00 timer",
         isDoorstep = false
     ),
-    ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT(
-        title = "OPay / Moniepoint -> Admin Conventional Account (Shoppapp)",
-        subtitle = "For OPay & Moniepoint merchants/POS • Sent to Admin (Shoppapp) Bank -> 1-Hr Escrow",
-        isDoorstep = false
-    ),
     ONLINE_CARD_USSD(
-        title = "Paystack Instant Card / USSD (Admin Shoppapp Escrow)",
-        subtitle = "Visa, Mastercard & Verve via Paystack • Held 1 hr post-delivery before releasing to Shoppapp",
+        title = "Paystack Instant Card / USSD / Bank Portal",
+        subtitle = "Paystack Hosted Portal (Visa, Mastercard, Verve, Bank, USSD) • Held 1 hr post-delivery",
         isDoorstep = false
     ),
     SAVED_CARD(
@@ -30,16 +25,97 @@ enum class CashlessPaymentMode(val title: String, val subtitle: String, val isDo
         isDoorstep = false
     ),
     PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT(
-        title = "Doorstep One-Time Virtual Account",
+        title = "Doorstep / Station One-Time Virtual Account",
         subtitle = "Inspect sealed parcel at delivery & transfer to 30-min Paystack account",
         isDoorstep = true
     ),
     PAY_ON_ARRIVAL_QR_LINK(
-        title = "Doorstep QR Code / SMS Paystack Link",
-        subtitle = "Scan rider QR or use SMS Paystack link for Card / Transfer / USSD at doorstep",
+        title = "Doorstep / Station QR Code & Paystack Link",
+        subtitle = "Scan rider/station QR or use Paystack link for Card / Transfer / USSD at handover",
         isDoorstep = true
-    )
+    );
+
+    companion object {
+        fun fromDbOrName(raw: String?): CashlessPaymentMode {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isBlank()) return ONLINE_ONE_TIME_ACCOUNT
+            if (clean.contains("CONVENTIONAL", ignoreCase = true) ||
+                clean.contains("OPAY", ignoreCase = true) ||
+                clean.contains("MONIEPOINT", ignoreCase = true)
+            ) {
+                return ONLINE_ONE_TIME_ACCOUNT
+            }
+            return entries.firstOrNull { it.name.equals(clean, ignoreCase = true) }
+                ?: ONLINE_ONE_TIME_ACCOUNT
+        }
+    }
 }
+
+@Immutable
+data class CustomerEscrowTxSummary(
+    val orderId: String,
+    val stageLabel: String,
+    val paymentChannel: String = "Paystack",
+    val grossAmountNaira: Double,
+    val adminProfitNaira: Double,
+    val partnerPayoutNaira: Double,
+    val timestampMillis: Long,
+    val timestampFormatted: String,
+    val releasedAtFormatted: String = "",
+    val reference: String = ""
+) {
+    val paymentReference: String get() = reference
+}
+
+@Immutable
+data class CustomerEscrowSummaryRow(
+    val customerKey: String,
+    val customerName: String,
+    val customerPhone: String,
+    val transactionCount: Int = 0,
+    val ongoingEscrowNaira: Double = 0.0,
+    val releasedNaira: Double = 0.0,
+    val refundedNaira: Double = 0.0,
+    val remainingEscrowBalanceNaira: Double = 0.0,
+    val latestActivityMillis: Long = 0L,
+    val latestTimestampFormatted: String = "",
+    val transactions: List<CustomerEscrowTxSummary> = emptyList()
+) {
+    val customerId: String get() = customerKey
+    val releasedEscrowNaira: Double get() = releasedNaira
+    val refundedEscrowNaira: Double get() = refundedNaira
+    val latestTimestampMillis: Long get() = latestActivityMillis
+}
+
+@Immutable
+data class DailySalesCustomerAggregate(
+    val dateYmd: String,
+    val customerKey: String,
+    val customerName: String,
+    val customerPhone: String,
+    val orderCount: Int,
+    val dailyTotalNaira: Double,
+    val paystackAdminProfitNaira: Double,
+    val partnerPayoutShareNaira: Double,
+    val latestTimestampMillis: Long = 0L,
+    val latestOrderTimeFormatted: String = ""
+) {
+    val totalSalesNaira: Double get() = dailyTotalNaira
+    val adminProfitNaira: Double get() = paystackAdminProfitNaira
+    val partnerShareNaira: Double get() = partnerPayoutShareNaira
+    val latestTransactionTimestamp: String get() = latestOrderTimeFormatted
+}
+
+@Immutable
+data class DailySalesAggregateReport(
+    val dateYmd: String,
+    val totalDailySalesAllCustomers: Double,
+    val expectedNextDayPaystackSplitTotal: Double,
+    val adminTenPercentProfitTotal: Double,
+    val partnerNetShareTotal: Double,
+    val orderCount: Int,
+    val perCustomerSales: List<DailySalesCustomerAggregate>
+)
 
 enum class CashlessEscrowState(val dbValue: String, val label: String) {
     UNPAID("unpaid", "Awaiting Digital Payment"),

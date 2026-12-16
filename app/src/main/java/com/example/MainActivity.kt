@@ -112,6 +112,7 @@ import com.example.ui.screens.LiveCallScreen
 import com.example.ui.screens.OrdersReceiptsScreen
 import com.example.ui.screens.PartnerPortalScreen
 import com.example.ui.screens.ProductDetailScreen
+import com.example.ui.screens.StaffPosWorkspaceScreen
 import com.example.ui.screens.WishlistScreen
 import com.example.data.remote.LiveCallMode
 import com.example.data.remote.LiveCallPhase
@@ -634,6 +635,7 @@ fun DeprosApp(
             if (currentScreen != AppScreen.PRODUCT_DETAIL &&
                 currentScreen != AppScreen.CHECKOUT &&
                 currentScreen != AppScreen.PARTNER_PORTAL &&
+                currentScreen != AppScreen.STAFF_POS_TERMINAL &&
                 currentScreen != AppScreen.HELP_SUPPORT &&
                 currentScreen != AppScreen.LIVE_CALL &&
                 !isFullScreen &&
@@ -868,6 +870,7 @@ fun DeprosApp(
                     AppScreen.WISHLIST -> WishlistScreen(viewModel = viewModel)
                     AppScreen.ADMIN_CONTROL_ROOM -> AdminControlRoomScreen(viewModel = viewModel)
                     AppScreen.PARTNER_PORTAL -> PartnerPortalScreen(viewModel = viewModel)
+                    AppScreen.STAFF_POS_TERMINAL -> StaffPosWorkspaceScreen(viewModel = viewModel)
                     AppScreen.HELP_SUPPORT -> HelpSupportScreen(viewModel = viewModel)
                     AppScreen.LIVE_CALL -> LiveCallScreen(viewModel = viewModel)
                     AppScreen.CATEGORIES -> CategoriesScreen(viewModel = viewModel)

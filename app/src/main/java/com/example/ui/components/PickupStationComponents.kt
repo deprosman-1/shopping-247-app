@@ -1158,3 +1158,326 @@ fun ChangeDeliveryAndPickupStationDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CustomerLocationHierarchySelector(
+    stations: List<PickupStation>,
+    deliveryOptions: List<com.example.data.model.DeliveryOption>,
+    selectedState: String,
+    onSelectState: (String) -> Unit,
+    selectedStation: PickupStation?,
+    onSelectStation: (PickupStation?) -> Unit,
+    selectedZoneTier: String,
+    onSelectZoneTier: (String) -> Unit,
+    streetAddress: String,
+    onStreetAddressChange: (String) -> Unit,
+    selectedDeliveryConditionId: String,
+    onSelectDeliveryConditionId: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "location_hierarchy",
+    showStreetAddress: Boolean = true,
+    showDeliveryConditionDropdown: Boolean = true
+) {
+    val nairaFmt = remember {
+        NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
+    }
+    val activeStations = remember(stations) {
+        stations.filter { it.isActive }.ifEmpty { DeliveryZoneHelper.defaultPickupStations }
+    }
+    val stationsInState = remember(activeStations, selectedState) {
+        DeliveryZoneHelper.stationsForState(activeStations, selectedState)
+    }
+    val availableStationsForDropdown = remember(stationsInState, activeStations) {
+        stationsInState.ifEmpty { activeStations }
+    }
+    val resolvedStation = remember(selectedStation, stationsInState, availableStationsForDropdown) {
+        selectedStation?.takeIf { st -> stationsInState.any { it.id == st.id } }
+            ?: stationsInState.firstOrNull()
+            ?: selectedStation
+            ?: availableStationsForDropdown.firstOrNull()
+    }
+    val selectedCondition = remember(deliveryOptions, selectedDeliveryConditionId) {
+        deliveryOptions.firstOrNull { it.id == selectedDeliveryConditionId } ?: deliveryOptions.firstOrNull()
+    }
+
+    var stateExpanded by remember { mutableStateOf(false) }
+    var stationExpanded by remember { mutableStateOf(false) }
+    var zoneExpanded by remember { mutableStateOf(false) }
+    var conditionExpanded by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // 1. All 36 Nigerian States + FCT (Abuja)
+        ExposedDropdownMenuBox(
+            expanded = stateExpanded,
+            onExpandedChange = { stateExpanded = !stateExpanded }
+        ) {
+            OutlinedTextField(
+                value = "$selectedState (${DeliveryZoneHelper.regionForState(selectedState)})",
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("State / FCT (36 States + Abuja)") },
+                leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, tint = CyberCyan, modifier = Modifier.size(18.dp)) },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = stateExpanded) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_state_dropdown")
+            )
+            ExposedDropdownMenu(
+                expanded = stateExpanded,
+                onDismissRequest = { stateExpanded = false },
+                modifier = Modifier.heightIn(max = 320.dp)
+            ) {
+                DeliveryZoneHelper.allNigeriaStates.forEach { stName ->
+                    val countInSt = activeStations.count { it.state.equals(stName, ignoreCase = true) }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (countInSt > 0) "$stName ($countInSt Hub${if (countInSt > 1) "s" else ""})" else "$stName (Regional Dispatch)",
+                                fontWeight = if (stName.equals(selectedState, ignoreCase = true)) FontWeight.Black else FontWeight.Medium
+                            )
+                        },
+                        onClick = {
+                            onSelectState(stName)
+                            val matching = DeliveryZoneHelper.stationsForState(activeStations, stName)
+                            val nextStation = matching.firstOrNull() ?: activeStations.firstOrNull()
+                            onSelectStation(nextStation)
+                            if (nextStation != null && nextStation.zoneTier.isNotBlank()) {
+                                onSelectZoneTier(nextStation.zoneTier)
+                            }
+                            stateExpanded = false
+                        },
+                        modifier = Modifier.testTag("${testTagPrefix}_state_${stName.lowercase().replace(" ", "_")}")
+                    )
+                }
+            }
+        }
+
+        // 2. Dependent Nearest Pickup Station (filtered by State)
+        ExposedDropdownMenuBox(
+            expanded = stationExpanded,
+            onExpandedChange = { stationExpanded = !stationExpanded }
+        ) {
+            OutlinedTextField(
+                value = resolvedStation?.let { "${it.stationName} (${it.state})" } ?: "Select Pickup Station",
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("Nearest Pickup Station ($selectedState)") },
+                leadingIcon = { Icon(Icons.Default.Store, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(18.dp)) },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = stationExpanded) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_pickup_station_dropdown")
+            )
+            ExposedDropdownMenu(
+                expanded = stationExpanded,
+                onDismissRequest = { stationExpanded = false },
+                modifier = Modifier.heightIn(max = 340.dp)
+            ) {
+                availableStationsForDropdown.forEach { stn ->
+                    val chosen = resolvedStation?.id == stn.id
+                    DropdownMenuItem(
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "${stn.stationName} • ${stn.zoneTier}",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (chosen) FontWeight.Black else FontWeight.Bold,
+                                    color = if (chosen) SuccessGreen else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${stn.address} (${stn.state})",
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${stn.workingDaysHours} • ${stn.publicHolidayStatus}",
+                                    fontSize = 10.sp,
+                                    color = CyberCyan
+                                )
+                            }
+                        },
+                        onClick = {
+                            onSelectStation(stn)
+                            if (stn.zoneTier.isNotBlank()) {
+                                onSelectZoneTier(stn.zoneTier)
+                            }
+                            stationExpanded = false
+                        },
+                        modifier = Modifier.testTag("${testTagPrefix}_station_${stn.id}")
+                    )
+                }
+            }
+        }
+
+        if (resolvedStation != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = SuccessGreen.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_station_details_card")
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "${resolvedStation.stationName} (${resolvedStation.state}) • ${resolvedStation.zoneTier}",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = SuccessGreen
+                    )
+                    Text(
+                        text = resolvedStation.address,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Schedule, contentDescription = null, tint = CyberCyan, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "${resolvedStation.workingDaysHours} | Holiday: ${resolvedStation.publicHolidayStatus}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CyberCyan
+                        )
+                    }
+                    if (stationsInState.isEmpty()) {
+                        Text(
+                            text = "Note: No intra-state hub yet in $selectedState — dispatches route via ${resolvedStation.stationName}.",
+                            fontSize = 10.sp,
+                            color = AccentGold
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Dependent Delivery Zone / Area Tier
+        ExposedDropdownMenuBox(
+            expanded = zoneExpanded,
+            onExpandedChange = { zoneExpanded = !zoneExpanded }
+        ) {
+            OutlinedTextField(
+                value = selectedZoneTier.ifBlank { DeliveryZoneHelper.areaTiers.first() },
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("Delivery Zone / Area Tier") },
+                leadingIcon = { Icon(Icons.Default.LocalShipping, contentDescription = null, tint = AccentGold, modifier = Modifier.size(18.dp)) },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = zoneExpanded) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_zone_tier_dropdown")
+            )
+            ExposedDropdownMenu(
+                expanded = zoneExpanded,
+                onDismissRequest = { zoneExpanded = false }
+            ) {
+                DeliveryZoneHelper.areaTiers.forEach { tier ->
+                    DropdownMenuItem(
+                        text = { Text(tier, fontWeight = if (tier == selectedZoneTier) FontWeight.Black else FontWeight.Medium) },
+                        onClick = {
+                            onSelectZoneTier(tier)
+                            zoneExpanded = false
+                        }
+                    )
+                }
+            }
+        }
+
+        // 4. Residential / Street Address
+        if (showStreetAddress) {
+            OutlinedTextField(
+                value = streetAddress,
+                onValueChange = onStreetAddressChange,
+                label = { Text("Full Residential / Street Address") },
+                placeholder = { Text("House/Plot number, Street, Bus stop / Landmark") },
+                leadingIcon = { Icon(Icons.Default.Home, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                minLines = 2,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_street_address_input")
+            )
+        }
+
+        // 5. Delivery Condition / Method Dropdown
+        if (showDeliveryConditionDropdown && deliveryOptions.isNotEmpty()) {
+            ExposedDropdownMenuBox(
+                expanded = conditionExpanded,
+                onExpandedChange = { conditionExpanded = !conditionExpanded }
+            ) {
+                OutlinedTextField(
+                    value = selectedCondition?.let { "${it.title} (${nairaFmt.format(it.price)})" } ?: "",
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Preferred Delivery Condition / Method") },
+                    leadingIcon = { Icon(Icons.Default.Verified, contentDescription = null, tint = PaystackTeal, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = conditionExpanded) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                        .fillMaxWidth()
+                        .testTag("${testTagPrefix}_delivery_condition_dropdown")
+                )
+                ExposedDropdownMenu(
+                    expanded = conditionExpanded,
+                    onDismissRequest = { conditionExpanded = false }
+                ) {
+                    deliveryOptions.forEach { opt ->
+                        val active = opt.id == selectedCondition?.id
+                        DropdownMenuItem(
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "${opt.title} — ${nairaFmt.format(opt.price)}",
+                                        fontSize = 12.sp,
+                                        fontWeight = if (active) FontWeight.Black else FontWeight.Bold,
+                                        color = if (active) PaystackTeal else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (opt.rules.isNotBlank()) {
+                                        Text(
+                                            text = opt.rules,
+                                            fontSize = 10.sp,
+                                            color = AccentGold
+                                        )
+                                    }
+                                }
+                            },
+                            onClick = {
+                                onSelectDeliveryConditionId(opt.id)
+                                conditionExpanded = false
+                            },
+                            modifier = Modifier.testTag("${testTagPrefix}_cond_${opt.id}")
+                        )
+                    }
+                }
+            }
+            if (selectedCondition != null && selectedCondition.rules.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = AccentGold.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "${selectedCondition.title}: ${selectedCondition.rules}",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AccentGold,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+

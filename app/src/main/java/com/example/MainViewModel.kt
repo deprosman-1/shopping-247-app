@@ -97,6 +97,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import com.example.data.model.CartReservationLock
+import com.example.data.model.CustomerEscrowSummaryRow
+import com.example.data.model.CustomerEscrowTxSummary
+import com.example.data.model.DailySalesAggregateReport
+import com.example.data.model.DailySalesCustomerAggregate
+import java.text.SimpleDateFormat
+import java.util.Date
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -119,9 +126,17 @@ enum class AppScreen {
     WISHLIST,
     ADMIN_CONTROL_ROOM,
     PARTNER_PORTAL,
+    STAFF_POS_TERMINAL,
     HELP_SUPPORT,
     LIVE_CALL,
     CATEGORIES
+}
+
+enum class ActiveWorkspace(val label: String) {
+    CUSTOMER("Customer Store"),
+    PARTNER("Partner Portal"),
+    STAFF_POS("Staff / Rider POS"),
+    ADMIN("Admin Control Room")
 }
 
 enum class CustomerAccountDestination {
@@ -412,6 +427,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Current Screen Navigation
     private val _currentScreen = MutableStateFlow(AppScreen.HOME)
     val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
+
+    private val _activeWorkspace = MutableStateFlow(ActiveWorkspace.CUSTOMER)
+    val activeWorkspace: StateFlow<ActiveWorkspace> = _activeWorkspace.asStateFlow()
+
+    private fun resolveWorkspaceForScreen(screen: AppScreen): ActiveWorkspace = when (screen) {
+        AppScreen.ADMIN_CONTROL_ROOM -> ActiveWorkspace.ADMIN
+        AppScreen.PARTNER_PORTAL -> ActiveWorkspace.PARTNER
+        AppScreen.STAFF_POS_TERMINAL -> ActiveWorkspace.STAFF_POS
+        else -> ActiveWorkspace.CUSTOMER
+    }
+
+    fun switchWorkspace(workspace: ActiveWorkspace) {
+        _activeWorkspace.value = workspace
+        when (workspace) {
+            ActiveWorkspace.CUSTOMER -> navigateToHome()
+            ActiveWorkspace.PARTNER -> navigateTo(AppScreen.PARTNER_PORTAL)
+            ActiveWorkspace.STAFF_POS -> navigateTo(AppScreen.STAFF_POS_TERMINAL)
+            ActiveWorkspace.ADMIN -> openAdminControlRoom(_adminSelectedTab.value)
+        }
+    }
 
     // Screen back stack
     private val screenStack = mutableListOf<AppScreen>()
@@ -2252,17 +2287,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ids.first().size
     }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
-    private fun defaultDeliveryOptions(): List<DeliveryOption> = listOf(
-        DeliveryOption("opt_a", "Free local pickup / Zone A Express Delivery", 0.0),
-        DeliveryOption("opt_b", "Standard Shoppapp City Delivery", 1500.0),
-        DeliveryOption("opt_c", "Inter-State Regional Delivery", 2500.0),
-        DeliveryOption("opt_d", "Nationwide Express Doorstep Delivery", 5000.0),
-        DeliveryOption("opt_e", "VIP Special Gift Package Local Delivery", 5000.0),
-        DeliveryOption("opt_f", "VIP Special Gift Package Nationwide Delivery", 8000.0)
-    )
+    private fun defaultDeliveryOptions(): List<DeliveryOption> {
+        val vipPrice = adminPrefs.getFloat("store_vip_package_price", 5000.0f).toDouble().coerceAtLeast(0.0)
+        val vipRules = adminPrefs.getString(
+            "store_vip_package_rules",
+            "Curated luxury gift wrapping, fragile-care handling & priority concierge delivery for special locations."
+        ).orEmpty()
+        return listOf(
+            DeliveryOption(
+                id = "cond_pickup",
+                title = "Pickup Station Delivery",
+                price = 1500.0,
+                description = "Collect at your selected Nigerian State pickup hub (no home courier surcharge).",
+                rules = "Valid ID & 4-digit Pickup OTP required at station."
+            ),
+            DeliveryOption(
+                id = "cond_doorstep",
+                title = "Standard Doorstep Delivery",
+                price = 3000.0,
+                description = "1–3 business days doorstep dispatch within your selected Zone Tier.",
+                rules = "Rider verifies 4-digit Customer Delivery OTP upon handover."
+            ),
+            DeliveryOption(
+                id = "cond_express",
+                title = "Express Same-Day Delivery",
+                price = 5000.0,
+                description = "Priority same-day courier dispatch for urgent orders placed before 2:00 PM.",
+                rules = "Subject to active Zone A/B dispatch slot availability."
+            ),
+            DeliveryOption(
+                id = "cond_vip",
+                title = "VIP Special Package (Gifts & Souvenirs for Special Locations)",
+                price = vipPrice,
+                description = "Admin-configured bespoke gift/souvenir concierge packaging & special venue delivery.",
+                rules = vipRules
+            )
+        )
+    }
 
     private fun loadPersistedDeliveryOptions(): List<DeliveryOption> {
-        val raw = adminPrefs.getString("delivery_options_json", null) ?: return defaultDeliveryOptions()
+        val defaults = defaultDeliveryOptions()
+        val raw = adminPrefs.getString("delivery_options_json", null) ?: return defaults
         return try {
             val arr = JSONArray(raw)
             val parsed = (0 until arr.length()).mapNotNull { idx ->
@@ -2270,15 +2335,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val id = obj.optString("id", "").trim()
                 val title = obj.optString("title", "").trim()
                 if (id.isBlank() || title.isBlank()) return@mapNotNull null
+                val defMatch = defaults.find { it.id == id }
                 DeliveryOption(
                     id = id,
                     title = title,
-                    price = obj.optDouble("price", 0.0).coerceAtLeast(0.0)
+                    price = obj.optDouble("price", 0.0).coerceAtLeast(0.0),
+                    description = obj.optString("description", defMatch?.description.orEmpty()),
+                    rules = obj.optString("rules", defMatch?.rules.orEmpty())
                 )
             }
-            parsed.ifEmpty { defaultDeliveryOptions() }
+            if (parsed.none { it.id == "cond_pickup" }) {
+                persistDeliveryOptions(defaults)
+                defaults
+            } else {
+                defaults.map { def -> parsed.find { it.id == def.id } ?: def }
+            }
         } catch (_: Exception) {
-            defaultDeliveryOptions()
+            defaults
         }
     }
 
@@ -2289,22 +2362,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("id", opt.id)
                 put("title", opt.title)
                 put("price", opt.price)
+                put("description", opt.description)
+                put("rules", opt.rules)
             })
         }
         adminPrefs.edit().putString("delivery_options_json", arr.toString()).apply()
     }
 
-    // Delivery Options (Editable by Admin)
+    // Delivery Options / Conditions (4 Nigerian Delivery Conditions + Admin-Configurable VIP)
     private val _deliveryOptions = MutableStateFlow(loadPersistedDeliveryOptions())
     val deliveryOptions: StateFlow<List<DeliveryOption>> = _deliveryOptions.asStateFlow()
 
-    fun updateDeliveryOption(id: String, newTitle: String, newPrice: Double) {
+    private val _selectedDeliveryConditionId = MutableStateFlow(
+        adminPrefs.getString("selected_delivery_condition_id", "cond_pickup") ?: "cond_pickup"
+    )
+    val selectedDeliveryConditionId: StateFlow<String> = _selectedDeliveryConditionId.asStateFlow()
+
+    fun selectDeliveryCondition(conditionId: String) {
+        val match = _deliveryOptions.value.firstOrNull { it.id == conditionId } ?: _deliveryOptions.value.first()
+        _selectedDeliveryConditionId.value = match.id
+        adminPrefs.edit().putString("selected_delivery_condition_id", match.id).apply()
+        val correspondingZone = if (match.id == "cond_pickup") {
+            DeliveryZoneHelper.zones.first()
+        } else {
+            DeliveryZoneHelper.findZoneForStation(selectedPickupStation.value)
+        }
+        selectDeliveryZone(correspondingZone)
+    }
+
+    fun updateDeliveryOption(id: String, newTitle: String, newPrice: Double, newRules: String? = null) {
         val safePrice = newPrice.coerceAtLeast(0.0)
+        val cleanRules = newRules?.trim()
         val updated = _deliveryOptions.value.map { opt ->
-            if (opt.id == id) opt.copy(title = newTitle.trim().ifBlank { opt.title }, price = safePrice) else opt
+            if (opt.id == id) {
+                opt.copy(
+                    title = newTitle.trim().ifBlank { opt.title },
+                    price = safePrice,
+                    rules = cleanRules ?: opt.rules
+                )
+            } else opt
         }
         _deliveryOptions.value = updated
         persistDeliveryOptions(updated)
+        if (id == "cond_vip") {
+            adminPrefs.edit().putFloat("store_vip_package_price", safePrice.toFloat()).apply()
+            if (cleanRules != null) {
+                adminPrefs.edit().putString("store_vip_package_rules", cleanRules).apply()
+            }
+            updateStoreProfile(
+                _storeProfile.value.copy(
+                    vipPackagePriceNaira = safePrice,
+                    vipPackageRules = cleanRules ?: _storeProfile.value.vipPackageRules
+                ),
+                syncToCloud = true
+            )
+        }
+    }
+
+    fun updateVipPackageConfig(priceNaira: Double, rules: String) {
+        val cleanPrice = priceNaira.coerceAtLeast(0.0)
+        val cleanRules = rules.trim().ifBlank {
+            "Admin-configurable VIP gift/souvenir wrapping, ribbon, and direct curated delivery to special locations."
+        }
+        adminPrefs.edit()
+            .putFloat("store_vip_package_price", cleanPrice.toFloat())
+            .putString("store_vip_package_rules", cleanRules)
+            .apply()
+        val updatedOpts = _deliveryOptions.value.map { opt ->
+            if (opt.id == "cond_vip") opt.copy(price = cleanPrice, rules = cleanRules) else opt
+        }
+        _deliveryOptions.value = updatedOpts
+        persistDeliveryOptions(updatedOpts)
+        updateStoreProfile(
+            _storeProfile.value.copy(
+                vipPackagePriceNaira = cleanPrice,
+                vipPackageRules = cleanRules
+            ),
+            syncToCloud = true
+        )
     }
 
     // Admin Editable & Activatable Flat Shipping Fee
@@ -2939,6 +3074,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ?.ifBlank { "Mastercard, Verve, Visa" } ?: "Mastercard, Verve, Visa",
             paystackPreferredChannels = adminPrefs.getString("store_paystack_preferred_channels", "card,bank,bank_transfer,ussd,qr,payattitude")
                 ?.ifBlank { "card,bank,bank_transfer,ussd,qr,payattitude" } ?: "card,bank,bank_transfer,ussd,qr,payattitude",
+            vipPackagePriceNaira = adminPrefs.getFloat("store_vip_package_price", 5000.0f).toDouble().coerceAtLeast(0.0),
+            vipPackageRules = adminPrefs.getString(
+                "store_vip_package_rules",
+                "Admin-configurable VIP gift/souvenir wrapping, ribbon, and direct curated delivery to special locations."
+            )?.ifBlank { "Admin-configurable VIP gift/souvenir wrapping, ribbon, and direct curated delivery to special locations." }
+                ?: "Admin-configurable VIP gift/souvenir wrapping, ribbon, and direct curated delivery to special locations.",
             updatedAt = adminPrefs.getLong("store_profile_updated_at", 0L)
         )
     )
@@ -2961,12 +3102,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putString("store_whatsapp", clean.whatsappNumber)
             .putString("store_email", clean.supportEmail)
             .putString("store_address", clean.storeAddress)
-            .putString("store_opay_number", clean.opayAccountNumber)
-            .putString("store_opay_name", clean.opayAccountName)
-            .putString("store_moniepoint_number", clean.moniepointAccountNumber)
-            .putString("store_moniepoint_name", clean.moniepointAccountName)
-            .putString("store_palmpay_number", clean.palmpayAccountNumber)
-            .putString("store_palmpay_name", clean.palmpayAccountName)
+            .remove("store_opay_number")
+            .remove("store_opay_name")
+            .remove("store_moniepoint_number")
+            .remove("store_moniepoint_name")
+            .remove("store_palmpay_number")
+            .remove("store_palmpay_name")
             .putString("store_pos_terminal_id", clean.posTerminalId)
             .putString("store_pos_terminal_name", clean.posTerminalName)
             .putString("store_extra_bank_name", clean.extraBankName)
@@ -2984,6 +3125,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putBoolean("store_paystack_card_enabled", clean.paystackCardPaymentEnabled)
             .putString("store_paystack_accepted_card_brands", clean.paystackAcceptedCardBrands)
             .putString("store_paystack_preferred_channels", clean.paystackPreferredChannels)
+            .putFloat("store_vip_package_price", clean.vipPackagePriceNaira.toFloat())
+            .putString("store_vip_package_rules", clean.vipPackageRules)
             .putLong("store_profile_updated_at", clean.updatedAt)
             .remove("store_paystack_public_key")
         if (pendingPush != null) {
@@ -2991,6 +3134,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         editor.apply()
         _storeProfile.value = clean
+        val updatedOpts = _deliveryOptions.value.map { opt ->
+            if (opt.id == "cond_vip") opt.copy(price = clean.vipPackagePriceNaira.coerceAtLeast(0.0)) else opt
+        }
+        if (updatedOpts != _deliveryOptions.value) {
+            _deliveryOptions.value = updatedOpts
+            persistDeliveryOptions(updatedOpts)
+        }
         _latestVersionName.value = clean.latestAppVersionName
         _releaseNotes.value = clean.updateReleaseNotes
         _updateDownloadUrl.value = clean.apkDownloadUrl
@@ -3021,12 +3171,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             whatsappNumber = config.whatsappNumber.trim(),
             supportEmail = config.supportEmail.trim(),
             storeAddress = config.storeAddress.trim(),
-            opayAccountNumber = config.opayAccountNumber.trim(),
-            opayAccountName = config.opayAccountName.trim().let { if (it.isBlank() || it.equals("ODIYA", ignoreCase = true)) "Shoppapp" else it },
-            moniepointAccountNumber = config.moniepointAccountNumber.trim(),
-            moniepointAccountName = config.moniepointAccountName.trim().ifBlank { "Shoppapp" },
-            palmpayAccountNumber = config.palmpayAccountNumber.trim(),
-            palmpayAccountName = config.palmpayAccountName.trim().ifBlank { "Shoppapp" },
+            opayAccountNumber = "",
+            opayAccountName = "Shoppapp",
+            moniepointAccountNumber = "",
+            moniepointAccountName = "Shoppapp",
+            palmpayAccountNumber = "",
+            palmpayAccountName = "Shoppapp",
             posTerminalId = config.posTerminalId.trim(),
             posTerminalName = config.posTerminalName.trim(),
             extraBankName = config.extraBankName.trim(),
@@ -3043,6 +3193,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             paystackCardPaymentEnabled = config.paystackCardPaymentEnabled,
             paystackAcceptedCardBrands = config.paystackAcceptedCardBrands.trim().ifBlank { "Mastercard, Verve, Visa" },
             paystackPreferredChannels = config.paystackPreferredChannels.trim().ifBlank { "card,bank,bank_transfer,ussd,qr,payattitude" },
+            vipPackagePriceNaira = config.vipPackagePriceNaira.coerceAtLeast(0.0),
+            vipPackageRules = config.vipPackageRules.trim().ifBlank {
+                "Admin-configurable VIP gift/souvenir wrapping, ribbon, and direct curated delivery to special locations."
+            },
             updatedAt = effectiveUpdatedAt
         )
         persistStoreProfileLocally(clean, pendingPush = if (syncToCloud) true else null)
@@ -3067,14 +3221,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val clean = synced.copy(
                     storeName = synced.storeName.trim().let { if (it.isBlank() || it.equals("ODIYA", ignoreCase = true)) "Shoppapp" else it },
                     tagline = synced.tagline.trim().ifBlank { "Shopping with ease and comfort" },
-                    opayAccountName = synced.opayAccountName.trim().let { if (it.isBlank() || it.equals("ODIYA", ignoreCase = true)) "Shoppapp" else it },
-                    moniepointAccountName = synced.moniepointAccountName.trim().ifBlank { "Shoppapp" },
-                    palmpayAccountName = synced.palmpayAccountName.trim().ifBlank { "Shoppapp" },
+                    opayAccountNumber = "",
+                    opayAccountName = "Shoppapp",
+                    moniepointAccountNumber = "",
+                    moniepointAccountName = "Shoppapp",
+                    palmpayAccountNumber = "",
+                    palmpayAccountName = "Shoppapp",
                     paystackCallbackUrl = com.example.data.remote.PaystackGatewayService.sanitizeAndroidCallbackUrl(
                         synced.paystackCallbackUrl
                     ),
                     paystackAcceptedCardBrands = synced.paystackAcceptedCardBrands.trim().ifBlank { "Mastercard, Verve, Visa" },
-                    paystackPreferredChannels = synced.paystackPreferredChannels.trim().ifBlank { "card,bank,bank_transfer,ussd,qr,payattitude" }
+                    paystackPreferredChannels = synced.paystackPreferredChannels.trim().ifBlank { "card,bank,bank_transfer,ussd,qr,payattitude" },
+                    vipPackagePriceNaira = synced.vipPackagePriceNaira.coerceAtLeast(0.0)
                 )
                 persistStoreProfileLocally(clean, pendingPush = false)
                 if (!preferLocal) {
@@ -3973,6 +4131,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (isOnline.value) {
             refreshUsdToNgnRate()
         }
+        viewModelScope.launch {
+            while (isActive) {
+                delay(30_000L)
+                sweepExpiredCartLocks()
+            }
+        }
 
         // Monitor restocked items for any customer Back-in-Stock Watch alerts
         viewModelScope.launch {
@@ -4453,6 +4617,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 screenStack.add(_currentScreen.value)
             }
             _currentScreen.value = screen
+            _activeWorkspace.value = resolveWorkspaceForScreen(screen)
             if (screen != AppScreen.ADMIN_CONTROL_ROOM && !(screen == AppScreen.AUTH && _currentCustomer.value == null)) {
                 reportCustomerOnlineHeartbeat(screenName = screen.name)
             }
@@ -4483,6 +4648,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _isFullScreen.value = false
             }
             _currentScreen.value = dest
+            _activeWorkspace.value = resolveWorkspaceForScreen(dest)
             if (dest != AppScreen.ADMIN_CONTROL_ROOM) {
                 reportCustomerOnlineHeartbeat(screenName = dest.name)
             }
@@ -4491,6 +4657,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_currentScreen.value != AppScreen.HOME) {
             _isFullScreen.value = false
             _currentScreen.value = AppScreen.HOME
+            _activeWorkspace.value = ActiveWorkspace.CUSTOMER
             reportCustomerOnlineHeartbeat(screenName = AppScreen.HOME.name)
             return true
         }
@@ -4507,6 +4674,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         screenStack.clear()
         _isFullScreen.value = false
         _currentScreen.value = AppScreen.HOME
+        _activeWorkspace.value = ActiveWorkspace.CUSTOMER
         reportCustomerOnlineHeartbeat(screenName = AppScreen.HOME.name)
     }
 
@@ -4597,12 +4765,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             com.example.util.ProductImageHelper.preloadSingleProductGallery(getApplication(), resolvedProduct)
         }
-        viewModelScope.launch {
-            delay(180L)
-            val updatedRecent = (listOf(resolvedProduct.id) + _recentlyViewedProductIds.value.filterNot { it == resolvedProduct.id }).take(12)
-            _recentlyViewedProductIds.value = updatedRecent
-            adminPrefs.edit().putString("recently_viewed_product_ids", updatedRecent.joinToString(",")).apply()
-        }
+        val updatedRecent = (listOf(resolvedProduct.id) + _recentlyViewedProductIds.value.filterNot { it == resolvedProduct.id }).take(12)
+        _recentlyViewedProductIds.value = updatedRecent
+        adminPrefs.edit().putString("recently_viewed_product_ids", updatedRecent.joinToString(",")).apply()
     }
 
     fun updateSelectedProduct(product: Product) {
@@ -4621,7 +4786,224 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _detailColor.value = color
     }
 
-    // Cart Operations with Strict Stock Enforcement
+    // =========================================================================
+    // ATOMIC 15-MINUTE CART RESERVATION LOCKS (CONCURRENCY GUARD & GUEST TRANSFER)
+    // =========================================================================
+    private val CART_RESERVATION_TTL_MS = 15L * 60L * 1000L
+    private val cartLockMutex = kotlinx.coroutines.sync.Mutex()
+    private val _guestSessionId = MutableStateFlow(resolveGuestStableId())
+    val guestSessionId: StateFlow<String> = _guestSessionId.asStateFlow()
+
+    private fun loadPersistedCartLocks(): List<CartReservationLock> {
+        val raw = adminPrefs.getString("cart_reservation_locks_json", null) ?: return emptyList()
+        val now = System.currentTimeMillis()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val exp = o.optLong("reservationExpiresAtMs", o.optLong("expiresAtMs", 0L))
+                if (exp <= now) return@mapNotNull null
+                val prodId = o.optString("productId", "")
+                val holder = o.optString("reservedBySessionOrUser", o.optString("holderId", ""))
+                val varKey = o.optString("variantKey", "default").ifBlank { "default" }
+                if (prodId.isBlank() || holder.isBlank()) return@mapNotNull null
+                CartReservationLock(
+                    lockId = o.optString("lockId", "LOCK-${prodId}-${holder.takeLast(6)}"),
+                    productId = prodId,
+                    variantKey = varKey,
+                    quantity = o.optInt("quantity", 1).coerceAtLeast(1),
+                    reservedBySessionOrUser = holder,
+                    reservationExpiresAtMs = exp,
+                    updatedAtMs = o.optLong("updatedAtMs", o.optLong("reservedAtMs", now))
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun persistCartLocks(list: List<CartReservationLock>) {
+        val arr = JSONArray()
+        list.forEach { lock ->
+            arr.put(JSONObject().apply {
+                put("lockId", lock.lockId)
+                put("productId", lock.productId)
+                put("variantKey", lock.variantKey)
+                put("quantity", lock.quantity)
+                put("reservedBySessionOrUser", lock.reservedBySessionOrUser)
+                put("reservationExpiresAtMs", lock.reservationExpiresAtMs)
+                put("updatedAtMs", lock.updatedAtMs)
+            })
+        }
+        adminPrefs.edit().putString("cart_reservation_locks_json", arr.toString()).apply()
+    }
+
+    private val _cartLocks = MutableStateFlow(loadPersistedCartLocks())
+    val cartLocks: StateFlow<List<CartReservationLock>> = _cartLocks.asStateFlow()
+
+    fun currentCartHolderId(): String =
+        _currentCustomer.value?.id?.takeIf { it.isNotBlank() } ?: _guestSessionId.value
+
+    @Synchronized
+    fun sweepExpiredCartLocks(nowMs: Long = System.currentTimeMillis()): Int {
+        val current = _cartLocks.value
+        val active = current.filter { it.reservationExpiresAtMs > nowMs }
+        val removed = current.size - active.size
+        if (removed > 0) {
+            _cartLocks.value = active
+            persistCartLocks(active)
+        }
+        return removed
+    }
+
+    fun reservedByOtherSessionQuantity(
+        productId: String,
+        nowMs: Long = System.currentTimeMillis(),
+        myHolderId: String = currentCartHolderId()
+    ): Int {
+        return _cartLocks.value
+            .filter { it.productId == productId && it.reservationExpiresAtMs > nowMs && it.reservedBySessionOrUser != myHolderId }
+            .sumOf { it.quantity }
+    }
+
+    fun availableStockForCurrentSession(
+        product: Product,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        val reservedOther = reservedByOtherSessionQuantity(product.id, nowMs)
+        return (product.stockQuantity - reservedOther).coerceAtLeast(0)
+    }
+
+    fun isReservedInAnotherCart(
+        product: Product,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val reservedOther = reservedByOtherSessionQuantity(product.id, nowMs)
+        return reservedOther > 0 && (product.stockQuantity - reservedOther) <= 0
+    }
+
+    fun currentSessionLockExpiresAt(
+        productId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long {
+        val myHolder = currentCartHolderId()
+        return _cartLocks.value
+            .filter { it.productId == productId && it.reservedBySessionOrUser == myHolder && it.reservationExpiresAtMs > nowMs }
+            .maxOfOrNull { it.reservationExpiresAtMs } ?: 0L
+    }
+
+    @Synchronized
+    fun applyExternalCartReservationLock(
+        productId: String,
+        otherHolderId: String,
+        quantity: Int,
+        ttlMs: Long = CART_RESERVATION_TTL_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (productId.isBlank() || otherHolderId.isBlank() || quantity <= 0) return
+        val next = _cartLocks.value
+            .filter { it.reservationExpiresAtMs > nowMs && !(it.productId == productId && it.reservedBySessionOrUser == otherHolderId) } +
+            CartReservationLock(
+                lockId = "LOCK-${productId}-${otherHolderId.takeLast(6)}",
+                productId = productId,
+                variantKey = "default",
+                quantity = quantity,
+                reservedBySessionOrUser = otherHolderId,
+                reservationExpiresAtMs = nowMs + ttlMs.coerceAtLeast(1_000L),
+                updatedAtMs = nowMs
+            )
+        _cartLocks.value = next
+        persistCartLocks(next)
+    }
+
+    @Synchronized
+    private fun upsertLocalSessionCartLock(
+        productId: String,
+        newSessionTotalQty: Int,
+        nowMs: Long = System.currentTimeMillis(),
+        variantKey: String = "default"
+    ) {
+        val holder = currentCartHolderId()
+        val active = _cartLocks.value.filter { it.reservationExpiresAtMs > nowMs }
+        val withoutMine = active.filterNot { it.productId == productId && it.reservedBySessionOrUser == holder }
+        val next = if (newSessionTotalQty > 0) {
+            withoutMine + CartReservationLock(
+                lockId = "LOCK-${productId}-${holder.takeLast(6)}",
+                productId = productId,
+                variantKey = variantKey,
+                quantity = newSessionTotalQty,
+                reservedBySessionOrUser = holder,
+                reservationExpiresAtMs = nowMs + CART_RESERVATION_TTL_MS,
+                updatedAtMs = nowMs
+            )
+        } else {
+            withoutMine
+        }
+        _cartLocks.value = next
+        persistCartLocks(next)
+    }
+
+    @Synchronized
+    fun releaseAllCartLocksForCurrentSession() {
+        val holder = currentCartHolderId()
+        val now = System.currentTimeMillis()
+        val releasedMine = _cartLocks.value.filter { it.reservedBySessionOrUser == holder }
+        val next = _cartLocks.value.filter { it.reservationExpiresAtMs > now && it.reservedBySessionOrUser != holder }
+        _cartLocks.value = next
+        persistCartLocks(next)
+        if (releasedMine.isNotEmpty() && !repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+            viewModelScope.launch {
+                releasedMine.forEach { lock ->
+                    repository.supabaseSync.releaseCartReservationRpc(
+                        productId = lock.productId,
+                        variantKey = lock.variantKey,
+                        sessionOrUser = holder
+                    )
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    fun transferGuestCartLocksToCustomer(customerId: String) {
+        val cleanCustomerId = customerId.trim()
+        val guestId = _guestSessionId.value
+        if (cleanCustomerId.isBlank() || guestId.isBlank() || cleanCustomerId == guestId) return
+        val now = System.currentTimeMillis()
+        val active = _cartLocks.value.filter { it.reservationExpiresAtMs > now }
+        var transferred = false
+        val mergedByProduct = mutableMapOf<String, CartReservationLock>()
+        active.forEach { lock ->
+            if (lock.reservedBySessionOrUser == guestId || lock.reservedBySessionOrUser == cleanCustomerId) {
+                if (lock.reservedBySessionOrUser == guestId) transferred = true
+                val existing = mergedByProduct[lock.productId]
+                val nextQty = (existing?.quantity ?: 0) + lock.quantity
+                mergedByProduct[lock.productId] = CartReservationLock(
+                    lockId = "LOCK-${lock.productId}-${cleanCustomerId.takeLast(6)}",
+                    productId = lock.productId,
+                    variantKey = lock.variantKey,
+                    quantity = nextQty,
+                    reservedBySessionOrUser = cleanCustomerId,
+                    reservationExpiresAtMs = maxOf(existing?.reservationExpiresAtMs ?: lock.reservationExpiresAtMs, now + CART_RESERVATION_TTL_MS),
+                    updatedAtMs = now
+                )
+            }
+        }
+        if (transferred) {
+            val others = active.filterNot { it.reservedBySessionOrUser == guestId || it.reservedBySessionOrUser == cleanCustomerId }
+            val nextLocks = others + mergedByProduct.values
+            _cartLocks.value = nextLocks
+            persistCartLocks(nextLocks)
+            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                viewModelScope.launch {
+                    repository.supabaseSync.transferGuestCartLocksToUserRpc(guestId, cleanCustomerId)
+                }
+            }
+        }
+    }
+
+    // Cart Operations with Strict Stock & Synchronized 15-Minute Reservation Lock
+    @Synchronized
     fun addToCart(
         product: Product,
         brand: String = product.availableBrands.firstOrNull() ?: product.brand,
@@ -4641,11 +5023,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val nowMs = System.currentTimeMillis()
+        sweepExpiredCartLocks(nowMs)
+        val holderId = currentCartHolderId()
+        val reservedOther = reservedByOtherSessionQuantity(product.id, nowMs, holderId)
         val currentList = _cartItems.value.toMutableList()
         val alreadyInCartForProduct = currentList.filter { it.product.id == product.id }.sumOf { it.quantity }
-        val remainingStock = (product.stockQuantity - alreadyInCartForProduct).coerceAtLeast(0)
+        val remainingStock = (product.stockQuantity - reservedOther - alreadyInCartForProduct).coerceAtLeast(0)
         if (remainingStock <= 0) {
-            onFeedback?.invoke(false, "Maximum available stock (${product.stockQuantity}) already in your cart.")
+            val msg = if (reservedOther > 0) {
+                "Currently Reserved in Another Cart — '${product.title}' is held temporarily in another shopper's cart."
+            } else {
+                "Maximum available stock (${product.stockQuantity}) already in your cart."
+            }
+            onFeedback?.invoke(false, msg)
             return
         }
 
@@ -4677,6 +5068,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        val nextSessionProdQty = alreadyInCartForProduct + allowedQuantity
+        upsertLocalSessionCartLock(product.id, nextSessionProdQty, nowMs)
         _cartItems.value = currentList
         persistCartItems(currentList)
         // Clear any prior completed order receipt / verified Paystack state so placing a new order works immediately without restarting the app
@@ -4691,22 +5084,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState()
             _checkoutSessionNonce.value = _checkoutSessionNonce.value + 1L
         }
+        if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+            viewModelScope.launch {
+                cartLockMutex.withLock {
+                    val variantKey = "$brand|$size|${color.name}"
+                    val rpcRes = repository.supabaseSync.reserveCartItemAtomicRpc(
+                        productId = product.id,
+                        variantKey = variantKey,
+                        quantity = nextSessionProdQty,
+                        sessionOrUser = holderId,
+                        ttlMinutes = 15
+                    )
+                    rpcRes.onFailure { err ->
+                        val msgErr = err.message.orEmpty()
+                        if (msgErr.contains("RESERVED_BY_OTHER", ignoreCase = true) ||
+                            msgErr.contains("INSUFFICIENT_STOCK", ignoreCase = true)
+                        ) {
+                            applyExternalCartReservationLock(
+                                productId = product.id,
+                                otherHolderId = "remote_active_cart",
+                                quantity = product.stockQuantity,
+                                ttlMs = CART_RESERVATION_TTL_MS
+                            )
+                            val rollback = _cartItems.value.filterNot { it.product.id == product.id }
+                            _cartItems.value = rollback
+                            persistCartItems(rollback)
+                        }
+                    }
+                }
+            }
+        }
         val msg = if (allowedQuantity < quantity) {
-            "Added $allowedQuantity unit(s) (capped at ${product.stockQuantity} in stock)."
+            "Reserved $allowedQuantity unit(s) for 15 min (capped at ${remainingStock} available)."
         } else {
-            "'${product.title}' added to cart!"
+            "'${product.title}' reserved in your cart for 15 mins!"
         }
         onFeedback?.invoke(true, msg)
     }
 
+    @Synchronized
     fun updateCartQuantity(cartItemId: String, delta: Int) {
+        val nowMs = System.currentTimeMillis()
+        sweepExpiredCartLocks(nowMs)
         val currentList = _cartItems.value.toMutableList()
         val index = currentList.indexOfFirst { it.cartItemId == cartItemId }
         if (index >= 0) {
             val item = currentList[index]
             if (delta > 0) {
                 val totalForProd = currentList.filter { it.product.id == item.product.id }.sumOf { it.quantity }
-                val allowedExtra = (item.product.stockQuantity - totalForProd).coerceAtLeast(0)
+                val reservedOther = reservedByOtherSessionQuantity(item.product.id, nowMs)
+                val allowedExtra = (item.product.stockQuantity - reservedOther - totalForProd).coerceAtLeast(0)
                 val safeDelta = delta.coerceAtMost(allowedExtra)
                 if (safeDelta <= 0) return
                 currentList[index] = item.copy(quantity = item.quantity + safeDelta)
@@ -4718,6 +5145,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentList[index] = item.copy(quantity = newQty)
                 }
             }
+            val nextQtyForProd = currentList.filter { it.product.id == item.product.id }.sumOf { it.quantity }
+            upsertLocalSessionCartLock(item.product.id, nextQtyForProd, nowMs)
             _cartItems.value = currentList
             persistCartItems(currentList)
         }
@@ -4736,7 +5165,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val unitPrice = itemToBoost.unitPrice
         if (unitPrice <= 0) return
         val totalForProd = currentList.filter { it.product.id == itemToBoost.product.id }.sumOf { it.quantity }
-        val maxExtra = (itemToBoost.product.stockQuantity - totalForProd).coerceAtLeast(0)
+        val reservedOther = reservedByOtherSessionQuantity(itemToBoost.product.id)
+        val maxExtra = (itemToBoost.product.stockQuantity - reservedOther - totalForProd).coerceAtLeast(0)
         if (maxExtra <= 0) return
         val additionalQtyNeeded = kotlin.math.ceil(needed / unitPrice).toInt().coerceIn(1, maxExtra)
 
@@ -4744,20 +5174,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (index >= 0) {
             val item = currentList[index]
             currentList[index] = item.copy(quantity = item.quantity + additionalQtyNeeded)
+            val nextQtyForProd = currentList.filter { it.product.id == item.product.id }.sumOf { it.quantity }
+            upsertLocalSessionCartLock(item.product.id, nextQtyForProd)
             _cartItems.value = currentList
             persistCartItems(currentList)
         }
     }
 
+    @Synchronized
     fun removeCartItem(cartItemId: String) {
+        val removedItem = _cartItems.value.find { it.cartItemId == cartItemId }
         val next = _cartItems.value.filterNot { it.cartItemId == cartItemId }
         _cartItems.value = next
         persistCartItems(next)
+        if (removedItem != null) {
+            val remainingQty = next.filter { it.product.id == removedItem.product.id }.sumOf { it.quantity }
+            upsertLocalSessionCartLock(removedItem.product.id, remainingQty)
+            if (remainingQty <= 0 && !repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                val holder = currentCartHolderId()
+                val variantKey = "${removedItem.selectedBrand}|${removedItem.selectedSize}|${removedItem.selectedColor.name}"
+                viewModelScope.launch {
+                    repository.supabaseSync.releaseCartReservationRpc(
+                        productId = removedItem.product.id,
+                        variantKey = variantKey,
+                        sessionOrUser = holder
+                    )
+                }
+            }
+        }
     }
 
+    @Synchronized
     fun clearCart() {
         _cartItems.value = emptyList()
         persistCartItems(emptyList())
+        releaseAllCartLocksForCurrentSession()
     }
 
     fun reorderFromOrder(order: Order): Pair<Int, Int> {
@@ -5876,11 +6327,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (alreadyLogged) return
         val partner = _partnerOrganizations.value.find { it.id == partnerId } ?: return
         val now = System.currentTimeMillis()
-        val storeAcct = _storeProfile.value.opayAccountNumber
-            .ifBlank { _storeProfile.value.moniepointAccountNumber }
+        val storeAcct = _storeProfile.value.extraBankAccountNumber
             .ifBlank { "Shoppapp Main Paystack Account" }
         val partnerAcct = partner.paystackSubaccountCode.ifBlank {
-            partner.paystackAccountNumber.ifBlank { partner.opayAccountNumber.ifBlank { "Partner Account" } }
+            partner.paystackAccountNumber.ifBlank { "Partner Paystack Account" }
         }
         val newPending = (partner.pendingHostingFeeBalance - paidNaira).coerceAtLeast(0.0)
         val newCycles = if (isSplitOffset && newPending > 0.0) partner.hostingCyclesBilled else partner.hostingCyclesBilled + 1
@@ -6149,13 +6599,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val failedPollBackoffMs = 5L * 60L * 1000L
         val pendingPaystackOrders = allOrders.value
             .filter { ord ->
-                val isConventionalTransfer =
-                    ord.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
-                        ord.paymentReference.startsWith("CONV-", ignoreCase = true)
                 val hasPaystackRef = ord.paymentReference.startsWith("PSK", ignoreCase = true) ||
                     _podGeneratedAccounts.value.containsKey(ord.orderId)
-                !isConventionalTransfer &&
-                    (ord.paymentMethod == PaymentMethod.PAYSTACK || hasPaystackRef) &&
+                (ord.paymentMethod == PaymentMethod.PAYSTACK || hasPaystackRef) &&
                     ord.status == OrderStatus.PENDING_VERIFICATION &&
                     !ord.isCreditAlertConfirmed &&
                     ord.paymentReference.isNotBlank() &&
@@ -6383,24 +6829,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         .putString("saved_cust_id", customer.id)
                         .putString("saved_cust_email", customer.email)
                         .apply()
-                    _currentCustomer.value = customer
-                    _wishlistIds.value = customer.wishlistProductIds.toSet()
-                    saveCustomerDeliveryInfo(customer.fullName, customer.phoneNumber, customer.deliveryAddress)
-                    val savedCustStationId = adminPrefs.getString("customer_pickup_station_id_${customer.id}", "").orEmpty()
-                    if (savedCustStationId.isNotBlank()) {
-                        _pickupStations.value.firstOrNull { it.id == savedCustStationId && it.isActive }?.let {
+                    val savedCustState = adminPrefs.getString("customer_state_${customer.id}", customer.state).orEmpty()
+                    val savedCustTier = adminPrefs.getString("customer_zone_tier_${customer.id}", customer.deliveryZoneTier).orEmpty()
+                    val savedCustCond = adminPrefs.getString("customer_delivery_cond_${customer.id}", customer.deliveryConditionId).orEmpty()
+                    val savedCustStationId = adminPrefs.getString("customer_pickup_station_id_${customer.id}", customer.pickupStationId).orEmpty()
+                    val savedCustStreet = adminPrefs.getString("customer_street_${customer.id}", customer.streetAddress).orEmpty()
+                    val hydratedCustomer = customer.copy(
+                        state = savedCustState.ifBlank { customer.state },
+                        pickupStationId = savedCustStationId.ifBlank { customer.pickupStationId },
+                        deliveryZoneTier = savedCustTier.ifBlank { customer.deliveryZoneTier },
+                        deliveryConditionId = savedCustCond.ifBlank { customer.deliveryConditionId.ifBlank { "cond_pickup" } },
+                        streetAddress = savedCustStreet.ifBlank { customer.streetAddress.ifBlank { customer.deliveryAddress } }
+                    )
+                    _currentCustomer.value = hydratedCustomer
+                    _wishlistIds.value = hydratedCustomer.wishlistProductIds.toSet()
+                    saveCustomerDeliveryInfo(hydratedCustomer.fullName, hydratedCustomer.phoneNumber, hydratedCustomer.deliveryAddress)
+                    transferGuestCartLocksToCustomer(hydratedCustomer.id)
+                    if (hydratedCustomer.state.isNotBlank()) {
+                        selectPickupState(hydratedCustomer.state)
+                    }
+                    if (hydratedCustomer.pickupStationId.isNotBlank()) {
+                        _pickupStations.value.firstOrNull { it.id == hydratedCustomer.pickupStationId && it.isActive }?.let {
                             selectPickupStation(it)
                         }
                     }
+                    if (hydratedCustomer.deliveryConditionId.isNotBlank()) {
+                        selectDeliveryCondition(hydratedCustomer.deliveryConditionId)
+                    }
                     viewModelScope.launch {
                         if (!repository.supabaseSync.isPlaceholderConfig()) {
-                            repository.supabaseSync.syncCustomerToCloud(customer)
+                            repository.supabaseSync.syncCustomerToCloud(hydratedCustomer)
                         }
                     }
-                    voiceManager.speakCustomerSignIn(customer.fullName)
-                    reportCustomerOnlineHeartbeat(isOnlineNow = true, explicitCustomer = customer)
+                    voiceManager.speakCustomerSignIn(hydratedCustomer.fullName)
+                    reportCustomerOnlineHeartbeat(isOnlineNow = true, explicitCustomer = hydratedCustomer)
                     syncSupabasePushNotificationsNow()
-                    if (customer.isAdmin) {
+                    if (hydratedCustomer.isAdmin) {
                         _isAdminUnlocked.value = true
                         _isAdminDeviceAuthorized.value = true
                         adminPrefs.edit().putBoolean("is_known_admin_device", true).apply()
@@ -6421,41 +6885,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         address: String = "",
         email: String = "",
         preferredPickupStation: PickupStation? = null,
+        state: String = preferredPickupStation?.state.orEmpty(),
+        deliveryZoneTier: String = preferredPickupStation?.zoneTier.orEmpty(),
+        deliveryConditionId: String = _selectedDeliveryConditionId.value,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
+        val resolvedState = DeliveryZoneHelper.normalizeStateName(state.ifBlank { preferredPickupStation?.state.orEmpty() })
+        val resolvedStationId = preferredPickupStation?.id.orEmpty()
+        val resolvedTier = deliveryZoneTier.ifBlank { preferredPickupStation?.zoneTier.orEmpty() }
+            .ifBlank { DeliveryZoneHelper.areaTiers.first() }
+        val resolvedCond = deliveryConditionId.ifBlank { "cond_pickup" }
         viewModelScope.launch {
-            val res = repository.registerCustomer(fullName = name, password = pass, phone = phone, address = address, email = email)
+            val res = repository.registerCustomer(
+                fullName = name,
+                password = pass,
+                phone = phone,
+                address = address,
+                email = email,
+                state = resolvedState,
+                pickupStationId = resolvedStationId,
+                deliveryZoneTier = resolvedTier,
+                deliveryConditionId = resolvedCond,
+                streetAddress = address
+            )
             res.fold(
                 onSuccess = { customer ->
                     adminPrefs.edit()
                         .putString("logged_in_customer_id", customer.id)
                         .putString("saved_cust_id", customer.id)
                         .putString("saved_cust_email", customer.email)
+                        .putString("customer_state_${customer.id}", resolvedState)
+                        .putString("customer_pickup_station_id_${customer.id}", resolvedStationId)
+                        .putString("customer_zone_tier_${customer.id}", resolvedTier)
+                        .putString("customer_delivery_cond_${customer.id}", resolvedCond)
+                        .putString("customer_street_${customer.id}", address.trim())
                         .apply()
                     _currentCustomer.value = customer
                     _wishlistIds.value = customer.wishlistProductIds.toSet()
                     saveCustomerDeliveryInfo(customer.fullName, customer.phoneNumber, customer.deliveryAddress)
+                    transferGuestCartLocksToCustomer(customer.id)
                     if (preferredPickupStation != null) {
                         selectPickupStation(preferredPickupStation)
-                        if (_selectedDeliveryZone.value.id != "zone_pickup") {
-                            selectDeliveryZone(DeliveryZoneHelper.findZoneForStation(preferredPickupStation))
-                        }
-                        if (customer.deliveryAddress.isNotBlank()) {
-                            saveSavedAddress(
-                                SavedAddress(
-                                    label = "Home",
-                                    recipientName = customer.fullName,
-                                    phoneNumber = customer.phoneNumber,
-                                    streetAddress = customer.deliveryAddress,
-                                    stateZone = preferredPickupStation.state,
-                                    isDefault = true,
-                                    pickupStationId = preferredPickupStation.id,
-                                    pickupStationName = preferredPickupStation.stationName,
-                                    pickupStationState = preferredPickupStation.state
-                                )
+                    } else if (resolvedState.isNotBlank()) {
+                        selectPickupState(resolvedState)
+                    }
+                    selectDeliveryCondition(resolvedCond)
+                    if (preferredPickupStation != null && customer.deliveryAddress.isNotBlank()) {
+                        saveSavedAddress(
+                            SavedAddress(
+                                label = "Home",
+                                recipientName = customer.fullName,
+                                phoneNumber = customer.phoneNumber,
+                                streetAddress = customer.deliveryAddress,
+                                stateZone = preferredPickupStation.state,
+                                isDefault = true,
+                                pickupStationId = preferredPickupStation.id,
+                                pickupStationName = preferredPickupStation.stationName,
+                                pickupStationState = preferredPickupStation.state
                             )
-                        }
+                        )
                     }
                     val syncErr = repository.lastCloudSyncError
                     if (syncErr.isNullOrBlank()) {
@@ -6472,6 +6961,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
         }
+    }
+
+    fun updateCurrentCustomerLocationProfile(
+        state: String,
+        pickupStation: PickupStation?,
+        deliveryZoneTier: String,
+        streetAddress: String,
+        deliveryConditionId: String,
+        onComplete: ((Boolean, String) -> Unit)? = null
+    ) {
+        val current = _currentCustomer.value
+        val cleanStreet = streetAddress.trim()
+        val normState = DeliveryZoneHelper.normalizeStateName(state.ifBlank { pickupStation?.state.orEmpty() })
+        val cleanTier = deliveryZoneTier.ifBlank { pickupStation?.zoneTier.orEmpty() }
+            .ifBlank { DeliveryZoneHelper.areaTiers.first() }
+        val cleanCond = deliveryConditionId.ifBlank { _selectedDeliveryConditionId.value }
+        val composedAddress = buildString {
+            if (cleanStreet.isNotBlank()) append(cleanStreet)
+            if (cleanTier.isNotBlank()) {
+                if (isNotBlank()) append(" • ")
+                append(cleanTier)
+            }
+            if (normState.isNotBlank()) {
+                if (isNotBlank()) append(", ")
+                append(normState)
+            }
+        }.ifBlank { current?.deliveryAddress.orEmpty() }
+
+        if (pickupStation != null) {
+            selectPickupStation(pickupStation)
+        } else if (normState.isNotBlank()) {
+            selectPickupState(normState)
+        }
+        selectDeliveryCondition(cleanCond)
+        if (current != null) {
+            val updated = current.copy(
+                state = normState,
+                pickupStationId = pickupStation?.id ?: current.pickupStationId,
+                deliveryZoneTier = cleanTier,
+                deliveryConditionId = cleanCond,
+                streetAddress = cleanStreet.ifBlank { current.streetAddress },
+                deliveryAddress = composedAddress
+            )
+            _currentCustomer.value = updated
+            adminPrefs.edit()
+                .putString("customer_state_${current.id}", normState)
+                .putString("customer_pickup_station_id_${current.id}", updated.pickupStationId)
+                .putString("customer_zone_tier_${current.id}", cleanTier)
+                .putString("customer_delivery_cond_${current.id}", cleanCond)
+                .putString("customer_street_${current.id}", updated.streetAddress)
+                .apply()
+            saveCustomerDeliveryInfo(updated.fullName, updated.phoneNumber, composedAddress)
+            viewModelScope.launch {
+                repository.updateCustomerDeliveryDetails(current.id, updated.fullName, updated.phoneNumber, composedAddress)
+                if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                    repository.supabaseSync.syncCustomerToCloud(updated)
+                }
+            }
+        } else {
+            saveCustomerDeliveryInfo(_savedDeliveryInfo.value.fullName, _savedDeliveryInfo.value.phoneNumber, composedAddress)
+        }
+        onComplete?.invoke(true, "✅ Delivery profile saved ($normState • $cleanTier)")
     }
 
     fun signOut() {
@@ -6511,11 +7062,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             .map { it.orderId }
             .toSet()
+        val activePickupParentOrderIds = _orderPickupBatches.value
+            .filter { batch ->
+                batch.milestoneStage != PickupMilestoneStage.PAID_AND_COLLECTED &&
+                    batch.milestoneStage != PickupMilestoneStage.CANCELLED_UNCOLLECTED
+            }
+            .map { it.parentOrderId }
+            .toSet()
 
         return allOrders.value.filter { ord ->
             val belongsToCustomer = (customer.id.isNotBlank() && ord.customerId == customer.id) ||
                 (custPhoneTail.length >= 7 && ord.customerPhone.filter { it.isDigit() }.takeLast(10) == custPhoneTail)
             if (!belongsToCustomer) return@filter false
+            if (ord.status == OrderStatus.CANCELLED) return@filter false
+
             val activeEscrow = ord.escrowStatus in setOf(
                 EscrowStatus.HELD,
                 EscrowStatus.DELIVERY_CONFIRMED,
@@ -6528,14 +7088,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val unresolvedDispute = (ord.disputeFlag || ord.orderId in activeReturnOrderIds) &&
                 ord.cashlessState != CashlessEscrowState.REFUNDED &&
                 ord.escrowStatus != EscrowStatus.REFUNDED
-            activeEscrow || unresolvedDispute
+            val inTransitOrActiveBatch = ord.status == OrderStatus.OUT_FOR_DELIVERY ||
+                ord.orderId in activePickupParentOrderIds
+            val awaitingPayment = ord.status == OrderStatus.PENDING_VERIFICATION &&
+                !ord.isCreditAlertConfirmed &&
+                ord.creditVerificationStatus != CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED &&
+                ord.cashlessState != CashlessEscrowState.REFUNDED &&
+                ord.escrowStatus != EscrowStatus.REFUNDED
+            activeEscrow || unresolvedDispute || inTransitOrActiveBatch || awaitingPayment
         }
     }
 
-    fun deleteCurrentCustomerAccount(onComplete: (Boolean, String) -> Unit) {
+    fun deleteCurrentCustomerAccount(
+        confirmationInput: String = "DELETE",
+        passwordInput: String = "",
+        onComplete: (Boolean, String) -> Unit
+    ) {
         val active = _currentCustomer.value
         if (active == null) {
             onComplete(false, "No customer account is currently signed in.")
+            return
+        }
+        val typedDelete = confirmationInput.trim().equals("DELETE", ignoreCase = true)
+        val validPassword = passwordInput.isNotBlank() &&
+            com.example.util.SecurityUtils.verifyPassword(passwordInput, active.signUpPassword)
+        if (!typedDelete && !validPassword) {
+            onComplete(false, "Please type \"DELETE\" or enter your account password to confirm deletion.")
             return
         }
         val blockingOrders = getBlockingAccountDeletionOrders(active)
@@ -6543,12 +7121,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val refs = blockingOrders.take(4).joinToString(", ") { it.orderId }
             onComplete(
                 false,
-                "Account deletion blocked: Active Paystack escrow or unresolved dispute on order(s) [$refs]. Release escrow or complete refund resolution before deleting your account."
+                "Account deletion blocked (Escrow Safety Lock): Order(s) [$refs] are currently in transit, awaiting payment, or locked in Paystack escrow. Complete delivery/escrow release or refund first."
             )
             return
         }
         MerchantAppLauncher.clearSensitivePaymentClipboard(getApplication())
+        releaseAllCartLocksForCurrentSession()
         viewModelScope.launch {
+            val rpcBlockedMsg = if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                repository.supabaseSync.requestCustomerAccountDeletionRpc(active.id).exceptionOrNull()?.message
+            } else null
+            if (!rpcBlockedMsg.isNullOrBlank() && rpcBlockedMsg.contains("blocked", ignoreCase = true)) {
+                onComplete(false, rpcBlockedMsg)
+                return@launch
+            }
             val res = repository.deleteCustomer(active.id)
             adminPrefs.edit()
                 .remove("logged_in_customer_id")
@@ -6771,17 +7357,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val otpHash = prevMeta.deliveryOtpHash.ifBlank {
                         matchingOrder.deliveryOtpHash.ifBlank { sha256Hex("$orderId::$otpPlain") }
                     }
-                    val resolvedMode = when {
-                        prevMeta.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
-                            matchingOrder.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
-                            matchingOrder.paymentMethod in setOf(
-                                PaymentMethod.OPAY,
-                                PaymentMethod.MONIEPOINT,
-                                PaymentMethod.PALMPAY,
-                                PaymentMethod.POS_TRANSFER
-                            ) -> CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT
-                        else -> prevMeta.cashlessPaymentMode
-                    }
+                    val resolvedMode = prevMeta.cashlessPaymentMode
                     val releaseDeadline = nowActionMs + ONE_HOUR_INSPECTION_ESCROW_MS
                     setOrderEscrowMeta(
                         orderId,
@@ -6829,17 +7405,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     EscrowStatus.DISPUTED
                 )
                 if (!isFinalizedEscrow) {
-                    val resolvedMode = when {
-                        prevMeta.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
-                            matchingOrder.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
-                            matchingOrder.paymentMethod in setOf(
-                                PaymentMethod.OPAY,
-                                PaymentMethod.MONIEPOINT,
-                                PaymentMethod.PALMPAY,
-                                PaymentMethod.POS_TRANSFER
-                            ) -> CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT
-                        else -> prevMeta.cashlessPaymentMode
-                    }
+                    val resolvedMode = prevMeta.cashlessPaymentMode
                     val otpPlain = prevMeta.customerDeliveryOtpPlain.ifBlank {
                         matchingOrder.customerDeliveryOtpPlain.ifBlank { generateRandom4DigitOtp() }
                     }
@@ -8572,9 +9138,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (orgs.isEmpty()) return 0
         var totalCyclesAutoDeductedNow = 0
         val newTxns = mutableListOf<PartnerFolderTransaction>()
-        val targetStoreAccount = _storeProfile.value.opayAccountNumber
-            .ifBlank { _storeProfile.value.moniepointAccountNumber }
-            .ifBlank { "Shoppapp Account" }
+        val targetStoreAccount = _storeProfile.value.extraBankAccountNumber
+            .ifBlank { "Paystack Settlement Account" }
 
         val updatedOrgs = orgs.map { p ->
             if (p.status != PartnerAgreementStatus.FINALIZED || p.monthlyHostingPayment <= 0.0) {
@@ -8600,8 +9165,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     nextDue += THIRTY_DAYS_MS
                     totalCyclesAutoDeductedNow++
 
-                    val partnerAcct = p.opayAccountNumber.ifBlank { p.moniepointAccountNumber }
-                        .ifBlank { "Partner Folder Account" }
+                    val partnerAcct = p.paystackAccountNumber.ifBlank { p.paystackSubaccountCode }
+                        .ifBlank { "Partner Paystack Settlement" }
                     newTxns.add(
                         PartnerFolderTransaction(
                             partnerId = p.id,
@@ -8832,11 +9397,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistPartnerOrganizations(updated)
 
         if (billInitialCycle) {
-            val targetStoreAccount = _storeProfile.value.opayAccountNumber
-                .ifBlank { _storeProfile.value.moniepointAccountNumber }
-                .ifBlank { "Shoppapp Account" }
-            val partnerAcct = finalized.opayAccountNumber.ifBlank { finalized.moniepointAccountNumber }
-                .ifBlank { "Partner Folder Account" }
+            val targetStoreAccount = _storeProfile.value.extraBankAccountNumber
+                .ifBlank { "Paystack Settlement Account" }
+            val partnerAcct = finalized.paystackAccountNumber.ifBlank { finalized.paystackSubaccountCode }
+                .ifBlank { "Partner Paystack Settlement" }
             appendPartnerTransaction(
                 PartnerFolderTransaction(
                     partnerId = finalized.id,
@@ -9440,9 +10004,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val naira = java.text.NumberFormat.getCurrencyInstance(java.util.Locale("en", "NG")).apply {
             maximumFractionDigits = 0
         }
-        val storeAcct = _storeProfile.value.opayAccountNumber
-            .ifBlank { _storeProfile.value.moniepointAccountNumber }
-            .ifBlank { "Shoppapp Account" }
+        val storeAcct = _storeProfile.value.extraBankAccountNumber
+            .ifBlank { "Paystack Settlement" }
 
         groupedByPartner.forEach { (partnerId, pItems) ->
             val partnerOrg = _partnerOrganizations.value.find { it.id == partnerId }
@@ -9455,8 +10018,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val partnerNet = (grossAmt - commissionProfit).coerceAtLeast(0.0)
             val avgPct = if (grossAmt > 0.0) (commissionProfit / grossAmt) * 100.0 else (partnerOrg?.stipulatedCommissionPercent ?: 10.0)
             val itemTitles = pItems.joinToString(", ") { "${it.quantity}x ${it.product.title}" }
-            val partnerAcct = partnerOrg?.opayAccountNumber?.ifBlank { partnerOrg.moniepointAccountNumber }
-                ?.ifBlank { "Partner Settlement Account" } ?: "Partner Settlement Account"
+            val partnerAcct = partnerOrg?.paystackAccountNumber?.ifBlank { partnerOrg.paystackSubaccountCode }
+                ?.ifBlank { "Partner Paystack Account" } ?: "Partner Paystack Account"
 
             val txn = PartnerFolderTransaction(
                 partnerId = partnerId,
@@ -9820,11 +10383,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val unlockRes = repository.setPartnerProductsCatalogLocked(partnerId, false)
             val unlockedCount = unlockRes.getOrDefault(0)
-            val targetStoreAccount = _storeProfile.value.opayAccountNumber
-                .ifBlank { _storeProfile.value.moniepointAccountNumber }
-                .ifBlank { "Shoppapp Account" }
-            val partnerAcct = partner.opayAccountNumber.ifBlank { partner.moniepointAccountNumber }
-                .ifBlank { "Partner Folder Account" }
+            val targetStoreAccount = _storeProfile.value.extraBankAccountNumber
+                .ifBlank { "Paystack Settlement Account" }
+            val partnerAcct = partner.paystackAccountNumber.ifBlank { partner.paystackSubaccountCode }
+                .ifBlank { "Partner Paystack Settlement" }
 
             appendPartnerTransaction(
                 PartnerFolderTransaction(
@@ -10048,9 +10610,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _partnerOrganizations.value = updatedOrgs
             persistPartnerOrganizations(updatedOrgs)
 
-            val storeAcct = _storeProfile.value.opayAccountNumber
-                .ifBlank { _storeProfile.value.moniepointAccountNumber }
-                .ifBlank { "Shoppapp Account" }
+            val storeAcct = _storeProfile.value.extraBankAccountNumber
+                .ifBlank { "Paystack Settlement Account" }
             val naira = java.text.NumberFormat.getCurrencyInstance(java.util.Locale("en", "NG")).apply {
                 maximumFractionDigits = 0
             }
@@ -11637,14 +12198,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (latestOrder != null) {
                     "Order ${latestOrder.orderId} is ${latestOrder.status.label}. Credit status: ${latestOrder.creditVerificationStatus.label}."
                 } else {
-                    "You have no recent orders yet. Use Paystack (Cards, Transfer, USSD, One-Time Account) or OPay / Moniepoint / any bank transfer at Checkout for verified Shoppapp Escrow protection and 1-hour release after delivery."
+                    "You have no recent orders yet. Use Paystack (One-Time Virtual Account, Cards, USSD, or Saved Card) at Checkout for verified Shoppapp Escrow protection and 1-hour release after delivery."
                 }
             }
             clean.contains("bank", ignoreCase = true) || clean.contains("account", ignoreCase = true) || clean.contains("pay", ignoreCase = true) -> {
-                buildString {
-                    append("${profile.storeName} Paystack-compatible checkout generates a uniform Paystack One-Time Account on \"Pay Now\". ")
-                    if (profile.opayAccountNumber.isNotBlank()) append("Verified OPay backup: ${profile.opayAccountNumber}.")
-                }
+                "${profile.storeName} Paystack-powered checkout generates a uniform Paystack One-Time Virtual Account or hosted Paystack portal session on \"Pay Now\"."
             }
             clean.contains("pre-order", ignoreCase = true) || clean.contains("preorder", ignoreCase = true) -> {
                 "Open the Pre-Order form from your account or product details to submit custom items directly to Admin with instant notification."
@@ -12391,10 +12949,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         stationName: String,
         address: String,
         contactPhone: String = "",
-        regionOverride: String? = null
+        regionOverride: String? = null,
+        zoneTier: String = "Zone A: Core/Same Area",
+        workingDaysHours: String = "Mon–Sat • 8:00 AM – 6:00 PM",
+        publicHolidayStatus: String = "Closed on Federal Public Holidays"
     ) {
         val cleanName = stationName.trim()
-        val cleanState = state.trim()
+        val cleanState = DeliveryZoneHelper.normalizeStateName(state.trim())
         val cleanAddress = address.trim()
         if (cleanName.isBlank() || cleanState.isBlank() || cleanAddress.isBlank()) return
         val resolvedRegion = regionOverride?.takeIf { it.isNotBlank() }
@@ -12408,6 +12969,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             stationName = cleanName,
             address = cleanAddress,
             contactPhone = contactPhone.trim(),
+            zoneTier = zoneTier.trim().ifBlank { "Zone A: Core/Same Area" },
+            workingDaysHours = workingDaysHours.trim().ifBlank { "Mon–Sat • 8:00 AM – 6:00 PM" },
+            publicHolidayStatus = publicHolidayStatus.trim().ifBlank { "Closed on Federal Public Holidays" },
             isActive = if (existingIdx >= 0) current[existingIdx].isActive else true
         )
         if (existingIdx >= 0) {
@@ -12773,12 +13337,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sbCfg = repository.supabaseSync.getConfig()
         val profile = _storeProfile.value
         val formattedAmt = "₦${String.format(Locale.US, "%,.0f", ord.totalAmount)}"
-        val isPaystackOrder = ord.cashlessPaymentMode != CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT &&
-            !ord.paymentReference.startsWith("CONV-", ignoreCase = true) && (
-            ord.paymentMethod == PaymentMethod.PAYSTACK ||
-                ord.paymentMethod == PaymentMethod.SAVED_CARD ||
-                ord.paymentReference.startsWith("PSK", ignoreCase = true)
-            )
+        val isPaystackOrder = ord.paymentMethod == PaymentMethod.PAYSTACK ||
+            ord.paymentMethod == PaymentMethod.SAVED_CARD ||
+            ord.paymentReference.startsWith("PSK", ignoreCase = true) ||
+            ord.paymentReference.startsWith("CSH", ignoreCase = true)
         val wasFailedOrDelayed = ord.creditVerificationStatus == CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED ||
             ord.creditVerificationStatus == CreditVerificationStatus.NETWORK_DELAYED_PENDING
 
@@ -13299,19 +13861,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val adminShareAmount = (order.totalAmount - netVendor).coerceAtLeast(0.0)
 
         val prevMeta = _orderEscrowMetaMap.value[order.orderId] ?: OrderEscrowMeta()
-        val resolvedMode = when {
-            prevMeta.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
-                order.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
-                order.paymentMethod in setOf(
-                    PaymentMethod.OPAY,
-                    PaymentMethod.MONIEPOINT,
-                    PaymentMethod.PALMPAY,
-                    PaymentMethod.POS_TRANSFER
-                ) ||
-                order.paymentReference.startsWith("CONV-", ignoreCase = true) ->
-                CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT
-            else -> order.cashlessPaymentMode
-        }
+        val resolvedMode = order.cashlessPaymentMode
         val otpPlain = prevMeta.customerDeliveryOtpPlain.ifBlank {
             order.customerDeliveryOtpPlain.ifBlank { generateRandom4DigitOtp() }
         }
@@ -14474,8 +15024,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val mappedPaymentMethod = when (cashlessMode) {
-                CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT,
-                CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT -> PaymentMethod.PAYSTACK
+                CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT -> PaymentMethod.PAYSTACK
                 CashlessPaymentMode.ONLINE_CARD_USSD -> PaymentMethod.SAVED_CARD
                 CashlessPaymentMode.SAVED_CARD -> PaymentMethod.SAVED_CARD
                 CashlessPaymentMode.WALLET -> PaymentMethod.WALLET
@@ -14484,28 +15033,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val profileSnapshot = _storeProfile.value
-            val convAcctClean = com.example.util.MerchantAppLauncher.sanitizeAccountNumberForClipboard(
-                profileSnapshot.extraBankAccountNumber
-            )
-            val convOpayClean = com.example.util.MerchantAppLauncher.sanitizeAccountNumberForClipboard(
-                profileSnapshot.opayAccountNumber
-            )
-            val convMonieClean = com.example.util.MerchantAppLauncher.sanitizeAccountNumberForClipboard(
-                profileSnapshot.moniepointAccountNumber
-            )
-            val resolvedConvAcct = convAcctClean.ifBlank { convOpayClean }.ifBlank { convMonieClean }
-            val resolvedConvBank = when {
-                convAcctClean.isNotBlank() -> profileSnapshot.extraBankName.ifBlank { "${profileSnapshot.storeName} Bank" }
-                convOpayClean.isNotBlank() -> "OPay"
-                convMonieClean.isNotBlank() -> "Moniepoint MFB"
-                else -> profileSnapshot.storeName.ifBlank { "Shoppapp" }
-            }
-            val resolvedConvHolder = when {
-                convAcctClean.isNotBlank() -> profileSnapshot.extraBankAccountName.ifBlank { profileSnapshot.storeName }
-                convOpayClean.isNotBlank() -> profileSnapshot.opayAccountName.ifBlank { profileSnapshot.storeName }
-                else -> profileSnapshot.moniepointAccountName.ifBlank { profileSnapshot.storeName }
-            }
-
             val ref = paystackGateway.generatePaystackReference("CSH")
             val effectiveWalletAmt = if (useWalletBalance || cashlessMode == CashlessPaymentMode.WALLET) {
                 walletAppliedNaira.takeIf { it > 0.0 }?.coerceIn(0.0, minOf(_userWallet.value.balanceNaira, expectedTotal))
@@ -14515,8 +15042,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val acctDisplayLabel = when {
                 walletCoversFull -> "Shoppapp In-App Wallet"
-                cashlessMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT && resolvedConvAcct.isNotBlank() ->
-                    "$resolvedConvBank: $resolvedConvAcct ($resolvedConvHolder)"
                 else -> cashlessMode.title
             }
 
@@ -14602,108 +15127,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         return@placeOrder
                     }
 
-                    if (cashlessMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT) {
-                        val remainder = (createdOrder.totalAmount - effectiveWalletAmt).coerceAtLeast(1.0)
-                        val prevMeta = _orderEscrowMetaMap.value[createdOrder.orderId] ?: OrderEscrowMeta()
-                        setOrderEscrowMeta(
-                            createdOrder.orderId,
-                            prevMeta.copy(
-                                cashlessState = CashlessEscrowState.UNPAID,
-                                cashlessPaymentMode = cashlessMode,
-                                escrowStatus = EscrowStatus.NONE,
-                                virtualAccountNumber = resolvedConvAcct,
-                                virtualBankName = resolvedConvBank,
-                                virtualAccountName = resolvedConvHolder
-                            )
-                        )
-                        if (resolvedConvAcct.isNotBlank()) {
-                            val appCtx = getApplication<Application>()
-                            val plainAmt = String.format(Locale.US, "%.2f", remainder)
-                            val formattedAmt = "₦${String.format(Locale.US, "%,.0f", remainder)}"
-                            com.example.util.MerchantAppLauncher.copyAccountToClipboard(appCtx, resolvedConvAcct, plainAmt)
-                            com.example.util.MerchantPaymentOverlayManager.startOverlaySession(
-                                overlay = com.example.util.ActiveMerchantPaymentOverlay(
-                                    merchantTitle = "$resolvedConvBank (${profileSnapshot.storeName})",
-                                    packageName = null,
-                                    accountNumber = resolvedConvAcct,
-                                    accountName = resolvedConvHolder,
-                                    storeName = profileSnapshot.storeName.ifBlank { "Shoppapp" },
-                                    payableAmount = remainder,
-                                    formattedAmount = formattedAmt,
-                                    plainAmount = plainAmt
-                                ),
-                                requestAutoPip = false
-                            )
-                            com.example.util.ShopNotificationHelper.notifyActiveMerchantPaymentDetails(
-                                context = appCtx,
-                                merchantTitle = "$resolvedConvBank (OPay / Moniepoint / Bank)",
-                                accountNumber = resolvedConvAcct,
-                                accountName = resolvedConvHolder,
-                                formattedAmount = formattedAmt,
-                                plainAmount = plainAmt
-                            )
-                        }
-                        recordEscrowAuditLog(
-                            orderId = createdOrder.orderId,
-                            actorRole = "CUSTOMER",
-                            actorId = createdOrder.customerId,
-                            action = "ADMIN_CONVENTIONAL_TRANSFER_SESSION_CREATED",
-                            summary = "Customer selected Admin Conventional Account ($resolvedConvBank • ${resolvedConvAcct.ifBlank { "Pending Config" }}) for ₦${remainder.toInt()}."
-                        )
-                        dispatchSupabasePushNotification(
-                            title = "Conventional Bank Transfer Order (${createdOrder.orderId})",
-                            body = "${createdOrder.customerName} placed ${createdOrder.orderId} (₦${remainder.toInt()}) using Admin Conventional Account ($resolvedConvBank). Confirm credit alert to lock 1-Hr Escrow + issue 4-digit OTP.",
-                            category = "PAYMENT",
-                            referenceId = createdOrder.orderId,
-                            dedupKey = "conv_init_${createdOrder.orderId}",
-                            audience = "ADMIN"
-                        )
-                        if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
-                            viewModelScope.launch {
-                                val enrichedForSync = enrichOrderWithCreditState(createdOrder)
-                                repository.supabaseSync.syncOrderToCloud(enrichedForSync)
-                                val sbCfg = repository.supabaseSync.getConfig()
-                                val rule = _partnerSubaccountRules.value.find { it.partnerId == createdOrder.partnerId }
-                                val orderSplits = createdOrder.partnerSplits
-                                val splitPartnerNaira = if (orderSplits.isNotEmpty()) {
-                                    orderSplits.sumOf { it.partnerNetAmount }
-                                } else {
-                                    createdOrder.partnerNetPayout.coerceAtLeast(0.0)
-                                }
-                                paystackGateway.createCashlessPaystackPayment(
-                                    supabaseUrl = sbCfg.url,
-                                    supabaseAnonKey = sbCfg.anonKey,
-                                    overrideEdgeBaseUrl = profileSnapshot.paystackEdgeFunctionBaseUrl,
-                                    orderId = createdOrder.orderId,
-                                    customerId = createdOrder.customerId,
-                                    customerName = createdOrder.customerName,
-                                    customerPhone = createdOrder.customerPhone,
-                                    customerEmail = createdOrder.customerEmail,
-                                    paymentMode = cashlessMode,
-                                    amountNaira = remainder,
-                                    deliveryZone = deliveryZoneLabel,
-                                    partnerId = createdOrder.partnerId,
-                                    partnerName = createdOrder.partnerName,
-                                    subaccountCode = rule?.subaccountCode.orEmpty(),
-                                    partnerSplitNaira = splitPartnerNaira,
-                                    partnerSplits = orderSplits,
-                                    referenceOverride = "CONV-${createdOrder.orderId}",
-                                    callbackUrl = profileSnapshot.paystackCallbackUrl
-                                )
-                            }
-                        }
-                        val updatedOrd = allOrders.value.find { it.orderId == createdOrder.orderId }
-                            ?: enrichOrderWithCreditState(createdOrder)
-                        val statusMsg = if (resolvedConvAcct.isNotBlank()) {
-                            "Copied $resolvedConvAcct ($resolvedConvBank • $resolvedConvHolder). Pay from OPay, Moniepoint or any bank app to lock 1-Hr Escrow!"
-                        } else {
-                            "Order ${createdOrder.orderId} placed! Ask Admin to configure the Shoppapp Conventional Bank Account or pay via Paystack Card/Portal."
-                        }
-                        onResult(true, updatedOrd, null, statusMsg)
-                        return@placeOrder
-                    }
-
-                    // Mode A: Call create-paystack-payment for 30-min Virtual Account or Card/USSD URL
+                    // Uniform Paystack Mode A: Call create-paystack-payment for 30-min Virtual Account or Hosted Portal Redirect URL
                     viewModelScope.launch {
                         val sbCfg = repository.supabaseSync.getConfig()
                         val profile = _storeProfile.value
@@ -15089,242 +15513,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun notifyAdminConventionalTransferSent(
+    fun confirmStaffPosPaymentAndLockEscrow(
         orderId: String,
-        channelUsed: String = "OPay / Moniepoint / Bank",
-        onResult: (Boolean, String) -> Unit = { _, _ -> }
+        staffName: String = "Dispatch / Hub Staff",
+        channelUsed: String = "Paystack POS / 1-Time Virtual Account",
+        referenceOverride: String = "",
+        onResult: (Boolean, String, String) -> Unit = { _, _, _ -> }
     ) {
         val ord = allOrders.value.find { it.orderId == orderId }
         if (ord == null) {
-            onResult(false, "Order $orderId not found.")
+            onResult(false, "", "Order $orderId not found.")
             return
         }
-        val profile = _storeProfile.value
-        val resolvedConvAcct = profile.extraBankAccountNumber.trim()
-            .ifBlank { profile.opayAccountNumber.trim() }
-            .ifBlank { profile.moniepointAccountNumber.trim() }
-        val resolvedConvBank = when {
-            profile.extraBankAccountNumber.isNotBlank() -> profile.extraBankName.ifBlank { "${profile.storeName} Conventional Bank" }
-            profile.opayAccountNumber.isNotBlank() -> "OPay"
-            profile.moniepointAccountNumber.isNotBlank() -> "Moniepoint MFB"
-            else -> profile.extraBankName.ifBlank { "${profile.storeName} Conventional Bank" }
-        }
-        val resolvedConvHolder = when {
-            profile.extraBankAccountNumber.isNotBlank() -> profile.extraBankAccountName.ifBlank { profile.storeName }
-            profile.opayAccountNumber.isNotBlank() -> profile.opayAccountName.ifBlank { profile.storeName }
-            else -> profile.moniepointAccountName.ifBlank { profile.storeName }
-        }
-        val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
-        setOrderEscrowMeta(
-            orderId,
-            prevMeta.copy(
-                cashlessPaymentMode = CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT,
-                virtualAccountNumber = resolvedConvAcct.ifBlank { prevMeta.virtualAccountNumber },
-                virtualBankName = resolvedConvBank.ifBlank { prevMeta.virtualBankName },
-                virtualAccountName = resolvedConvHolder.ifBlank { prevMeta.virtualAccountName }
-            )
-        )
-        val targetLabel = resolvedConvAcct.takeIf { it.isNotBlank() }?.let {
-            "$resolvedConvBank ($it)"
-        } ?: "${profile.storeName} Conventional Account"
-        recordEscrowAuditLog(
+        val cleanRef = referenceOverride.trim().ifBlank { ord.paymentReference.ifBlank { "POS-PSK-$orderId" } }
+        confirmPaystackWebhookSettlement(
             orderId = orderId,
-            actorRole = "CUSTOMER",
-            actorId = ord.customerId,
-            action = "CUSTOMER_SENT_CONVENTIONAL_TRANSFER_ALERT",
-            summary = "Customer reported $channelUsed transfer of ₦${ord.totalAmount.toInt()} sent to $targetLabel."
+            reference = cleanRef,
+            paidAmountNaira = ord.totalAmount,
+            currency = "NGN",
+            channelLabel = "$channelUsed ($staffName)",
+            onResult = onResult
         )
-        dispatchSupabasePushNotification(
-            title = "$channelUsed Alert Sent (${ord.orderId})",
-            body = "${ord.customerName} (${ord.customerPhone}) reports sending ₦${ord.totalAmount.toInt()} to $targetLabel. Verify alert & confirm into 1-Hr Escrow!",
-            category = "PAYMENT",
-            referenceId = orderId,
-            dedupKey = "conv_sent_${orderId}_${System.currentTimeMillis() / 10000L}",
-            audience = "ADMIN"
-        )
-        if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
-            viewModelScope.launch {
-                val enrichedForSync = enrichOrderWithCreditState(ord)
-                repository.supabaseSync.syncOrderToCloud(enrichedForSync)
-                val sbCfg = repository.supabaseSync.getConfig()
-                paystackGateway.callEscrowEndpoint(
-                    supabaseUrl = sbCfg.url,
-                    supabaseAnonKey = sbCfg.anonKey,
-                    overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
-                    action = "notify_admin_conventional_transfer",
-                    orderId = orderId,
-                    customerId = ord.customerId,
-                    reason = channelUsed
-                )
-            }
-        }
-        onResult(true, "Admin alerted! Once your transfer to $targetLabel is verified, your 4-digit Delivery OTP & 1-Hour Escrow will lock automatically.")
-    }
-
-    fun confirmAdminConventionalTransferIntoEscrow(
-        orderId: String,
-        channelLabel: String = "OPay / Moniepoint / Bank -> Shoppapp Conventional Bank",
-        adminPin: String,
-        onResult: (Boolean, String, String) -> Unit = { _, _, _ -> }
-    ) {
-        if (!verifyAdminActionPin(adminPin)) {
-            recordEscrowAuditLog(
-                orderId = orderId,
-                actorRole = "ADMIN",
-                actorId = "admin",
-                action = "ADMIN_CONVENTIONAL_PIN_REJECTED",
-                summary = "Rejected conventional transfer escrow lock due to invalid Admin PIN."
-            )
-            onResult(false, "", "Invalid Admin Confirmation PIN.")
-            return
-        }
-        viewModelScope.launch {
-            val ord = allOrders.value.find { it.orderId == orderId }
-            if (ord == null) {
-                onResult(false, "", "Order $orderId not found.")
-                return@launch
-            }
-            val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
-            if (prevMeta.cashlessState != CashlessEscrowState.UNPAID && prevMeta.deliveryOtpHash.isNotBlank()) {
-                onResult(true, prevMeta.customerDeliveryOtpPlain, "Conventional transfer already locked in Escrow (OTP: ${prevMeta.customerDeliveryOtpPlain}).")
-                return@launch
-            }
-
-            val otpPlain = prevMeta.customerDeliveryOtpPlain.ifBlank { generateRandom4DigitOtp() }
-            val otpHash = sha256Hex("$orderId::$otpPlain")
-            val nowMs = System.currentTimeMillis()
-            val releaseDeadline = nowMs + ONE_HOUR_INSPECTION_ESCROW_MS
-            val cleanRef = ord.paymentReference.ifBlank { "CONV-$orderId" }
-            val note = "Admin Verified Conventional Credit ($channelLabel) • Ref $cleanRef • Locked in 1-Hr Escrow & 4-Digit Delivery OTP Issued"
-
-            val resolvedSplits = resolvePartnerSplitsForOrder(ord)
-            ShopNotificationHelper.clearFailedPaymentCooldown(getApplication(), orderId)
-            setOrderCreditState(orderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
-            setOrderEscrowMeta(
-                orderId,
-                prevMeta.copy(
-                    escrowStatus = EscrowStatus.HELD,
-                    escrowAmount = ord.totalAmount,
-                    escrowReleaseAt = releaseDeadline,
-                    cashlessState = CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
-                    cashlessPaymentMode = CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT,
-                    deliveryOtpHash = otpHash,
-                    customerDeliveryOtpPlain = otpPlain,
-                    partnerSplits = resolvedSplits
-                )
-            )
-            setOrderPaymentOutcome(
-                orderId,
-                CheckoutPaymentOutcomeState(
-                    orderId = orderId,
-                    outcome = CheckoutPaymentOutcome.PAYMENT_COMPLETED,
-                    headline = "Payment Completed & Locked in Escrow",
-                    detailMessage = "Conventional transfer ($channelLabel) verified and locked in 1-Hour Escrow for order $orderId.",
-                    reference = cleanRef,
-                    expectedNaira = ord.totalAmount,
-                    paidNaira = ord.totalAmount,
-                    channel = channelLabel
-                )
-            )
-            repository.updateOrderStatus(orderId, OrderStatus.CONFIRMED, note)
-
-            val partnerNet = if (resolvedSplits.isNotEmpty()) {
-                resolvedSplits.sumOf { it.partnerNetAmount }
-            } else if (ord.partnerId.isNotBlank()) {
-                ord.partnerNetPayout.coerceAtLeast(0.0)
-            } else 0.0
-            val adminNet = (ord.totalAmount - partnerNet).coerceAtLeast(0.0)
-            val resolvedPartnerLabel = if (resolvedSplits.size > 1) {
-                resolvedSplits.joinToString(", ") { it.partnerName }
-            } else {
-                resolvedSplits.firstOrNull()?.partnerName ?: ord.partnerName.ifBlank { _storeProfile.value.storeName }
-            }
-            val entry = EscrowLedgerEntry(
-                id = "ESCTX-$orderId",
-                orderId = orderId,
-                customerId = ord.customerId,
-                customerPhone = ord.customerPhone,
-                partnerId = ord.partnerId,
-                partnerName = resolvedPartnerLabel,
-                grossAmount = ord.totalAmount,
-                platformFeeAmount = adminNet,
-                vendorPayoutAmount = partnerNet,
-                paymentReference = cleanRef,
-                paymentMode = CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT.name,
-                cashlessState = CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
-                status = EscrowStatus.HELD,
-                heldAt = nowMs,
-                releaseAfterAt = releaseDeadline,
-                note = note,
-                partnerSplits = resolvedSplits
-            )
-            val nextLedger = listOf(entry) + _escrowLedger.value.filterNot { it.orderId == orderId }
-            _escrowLedger.value = nextLedger
-            persistEscrowLedger(nextLedger)
-            creditPendingPartnerSharesForOrder(orderId = ord.orderId, portalRef = ord.paymentReference, orderFallback = ord)
-
-            val (cId, cEmail, cPhone) = resolveOrLinkCheckoutCustomerProfile(
-                name = ord.customerName,
-                phone = ord.customerPhone,
-                email = ord.customerEmail
-            )
-            val curWallet = _userWallet.value
-            val updatedWallet = curWallet.copy(
-                customerId = curWallet.customerId.ifBlank { cId },
-                customerEmail = curWallet.customerEmail.ifBlank { cEmail },
-                customerPhone = curWallet.customerPhone.ifBlank { cPhone },
-                lockedEscrowNaira = nextLedger.filter {
-                    it.status == EscrowStatus.HELD || it.status == EscrowStatus.DELIVERY_CONFIRMED
-                }.sumOf { it.grossAmount },
-                updatedAt = nowMs
-            )
-            _userWallet.value = updatedWallet
-            persistUserWallet(updatedWallet)
-
-            recordEscrowAuditLog(
-                orderId = orderId,
-                actorRole = "ADMIN",
-                actorId = "admin",
-                action = "ADMIN_CONVENTIONAL_ESCROW_LOCKED",
-                summary = "PIN-verified Admin confirmation of ₦${ord.totalAmount.toInt()} via $channelLabel (Ref: $cleanRef). Issued SHA-256 hashed Delivery OTP & locked 1-Hr Escrow."
-            )
-
-            ShopNotificationHelper.notifyPaymentConfirmedReceipt(
-                context = getApplication(),
-                orderId = orderId,
-                portalTitle = channelLabel,
-                amountText = "₦${String.format(Locale.US, "%,.0f", ord.totalAmount)}"
-            )
-            dispatchSupabasePushNotification(
-                title = "Transfer Confirmed — 1-Hr Escrow Locked ($orderId)",
-                body = "Your bank/OPay/Moniepoint payment to ${_storeProfile.value.storeName} is verified and locked in 1-Hour Escrow! Your 4-digit Delivery OTP is $otpPlain.",
-                category = "PAYMENT",
-                referenceId = orderId,
-                dedupKey = "conv_otp_issued_$orderId",
-                targetCustomerId = ord.customerId,
-                targetPhone = ord.customerPhone,
-                targetEmail = ord.customerEmail,
-                audience = "CUSTOMER"
-            )
-            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
-                repository.supabaseSync.upsertEscrowEntryToCloud(entry)
-                repository.supabaseSync.syncWalletStateToCloud(updatedWallet, null)
-                val sbCfg = repository.supabaseSync.getConfig()
-                paystackGateway.callEscrowEndpoint(
-                    supabaseUrl = sbCfg.url,
-                    supabaseAnonKey = sbCfg.anonKey,
-                    overrideEdgeBaseUrl = _storeProfile.value.paystackEdgeFunctionBaseUrl,
-                    action = "confirm_admin_conventional_escrow",
-                    orderId = orderId,
-                    customerId = ord.customerId,
-                    amountNaira = ord.totalAmount,
-                    reason = channelLabel,
-                    adminPin = adminPin,
-                    deliveryOtpHash = otpHash
-                )
-            }
-            onResult(true, otpPlain, "Verified Conventional Credit — Locked in 1-Hr Escrow! Delivery OTP: $otpPlain")
-        }
     }
 
     fun submitRiderDeliveryOtp(
@@ -16342,12 +16551,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         orders.filter {
             it.cashlessState != CashlessEscrowState.UNPAID ||
                 it.escrowStatus != EscrowStatus.NONE ||
-                it.cashlessPaymentMode == CashlessPaymentMode.ONLINE_ADMIN_CONVENTIONAL_OPAY_MONIEPOINT ||
-                it.paymentMethod == PaymentMethod.OPAY ||
-                it.paymentMethod == PaymentMethod.MONIEPOINT ||
-                it.paymentMethod == PaymentMethod.PALMPAY ||
-                it.paymentMethod == PaymentMethod.POS_TRANSFER ||
-                it.paymentReference.startsWith("CONV-", ignoreCase = true)
+                it.paymentMethod == PaymentMethod.PAYSTACK ||
+                it.paymentMethod == PaymentMethod.SAVED_CARD ||
+                it.paymentMethod == PaymentMethod.WALLET
         }.forEach { ord ->
             val existing = byOrderId[ord.orderId]
             val resolvedSplits = existing?.partnerSplits?.ifEmpty { resolvePartnerSplitsForOrder(ord) }
@@ -16441,6 +16647,170 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             disputesCount = disputeList.size,
             balanceLeftInEscrowNaira = lockedNaira + disputeNaira,
             totalReleasedAllTimeNaira = releasedEntries.sumOf { it.grossAmount }
+        )
+    }
+
+    fun formatYmdHm(timestampMillis: Long): String {
+        if (timestampMillis <= 0L) return "Pending"
+        return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(timestampMillis))
+    }
+
+    fun formatYmd(timestampMillis: Long): String {
+        val safe = timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(safe))
+    }
+
+    fun computeCustomerEscrowSummaries(): List<CustomerEscrowSummaryRow> {
+        val ordersById = allOrders.value.associateBy { it.orderId }
+        val combined = _escrowLedger.value.associateBy { it.orderId }.toMutableMap()
+        allOrders.value.filter { ord ->
+            ord.status != OrderStatus.CANCELLED &&
+                (ord.cashlessState != CashlessEscrowState.UNPAID ||
+                    ord.escrowStatus != EscrowStatus.NONE ||
+                    ord.isCreditAlertConfirmed)
+        }.forEach { ord ->
+            if (!combined.containsKey(ord.orderId)) {
+                val splits = resolvePartnerSplitsForOrder(ord)
+                val partnerNet = if (splits.isNotEmpty()) splits.sumOf { it.partnerNetAmount }
+                else if (ord.partnerId.isNotBlank()) ord.partnerNetPayout.coerceAtLeast(0.0) else 0.0
+                val adminNet = (ord.totalAmount - partnerNet).coerceAtLeast(0.0)
+                combined[ord.orderId] = EscrowLedgerEntry(
+                    id = "ESC-${ord.orderId}",
+                    orderId = ord.orderId,
+                    customerId = ord.customerId.ifBlank { ord.customerPhone.ifBlank { ord.customerName } },
+                    customerPhone = ord.customerPhone,
+                    partnerId = ord.partnerId,
+                    partnerName = ord.partnerName,
+                    grossAmount = ord.escrowAmount.takeIf { it > 0.0 } ?: ord.totalAmount,
+                    platformFeeAmount = adminNet,
+                    vendorPayoutAmount = partnerNet,
+                    paymentReference = ord.paymentReference,
+                    paymentMode = ord.cashlessPaymentMode.title,
+                    cashlessState = ord.cashlessState,
+                    status = ord.escrowStatus,
+                    heldAt = ord.createdAt,
+                    releasedAt = ord.buyerConfirmedDeliveryAt.takeIf {
+                        ord.escrowStatus == EscrowStatus.RELEASED || ord.cashlessState == CashlessEscrowState.RELEASED
+                    } ?: 0L,
+                    disputeFlag = ord.disputeFlag,
+                    partnerSplits = splits
+                )
+            }
+        }
+
+        val grouped = combined.values.groupBy { entry ->
+            val ord = ordersById[entry.orderId]
+            val phone = entry.customerPhone.ifBlank { ord?.customerPhone.orEmpty() }
+            val cid = entry.customerId.ifBlank { ord?.customerId.orEmpty() }
+            cid.ifBlank { phone }.ifBlank { ord?.customerName ?: "guest" }
+        }
+
+        return grouped.map { (key, entries) ->
+            val firstOrd = entries.firstNotNullOfOrNull { ordersById[it.orderId] }
+            val custName = firstOrd?.customerName?.ifBlank { "Customer" } ?: "Customer"
+            val custPhone = entries.firstNotNullOfOrNull { it.customerPhone.ifBlank { null } }
+                ?: firstOrd?.customerPhone.orEmpty()
+
+            val ongoingEntries = entries.filter {
+                it.status != EscrowStatus.RELEASED &&
+                    it.cashlessState != CashlessEscrowState.RELEASED &&
+                    it.status != EscrowStatus.REFUNDED &&
+                    it.cashlessState != CashlessEscrowState.REFUNDED
+            }
+            val releasedEntries = entries.filter {
+                it.status == EscrowStatus.RELEASED || it.cashlessState == CashlessEscrowState.RELEASED
+            }
+            val refundedEntries = entries.filter {
+                it.status == EscrowStatus.REFUNDED || it.cashlessState == CashlessEscrowState.REFUNDED
+            }
+
+            val txSummaries = entries.sortedByDescending { maxOf(it.heldAt, it.releasedAt, it.refundedAt) }
+                .map { e ->
+                    val stage = when {
+                        e.status == EscrowStatus.REFUNDED || e.cashlessState == CashlessEscrowState.REFUNDED -> "Refunded"
+                        e.status == EscrowStatus.RELEASED || e.cashlessState == CashlessEscrowState.RELEASED -> "Released"
+                        e.status == EscrowStatus.DISPUTED || e.cashlessState == CashlessEscrowState.DISPUTED_HOLD || e.disputeFlag -> "Disputed Hold"
+                        e.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION -> "1-Hr Inspection"
+                        else -> "Ongoing Lock"
+                    }
+                    val ts = maxOf(e.refundedAt, e.releasedAt, e.deliveredAt, e.heldAt)
+                    CustomerEscrowTxSummary(
+                        orderId = e.orderId,
+                        stageLabel = stage,
+                        paymentChannel = e.paymentMode.ifBlank { "Paystack" },
+                        grossAmountNaira = e.grossAmount,
+                        adminProfitNaira = e.platformFeeAmount,
+                        partnerPayoutNaira = e.vendorPayoutAmount,
+                        timestampMillis = ts,
+                        timestampFormatted = formatYmdHm(ts),
+                        releasedAtFormatted = if (e.releasedAt > 0L) formatYmdHm(e.releasedAt) else "",
+                        reference = e.paymentReference
+                    )
+                }
+
+            val latestTs = txSummaries.maxOfOrNull { it.timestampMillis } ?: 0L
+            val ongoingAmt = ongoingEntries.sumOf { it.grossAmount }
+            CustomerEscrowSummaryRow(
+                customerKey = key,
+                customerName = custName,
+                customerPhone = custPhone,
+                transactionCount = txSummaries.size,
+                ongoingEscrowNaira = ongoingAmt,
+                releasedNaira = releasedEntries.sumOf { it.grossAmount },
+                refundedNaira = refundedEntries.sumOf { it.grossAmount },
+                remainingEscrowBalanceNaira = ongoingAmt,
+                latestActivityMillis = latestTs,
+                latestTimestampFormatted = formatYmdHm(latestTs),
+                transactions = txSummaries
+            )
+        }.sortedByDescending { it.latestActivityMillis }
+    }
+
+    fun computeDailySalesAggregates(
+        dateYmd: String? = formatYmd(System.currentTimeMillis())
+    ): DailySalesAggregateReport {
+        val targetDate = dateYmd?.trim().orEmpty()
+        val dayOrders = allOrders.value.filter { ord ->
+            ord.status != OrderStatus.CANCELLED &&
+                (targetDate.isBlank() || formatYmd(ord.createdAt) == targetDate)
+        }
+        val grouped = dayOrders.groupBy { ord ->
+            ord.customerId.ifBlank { ord.customerPhone.ifBlank { ord.customerName.ifBlank { "guest" } } }
+        }
+        val rows = grouped.map { (key, ords) ->
+            val totalNaira = ords.sumOf { it.totalAmount }
+            val adminShare = ords.sumOf { ord ->
+                val splits = resolvePartnerSplitsForOrder(ord)
+                if (splits.isNotEmpty()) splits.sumOf { it.adminCommissionAmount }
+                else if (ord.partnerId.isNotBlank()) (ord.totalAmount - ord.partnerNetPayout).coerceAtLeast(0.0)
+                else ord.profit.coerceAtLeast(totalNaira * 0.10)
+            }
+            val partnerShare = (totalNaira - adminShare).coerceAtLeast(0.0)
+            val latestTs = ords.maxOfOrNull { it.createdAt } ?: 0L
+            DailySalesCustomerAggregate(
+                dateYmd = targetDate.ifBlank { "All Dates" },
+                customerKey = key,
+                customerName = ords.first().customerName.ifBlank { "Guest Shopper" },
+                customerPhone = ords.first().customerPhone,
+                orderCount = ords.size,
+                dailyTotalNaira = totalNaira,
+                paystackAdminProfitNaira = adminShare,
+                partnerPayoutShareNaira = partnerShare,
+                latestTimestampMillis = latestTs,
+                latestOrderTimeFormatted = formatYmdHm(latestTs)
+            )
+        }.sortedByDescending { it.dailyTotalNaira }
+        val aggregateTotal = rows.sumOf { it.dailyTotalNaira }
+        val adminProfitTotal = rows.sumOf { it.paystackAdminProfitNaira }
+        val partnerShareTotal = rows.sumOf { it.partnerPayoutShareNaira }
+        return DailySalesAggregateReport(
+            dateYmd = targetDate.ifBlank { "All Dates" },
+            totalDailySalesAllCustomers = aggregateTotal,
+            expectedNextDayPaystackSplitTotal = aggregateTotal,
+            adminTenPercentProfitTotal = adminProfitTotal,
+            partnerNetShareTotal = partnerShareTotal,
+            orderCount = dayOrders.size,
+            perCustomerSales = rows
         )
     }
 }

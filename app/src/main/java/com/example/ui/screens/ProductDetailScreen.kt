@@ -156,6 +156,7 @@ fun ProductDetailScreen(
     val currentCustomer by viewModel.currentCustomer.collectAsState()
     val selectedCurrency by viewModel.selectedCurrency.collectAsState()
     val allProductsList by viewModel.allProducts.collectAsState()
+    val cartLocks by viewModel.cartLocks.collectAsState()
     val isDeliveredOrderedProduct = remember(product?.id, product?.title, allOrders, currentCustomer?.id) {
         product != null && viewModel.hasVerifiedDeliveredPurchaseForProduct(product)
     }
@@ -246,11 +247,20 @@ fun ProductDetailScreen(
     }
 
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(adminPromo.isActive, adminPromo.expiresAtMillis) {
-        while (adminPromo.isActive && adminPromo.expiresAtMillis > System.currentTimeMillis()) {
+    LaunchedEffect(adminPromo.isActive, adminPromo.expiresAtMillis, cartLocks.size) {
+        while ((adminPromo.isActive && adminPromo.expiresAtMillis > System.currentTimeMillis()) || cartLocks.isNotEmpty()) {
             nowMillis = System.currentTimeMillis()
             delay(1000L)
         }
+    }
+    val reservedByOthersQty = remember(product.id, cartLocks, nowMillis) {
+        viewModel.reservedByOtherSessionQuantity(product.id, nowMillis)
+    }
+    val availableForSession = remember(product.id, product.stockQuantity, cartLocks, nowMillis) {
+        viewModel.availableStockForCurrentSession(product, nowMillis)
+    }
+    val isReservedInAnotherCart = remember(product.id, product.stockQuantity, cartLocks, nowMillis) {
+        viewModel.isReservedInAnotherCart(product, nowMillis)
     }
 
     Scaffold(
@@ -386,12 +396,13 @@ fun ProductDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val isOutOfStock = product.stockQuantity <= 0
+                        val isOutOfStock = availableForSession <= 0 && !isReservedInAnotherCart
                         val isCatalogLocked = product.isCatalogLocked ||
                             (product.partnerId.isNotBlank() && product.partnerId in lockedPartnerIds)
+                        val blockAddToCart = isOutOfStock || isCatalogLocked || isReservedInAnotherCart
                         Button(
                             onClick = {
-                                if (isCatalogLocked) return@Button
+                                if (blockAddToCart) return@Button
                                 viewModel.addToCart(
                                     product = product,
                                     brand = selectedBrand,
@@ -408,9 +419,13 @@ fun ProductDetailScreen(
                                     }
                                 )
                             },
-                            enabled = !isOutOfStock && !isCatalogLocked,
+                            enabled = !blockAddToCart,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isOutOfStock || isCatalogLocked) Color(0xFF6B7280) else MaterialTheme.colorScheme.primary
+                                containerColor = when {
+                                    isReservedInAnotherCart -> Color(0xFFD97706)
+                                    blockAddToCart -> Color(0xFF6B7280)
+                                    else -> MaterialTheme.colorScheme.primary
+                                }
                             ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -419,7 +434,7 @@ fun ProductDetailScreen(
                                 .testTag("detail_add_to_cart_button")
                         ) {
                             Icon(
-                                imageVector = if (isOutOfStock || isCatalogLocked) Icons.Default.Lock else Icons.Default.AddShoppingCart,
+                                imageVector = if (blockAddToCart) Icons.Default.Lock else Icons.Default.AddShoppingCart,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(20.dp)
@@ -428,6 +443,7 @@ fun ProductDetailScreen(
                             Text(
                                 text = when {
                                     isCatalogLocked -> "Display Only"
+                                    isReservedInAnotherCart -> "Reserved Elsewhere"
                                     isOutOfStock -> "Out of Stock"
                                     else -> "Add to Cart"
                                 },
@@ -438,20 +454,30 @@ fun ProductDetailScreen(
 
                         OutlinedButton(
                             onClick = {
-                                if (isCatalogLocked) {
-                                    Toast.makeText(context, "Display Only — Add-to-Cart paused until hosting is renewed.", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    viewModel.addToCart(
-                                        product = product,
-                                        brand = selectedBrand,
-                                        size = selectedSize,
-                                        color = selectedColor,
-                                        quantity = quantity,
-                                        customBargainPrice = appliedBargainPrice,
-                                        bargainNote = bargainResultMsg
-                                    )
-                                    Toast.makeText(context, "Opening Cart...", Toast.LENGTH_SHORT).show()
-                                    viewModel.navigateTo(AppScreen.CART)
+                                when {
+                                    isCatalogLocked -> Toast.makeText(context, "Display Only — Add-to-Cart paused until hosting is renewed.", Toast.LENGTH_SHORT).show()
+                                    isReservedInAnotherCart -> {
+                                        Toast.makeText(context, "Currently Reserved in Another Cart. Opening your cart...", Toast.LENGTH_SHORT).show()
+                                        viewModel.navigateTo(AppScreen.CART)
+                                    }
+                                    else -> {
+                                        viewModel.addToCart(
+                                            product = product,
+                                            brand = selectedBrand,
+                                            size = selectedSize,
+                                            color = selectedColor,
+                                            quantity = quantity,
+                                            customBargainPrice = appliedBargainPrice,
+                                            bargainNote = bargainResultMsg,
+                                            onFeedback = { success, msg ->
+                                                if (!success) {
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    viewModel.navigateTo(AppScreen.CART)
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             },
                             shape = RoundedCornerShape(14.dp),
@@ -461,14 +487,18 @@ fun ProductDetailScreen(
                                 .testTag("detail_buy_now_button")
                         ) {
                             Icon(
-                                imageVector = if (isCatalogLocked) Icons.Default.Lock else Icons.Default.ShoppingCart,
+                                imageVector = if (isCatalogLocked || isReservedInAnotherCart) Icons.Default.Lock else Icons.Default.ShoppingCart,
                                 contentDescription = null,
-                                tint = if (isCatalogLocked) Color(0xFF94A3B8) else MaterialTheme.colorScheme.primary,
+                                tint = if (isCatalogLocked || isReservedInAnotherCart) Color(0xFF94A3B8) else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isCatalogLocked) "Catalog Locked" else "View Cart",
+                                text = when {
+                                    isCatalogLocked -> "Catalog Locked"
+                                    isReservedInAnotherCart -> "View Cart"
+                                    else -> "View Cart"
+                                },
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
@@ -807,6 +837,47 @@ fun ProductDetailScreen(
                     }
                 }
 
+                if (isReservedInAnotherCart || reservedByOthersQty > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFFEF3C7),
+                        border = BorderStroke(1.5.dp, Color(0xFFD97706)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_reserved_elsewhere_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Reserved in another cart",
+                                tint = Color(0xFFB45309),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = if (isReservedInAnotherCart)
+                                        "CURRENTLY RESERVED IN ANOTHER CART"
+                                    else
+                                        "$reservedByOthersQty UNIT(S) RESERVED IN ANOTHER CART ($availableForSession AVAILABLE)",
+                                    color = Color(0xFF92400E),
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.5.sp
+                                )
+                                Text(
+                                    text = "15-minute atomic checkout lock active so shoppers never double-book the same stock unit. Expired locks release automatically.",
+                                    color = Color(0xFF78350F),
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // =========================================================================================
@@ -993,20 +1064,23 @@ fun ProductDetailScreen(
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = when {
-                                    product.stockQuantity == 0 -> Color(0xFFDC2626).copy(alpha = 0.15f)
-                                    product.stockQuantity <= 3 -> Color(0xFFF59E0B).copy(alpha = 0.15f)
+                                    isReservedInAnotherCart -> Color(0xFFD97706).copy(alpha = 0.16f)
+                                    availableForSession == 0 -> Color(0xFFDC2626).copy(alpha = 0.15f)
+                                    availableForSession <= 3 -> Color(0xFFF59E0B).copy(alpha = 0.15f)
                                     else -> SuccessGreen.copy(alpha = 0.15f)
                                 }
                             ) {
                                 Text(
                                     text = when {
-                                        product.stockQuantity == 0 -> "OUT OF STOCK"
-                                        product.stockQuantity <= 3 -> "LOW STOCK (${product.stockQuantity})"
-                                        else -> "${product.stockQuantity} in Stock"
+                                        isReservedInAnotherCart -> "RESERVED IN ANOTHER CART"
+                                        availableForSession == 0 -> "OUT OF STOCK"
+                                        availableForSession <= 3 -> "LOW STOCK ($availableForSession)"
+                                        else -> "$availableForSession in Stock"
                                     },
                                     color = when {
-                                        product.stockQuantity == 0 -> Color(0xFFDC2626)
-                                        product.stockQuantity <= 3 -> Color(0xFFF59E0B)
+                                        isReservedInAnotherCart -> Color(0xFFB45309)
+                                        availableForSession == 0 -> Color(0xFFDC2626)
+                                        availableForSession <= 3 -> Color(0xFFF59E0B)
                                         else -> SuccessGreen
                                     },
                                     fontSize = 11.sp,

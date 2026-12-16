@@ -109,6 +109,8 @@ fun ProductStandardCard(
     onToggleRestockWatch: (() -> Unit)? = null,
     isCatalogLocked: Boolean = false,
     isDeliveredOrdered: Boolean = false,
+    isReservedInAnotherCart: Boolean = false,
+    availableStockOverride: Int? = null,
     priceFormatter: ((Double) -> String)? = null
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -189,10 +191,11 @@ fun ProductStandardCard(
         "Sizes: ${product.availableSizes.take(3).joinToString("/")}"
     }
 
+    val effectiveStock = (availableStockOverride ?: product.stockQuantity).coerceAtLeast(0)
     val isExpired = product.expiryMonthsRemaining <= 0
     val isShortDated = product.expiryMonthsRemaining in 1..3
-    val isLowStock = product.stockQuantity in 1..2
-    val isOutOfStock = product.stockQuantity == 0
+    val isLowStock = !isReservedInAnotherCart && effectiveStock in 1..2
+    val isOutOfStock = !isReservedInAnotherCart && effectiveStock == 0
 
     Card(
         modifier = modifier
@@ -270,6 +273,22 @@ fun ProductStandardCard(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                         )
                     }
+                } else if (isReservedInAnotherCart && !isCatalogLocked) {
+                    Surface(
+                        shape = RoundedCornerShape(bottomEnd = 10.dp, topStart = 16.dp),
+                        color = Color(0xFFD97706),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .testTag("card_reserved_in_another_cart_badge_${product.id}")
+                    ) {
+                        Text(
+                            text = "⏳ RESERVED IN ANOTHER CART",
+                            color = Color.White,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
                 } else if (isLowStock || isOutOfStock) {
                     Surface(
                         shape = RoundedCornerShape(bottomEnd = 10.dp, topStart = 16.dp),
@@ -277,7 +296,7 @@ fun ProductStandardCard(
                         modifier = Modifier.align(Alignment.TopStart)
                     ) {
                         Text(
-                            text = if (isOutOfStock) "OUT OF STOCK" else "LOW STOCK (${product.stockQuantity} left)",
+                            text = if (isOutOfStock) "OUT OF STOCK" else "LOW STOCK ($effectiveStock left)",
                             color = Color.White,
                             fontSize = 8.5.sp,
                             fontWeight = FontWeight.Black,
@@ -465,7 +484,7 @@ fun ProductStandardCard(
                                     .size(30.dp)
                                     .clip(CircleShape)
                                     .testTag("card_add_to_cart_icon_${product.id}")
-                                    .clickable(enabled = !isCatalogLocked) {
+                                    .clickable(enabled = !isCatalogLocked && !isReservedInAnotherCart) {
                                         currentOnAddToCart(currentProduct)
                                         if (!isOutOfStock) {
                                             addedFeedback = true
@@ -478,17 +497,18 @@ fun ProductStandardCard(
                             ) {
                                 Icon(
                                     imageVector = when {
-                                        isCatalogLocked -> Icons.Default.Lock
+                                        isCatalogLocked || isReservedInAnotherCart -> Icons.Default.Lock
                                         addedFeedback -> Icons.Default.Check
                                         else -> Icons.Default.AddShoppingCart
                                     },
                                     contentDescription = when {
                                         isCatalogLocked -> "Display Only"
+                                        isReservedInAnotherCart -> "Currently Reserved in Another Cart"
                                         isOutOfStock -> "Out of Stock"
                                         else -> "Add to Cart"
                                     },
                                     tint = when {
-                                        isCatalogLocked || isOutOfStock -> Color(0xFF9CA3AF).copy(alpha = 0.65f)
+                                        isCatalogLocked || isOutOfStock || isReservedInAnotherCart -> Color(0xFF9CA3AF).copy(alpha = 0.65f)
                                         addedFeedback -> SuccessGreen
                                         else -> MaterialTheme.colorScheme.primary
                                     },
@@ -537,6 +557,7 @@ fun ProductStandardCard(
                             shape = RoundedCornerShape(4.dp),
                             color = when {
                                 isCatalogLocked -> Color(0xFF475569).copy(alpha = 0.16f)
+                                isReservedInAnotherCart -> Color(0xFFD97706).copy(alpha = 0.16f)
                                 isOutOfStock -> Color(0xFFDC2626).copy(alpha = 0.15f)
                                 isLowStock -> Color(0xFFEA580C).copy(alpha = 0.15f)
                                 else -> SuccessGreen.copy(alpha = 0.12f)
@@ -545,12 +566,14 @@ fun ProductStandardCard(
                             Text(
                                 text = when {
                                     isCatalogLocked -> "Display Only (Locked)"
+                                    isReservedInAnotherCart -> "Currently Reserved in Another Cart"
                                     isOutOfStock -> "Out of Stock (0 remaining)"
-                                    isLowStock -> "Low Stock: Only ${product.stockQuantity} remaining"
-                                    else -> "${product.stockQuantity} in stock"
+                                    isLowStock -> "Low Stock: Only $effectiveStock remaining"
+                                    else -> "$effectiveStock in stock"
                                 },
                                 color = when {
                                     isCatalogLocked -> Color(0xFF94A3B8)
+                                    isReservedInAnotherCart -> Color(0xFFB45309)
                                     isOutOfStock -> Color(0xFFDC2626)
                                     isLowStock -> Color(0xFFEA580C)
                                     else -> SuccessGreen

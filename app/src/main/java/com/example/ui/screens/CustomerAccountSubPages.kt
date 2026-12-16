@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
@@ -91,6 +92,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.AppScreen
@@ -369,6 +372,11 @@ fun WelcomeCustomerOnlyPage(
             val blockingOrders = remember(customer.id, allOrders, showDeleteAccountDialog) {
                 viewModel.getBlockingAccountDeletionOrders(customer)
             }
+            var confirmDeleteText by remember(customer.id) { mutableStateOf("") }
+            var confirmPasswordInput by remember(customer.id) { mutableStateOf("") }
+            val hasConfirmedInput = confirmDeleteText.trim().equals("DELETE", ignoreCase = true) ||
+                confirmPasswordInput.isNotBlank()
+
             AlertDialog(
                 onDismissRequest = { if (!isDeletingAccount) showDeleteAccountDialog = false },
                 title = { Text("Delete Account & Data?", fontWeight = FontWeight.Black) },
@@ -388,22 +396,46 @@ fun WelcomeCustomerOnlyPage(
                                     .testTag("account_deletion_escrow_blocker_banner")
                             ) {
                                 Text(
-                                    text = "Account deletion is currently blocked because you have ${blockingOrders.size} order(s) in active Paystack Escrow or unresolved Dispute (${blockingOrders.take(3).joinToString { it.orderId }}). Complete delivery confirmation or resolve disputes first.",
+                                    text = "Escrow Safety Lock: Deletion is blocked because you have ${blockingOrders.size} active batch/order(s) in transit, awaiting payment, or locked in Paystack escrow (${blockingOrders.take(3).joinToString { it.orderId }}). Complete delivery release or refund first.",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFFDC2626),
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
+                        } else {
+                            OutlinedTextField(
+                                value = confirmDeleteText,
+                                onValueChange = { confirmDeleteText = it },
+                                label = { Text("Type \"DELETE\" to confirm") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("delete_account_confirm_text_input")
+                            )
+                            OutlinedTextField(
+                                value = confirmPasswordInput,
+                                onValueChange = { confirmPasswordInput = it },
+                                label = { Text("Or enter Account Password") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("delete_account_password_input")
+                            )
                         }
                     }
                 },
                 confirmButton = {
                     Button(
-                        enabled = !isDeletingAccount,
+                        enabled = !isDeletingAccount && blockingOrders.isEmpty() && hasConfirmedInput,
                         onClick = {
                             isDeletingAccount = true
-                            viewModel.deleteCurrentCustomerAccount { ok, msg ->
+                            viewModel.deleteCurrentCustomerAccount(
+                                confirmationInput = confirmDeleteText,
+                                passwordInput = confirmPasswordInput
+                            ) { ok, msg ->
                                 isDeletingAccount = false
                                 if (ok) {
                                     showDeleteAccountDialog = false
@@ -412,7 +444,9 @@ fun WelcomeCustomerOnlyPage(
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
-                        modifier = Modifier.testTag("confirm_delete_customer_account_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("confirm_delete_customer_account_button")
                     ) {
                         Text(if (isDeletingAccount) "Deleting..." else "Delete Permanently", fontWeight = FontWeight.Bold)
                     }
@@ -420,7 +454,8 @@ fun WelcomeCustomerOnlyPage(
                 dismissButton = {
                     TextButton(
                         enabled = !isDeletingAccount,
-                        onClick = { showDeleteAccountDialog = false }
+                        onClick = { showDeleteAccountDialog = false },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text("Cancel")
                     }

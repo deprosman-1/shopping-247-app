@@ -446,7 +446,7 @@ fun AdminPartnerHubTab(
                         nairaFormat = nairaFormat,
                         dateTimeFmt = dateTimeFmt,
                         onBackToFolders = { selectedFolderId = null },
-                        onUpdateAccounts = { opayN, opayNm, monieN, monieNm ->
+                        onUpdateAccounts = { _, _, _, _ ->
                             viewModel.updatePartnerEditableTerms(
                                 partnerId = activeFolder.id,
                                 commissionPercent = activeFolder.stipulatedCommissionPercent,
@@ -454,12 +454,12 @@ fun AdminPartnerHubTab(
                                 periodUnit = activeFolder.periodUnit,
                                 monthlyHostingPayment = activeFolder.monthlyHostingPayment,
                                 hostingDuration = activeFolder.hostingDuration,
-                                opayNumber = opayN,
-                                opayName = opayNm,
-                                moniepointNumber = monieN,
-                                moniepointName = monieNm
+                                opayNumber = "",
+                                opayName = "",
+                                moniepointNumber = "",
+                                moniepointName = ""
                             )
-                            Toast.makeText(context, "Folder OPay/Moniepoint accounts saved!", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Paystack settlement configuration synchronized!", Toast.LENGTH_SHORT).show()
                         },
                         onSaveReportPdf = { period ->
                             pendingReportForSave = activeFolder to period
@@ -893,10 +893,6 @@ private fun AdminPartnerAgreementsSection(
         var editPeriodUnit by remember(partner.id, partner.periodUnit) { mutableStateOf(partner.periodUnit) }
         var editMonthlyPay by remember(partner.id, partner.monthlyHostingPayment) { mutableStateOf(partner.monthlyHostingPayment.toInt().toString()) }
         var editDuration by remember(partner.id, partner.hostingDuration) { mutableStateOf(partner.hostingDuration) }
-        var editOpayNum by remember(partner.id, partner.opayAccountNumber) { mutableStateOf(partner.opayAccountNumber) }
-        var editOpayName by remember(partner.id, partner.opayAccountName) { mutableStateOf(partner.opayAccountName) }
-        var editMonieNum by remember(partner.id, partner.moniepointAccountNumber) { mutableStateOf(partner.moniepointAccountNumber) }
-        var editMonieName by remember(partner.id, partner.moniepointAccountName) { mutableStateOf(partner.moniepointAccountName) }
         var editIdentifierLabel by remember(partner.id, partner.partnerIdentifierLabel) { mutableStateOf(partner.partnerIdentifierLabel) }
         var editIdentifierIcon by remember(partner.id, partner.partnerIdentifierIcon) { mutableStateOf(partner.partnerIdentifierIcon.ifBlank { "🏷️" }) }
         var adminSignatoryName by remember(partner.id) { mutableStateOf(partner.adminCounterSignatureName.ifBlank { "Shoppapp Management" }) }
@@ -1135,36 +1131,17 @@ private fun AdminPartnerAgreementsSection(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = editOpayNum,
-                            onValueChange = { editOpayNum = it.filter { c -> c.isDigit() } },
-                            label = { Text("Folder OPay No.") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = editOpayName,
-                            onValueChange = { editOpayName = it },
-                            label = { Text("OPay Name") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = editMonieNum,
-                            onValueChange = { editMonieNum = it.filter { c -> c.isDigit() } },
-                            label = { Text("Folder Moniepoint No.") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = editMonieName,
-                            onValueChange = { editMonieName = it },
-                            label = { Text("Moniepoint Name") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = PaystackTeal.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Settlement routes uniformly via Paystack Automated Split (managed under Partner Folder -> Paystack Split Rule).",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(10.dp)
                         )
                     }
 
@@ -1267,10 +1244,10 @@ private fun AdminPartnerAgreementsSection(
                                     editPeriodUnit,
                                     editMonthlyPay.toDoubleOrNull() ?: partner.monthlyHostingPayment,
                                     editDuration,
-                                    editOpayNum,
-                                    editOpayName,
-                                    editMonieNum,
-                                    editMonieName,
+                                    "",
+                                    "",
+                                    "",
+                                    "",
                                     editIdentifierLabel,
                                     editIdentifierIcon
                                 )
@@ -1334,10 +1311,10 @@ private fun AdminPartnerAgreementsSection(
                                         editPeriodUnit,
                                         editMonthlyPay.toDoubleOrNull() ?: partner.monthlyHostingPayment,
                                         editDuration,
-                                        editOpayNum,
-                                        editOpayName,
-                                        editMonieNum,
-                                        editMonieName,
+                                        "",
+                                        "",
+                                        "",
+                                        "",
                                         editIdentifierLabel,
                                         editIdentifierIcon
                                     )
@@ -1362,10 +1339,10 @@ private fun AdminPartnerAgreementsSection(
                                     editPeriodUnit,
                                     editMonthlyPay.toDoubleOrNull() ?: partner.monthlyHostingPayment,
                                     editDuration,
-                                    editOpayNum,
-                                    editOpayName,
-                                    editMonieNum,
-                                    editMonieName,
+                                    "",
+                                    "",
+                                    "",
+                                    "",
                                     editIdentifierLabel,
                                     editIdentifierIcon
                                 )
@@ -1812,27 +1789,11 @@ private fun AdminSinglePartnerFolderAnalytics(
 ) {
     val context = LocalContext.current
     var reportPeriod by remember { mutableStateOf(SalesReportPeriod.DAILY) }
-    var opayNum by remember(folder.id) { mutableStateOf(folder.opayAccountNumber) }
-    var opayNm by remember(folder.id) { mutableStateOf(folder.opayAccountName) }
-    var monieNum by remember(folder.id) { mutableStateOf(folder.moniepointAccountNumber) }
-    var monieNm by remember(folder.id) { mutableStateOf(folder.moniepointAccountName) }
     var psBankCode by remember(folder.id, folder.paystackBankCode) {
-        mutableStateOf(
-            folder.paystackBankCode.ifBlank {
-                when {
-                    folder.opayAccountNumber.isNotBlank() -> "999992"
-                    folder.moniepointAccountNumber.isNotBlank() -> "50515"
-                    else -> "999992"
-                }
-            }
-        )
+        mutableStateOf(folder.paystackBankCode.ifBlank { "999992" })
     }
     var psAccountNum by remember(folder.id, folder.paystackAccountNumber) {
-        mutableStateOf(
-            folder.paystackAccountNumber.ifBlank {
-                folder.opayAccountNumber.ifBlank { folder.moniepointAccountNumber }
-            }
-        )
+        mutableStateOf(folder.paystackAccountNumber)
     }
     var psAccountNm by remember(folder.id, folder.paystackAccountName) {
         mutableStateOf(folder.paystackAccountName.ifBlank { folder.businessName })
@@ -2258,41 +2219,6 @@ private fun AdminSinglePartnerFolderAnalytics(
                 TextButton(onClick = { showTerminateDialog = false }) { Text("Cancel") }
             }
         )
-    }
-
-    // Separate Folder Payment Accounts (OPay & Moniepoint) + Auto Alert Status
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.AccountBalance, contentDescription = null, tint = OPayGreen, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Folder Payment Accounts (OPay & Moniepoint)", fontWeight = FontWeight.Black, fontSize = 13.sp)
-            }
-            Text(
-                text = "Customer checkout for ${folder.businessName}'s items routes via Paystack One-Time Account / OPay & triggers automated payment alerts to both Shoppapp and ${folder.businessName}.",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = opayNum, onValueChange = { opayNum = it.filter { c -> c.isDigit() } }, label = { Text("OPay Account No.") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = opayNm, onValueChange = { opayNm = it }, label = { Text("OPay Account Name") }, singleLine = true, modifier = Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = monieNum, onValueChange = { monieNum = it.filter { c -> c.isDigit() } }, label = { Text("Moniepoint Account No.") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = monieNm, onValueChange = { monieNm = it }, label = { Text("Moniepoint Name") }, singleLine = true, modifier = Modifier.weight(1f))
-            }
-            Button(
-                onClick = { onUpdateAccounts(opayNum, opayNm, monieNum, monieNm) },
-                colors = ButtonDefaults.buttonColors(containerColor = OPayGreen, contentColor = Color.White),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            ) {
-                Text("Save Folder Settlement Accounts", fontWeight = FontWeight.Bold)
-            }
-        }
     }
 
     // Paystack Split Settlement & Hosting Fee Auto-Deduction Card

@@ -1404,23 +1404,34 @@ class PaystackGatewayService {
 
     fun buildEdgeFunctionSetupGuide(): String {
         return """
-            === SHOPPAPP 100% CASHLESS PAYSTACK & 1-HR ESCROW EDGE FUNCTIONS ===
-            1. In Supabase Dashboard -> Edge Functions -> Secrets:
+            === SHOPPAPP UNIFORM PAYSTACK & ESCROW MANUAL SETUP ===
+            1. IN-APP MANUAL SETTINGS (Admin Control Room -> Store & Security):
+               - Paystack Public Key: pk_live_... (or pk_test_...)
+               - Primary Settlement Bank Name, 10-digit NUBAN & Account Name
+               - Accepted Card Brands & Paystack Channels (card,bank,bank_transfer,ussd,qr,payattitude)
+               - VIP Package Price & Rules (Admin Control Room -> Delivery Options)
+
+            2. SUPABASE EDGE FUNCTION SECRETS (Supabase Dashboard -> Edge Functions -> Secrets):
                supabase secrets set PAYSTACK_SECRET_KEY=sk_live_xxxxxxxxx
+               supabase secrets set ADMIN_ACTION_PIN=2468
+               supabase secrets set CRON_SECRET=your_random_cron_secret
+               supabase secrets set ADMIN_PAYSTACK_RECIPIENT_CODE=RCP_xxxxxxxxx
                (NEVER put sk_live_... inside GitHub or Android source code!)
 
-            2. Deploy the Cashless Escrow Edge Functions (in repo supabase/functions/):
+            3. DEPLOY ALL 9 PAYSTACK & ESCROW EDGE FUNCTIONS (repo supabase/functions/):
                supabase functions deploy create-paystack-payment --no-verify-jwt
                supabase functions deploy paystack-webhook --no-verify-jwt
-               supabase functions deploy paystack-verify --no-verify-jwt
-               supabase functions deploy paystack-escrow --no-verify-jwt
                supabase functions deploy verify-delivery-otp --no-verify-jwt
                supabase functions deploy process-escrow-releases --no-verify-jwt
                supabase functions deploy initiate-escrow-refund --no-verify-jwt
                supabase functions deploy paystack-init --no-verify-jwt
+               supabase functions deploy paystack-verify --no-verify-jwt
+               supabase functions deploy paystack-escrow --no-verify-jwt
+               supabase functions deploy paystack-subaccount --no-verify-jwt
 
-            3. Set Paystack Webhook URL:
-               https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/paystack-webhook
+            4. PAYSTACK DASHBOARD -> Settings -> API Keys & Webhooks:
+               - Webhook URL: https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/paystack-webhook
+               - Callback URL: depros://paystack-callback
         """.trimIndent()
     }
 }
