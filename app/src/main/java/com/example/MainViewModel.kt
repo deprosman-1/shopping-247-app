@@ -7070,35 +7070,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .map { it.parentOrderId }
             .toSet()
 
+        val escrowLedgerByOrderId = _escrowLedger.value.associateBy { it.orderId }
+        val escrowMetaByOrderId = _orderEscrowMetaMap.value
+
         return allOrders.value.filter { ord ->
             val belongsToCustomer = (customer.id.isNotBlank() && ord.customerId == customer.id) ||
                 (custPhoneTail.length >= 7 && ord.customerPhone.filter { it.isDigit() }.takeLast(10) == custPhoneTail)
             if (!belongsToCustomer) return@filter false
             if (ord.status == OrderStatus.CANCELLED) return@filter false
 
-            val activeEscrow = ord.escrowStatus in setOf(
+            val ledgerEntry = escrowLedgerByOrderId[ord.orderId]
+            val metaEntry = escrowMetaByOrderId[ord.orderId]
+            val effectiveEscrowStatus = when {
+                metaEntry != null && metaEntry.escrowStatus != EscrowStatus.NONE -> metaEntry.escrowStatus
+                ledgerEntry != null && ledgerEntry.status != EscrowStatus.NONE -> ledgerEntry.status
+                else -> ord.escrowStatus
+            }
+            val effectiveCashlessState = when {
+                metaEntry != null && metaEntry.cashlessState != CashlessEscrowState.UNPAID -> metaEntry.cashlessState
+                ledgerEntry != null && ledgerEntry.cashlessState != CashlessEscrowState.UNPAID -> ledgerEntry.cashlessState
+                else -> ord.cashlessState
+            }
+
+            val activeEscrow = effectiveEscrowStatus in setOf(
                 EscrowStatus.HELD,
                 EscrowStatus.DELIVERY_CONFIRMED,
                 EscrowStatus.DISPUTED
-            ) || ord.cashlessState in setOf(
+            ) || effectiveCashlessState in setOf(
                 CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
                 CashlessEscrowState.IN_ESCROW_1HR_INSPECTION,
                 CashlessEscrowState.DISPUTED_HOLD
             )
             val unresolvedDispute = (ord.disputeFlag || ord.orderId in activeReturnOrderIds) &&
-                ord.cashlessState != CashlessEscrowState.REFUNDED &&
-                ord.escrowStatus != EscrowStatus.REFUNDED
+                effectiveCashlessState != CashlessEscrowState.REFUNDED &&
+                effectiveEscrowStatus != EscrowStatus.REFUNDED
             val inTransitOrActiveBatch = ord.status != OrderStatus.DELIVERED &&
-                ord.escrowStatus != EscrowStatus.RELEASED &&
-                ord.escrowStatus != EscrowStatus.REFUNDED &&
-                ord.cashlessState != CashlessEscrowState.RELEASED &&
-                ord.cashlessState != CashlessEscrowState.REFUNDED &&
+                effectiveEscrowStatus != EscrowStatus.RELEASED &&
+                effectiveEscrowStatus != EscrowStatus.REFUNDED &&
+                effectiveCashlessState != CashlessEscrowState.RELEASED &&
+                effectiveCashlessState != CashlessEscrowState.REFUNDED &&
                 (ord.status == OrderStatus.OUT_FOR_DELIVERY || ord.orderId in activePickupParentOrderIds)
             val awaitingPayment = ord.status == OrderStatus.PENDING_VERIFICATION &&
                 !ord.isCreditAlertConfirmed &&
                 ord.creditVerificationStatus != CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED &&
-                ord.cashlessState != CashlessEscrowState.REFUNDED &&
-                ord.escrowStatus != EscrowStatus.REFUNDED
+                effectiveCashlessState != CashlessEscrowState.REFUNDED &&
+                effectiveEscrowStatus != EscrowStatus.REFUNDED
             activeEscrow || unresolvedDispute || inTransitOrActiveBatch || awaitingPayment
         }
     }

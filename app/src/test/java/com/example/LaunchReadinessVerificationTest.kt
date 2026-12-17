@@ -72,6 +72,15 @@ class LaunchReadinessVerificationTest {
         }
     }
 
+    private suspend fun pumpUntil(timeoutMs: Long = 5000L, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(25)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+    }
+
     @Test
     fun adminExclusiveOfflinePreOrder_neverTouchesCart_andSupportsPrivatePartnerSourcing() = runBlocking {
         val ok = viewModel.submitPreOrderRequest(
@@ -185,16 +194,20 @@ class LaunchReadinessVerificationTest {
     @Test
     fun accountDeletion_isBlockedDuringActiveEscrow_andAllowedAfterRelease() = runBlocking {
         var registered = false
+        var signUpDone = false
         viewModel.signUp(
             name = "Zainab Musa",
             pass = "Secure123!",
             phone = "08099887766",
             address = "14 Maitama Crescent, Abuja",
             email = "zainab@example.com",
-            onSuccess = { registered = true },
-            onError = {}
+            onSuccess = {
+                registered = true
+                signUpDone = true
+            },
+            onError = { signUpDone = true }
         )
-        pumpLooper(8)
+        pumpUntil { signUpDone }
         assertTrue(registered)
 
         val prod = ProductEntity(
@@ -219,13 +232,15 @@ class LaunchReadinessVerificationTest {
             createdAt = System.currentTimeMillis()
         )
         dao.insertProducts(listOf(prod))
-        pumpLooper(6)
+        pumpUntil { viewModel.allProducts.value.any { it.id == "prod-escrow-guard" } }
 
         val liveProd = viewModel.allProducts.value.first { it.id == "prod-escrow-guard" }
         viewModel.addToCart(liveProd, quantity = 1)
         pumpLooper(4)
 
         var placedOrder: Order? = null
+        var placeDone = false
+        var placeErr = ""
         viewModel.placeOrder(
             customerName = "Zainab Musa",
             customerEmail = "zainab@example.com",
@@ -239,40 +254,56 @@ class LaunchReadinessVerificationTest {
             deliveryFeeAmount = 2000.0,
             isCreditAlertReceived = true,
             creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED,
-            onSuccess = { placedOrder = it },
-            onFailure = {}
+            onSuccess = {
+                placedOrder = it
+                placeDone = true
+            },
+            onFailure = {
+                placeErr = it
+                placeDone = true
+            }
         )
-        pumpLooper(8)
-        assertNotNull(placedOrder)
+        pumpUntil { placeDone && viewModel.allOrders.value.any { it.orderId == placedOrder?.orderId } }
+        assertNotNull("Order placement failed: $placeErr", placedOrder)
 
         val blockers = viewModel.getBlockingAccountDeletionOrders()
         assertTrue("Active escrow order must block deletion", blockers.any { it.orderId == placedOrder!!.orderId })
 
         var deleteAttemptOk = true
         var deleteAttemptMsg = ""
+        var deleteAttemptDone = false
         viewModel.deleteCurrentCustomerAccount { ok, msg ->
             deleteAttemptOk = ok
             deleteAttemptMsg = msg
+            deleteAttemptDone = true
         }
-        pumpLooper(4)
+        pumpUntil { deleteAttemptDone }
         assertFalse(deleteAttemptOk)
         assertTrue(deleteAttemptMsg.contains("blocked", ignoreCase = true))
         assertNotNull(viewModel.currentCustomer.value)
 
         // Release escrow and verify deletion succeeds
         var releasedOk = false
-        viewModel.adminReleaseEscrowForOrder(placedOrder!!.orderId) { ok, _ ->
+        var releaseDone = false
+        var releaseMsg = ""
+        viewModel.adminReleaseEscrowForOrder(placedOrder!!.orderId) { ok, msg ->
             releasedOk = ok
+            releaseMsg = msg
+            releaseDone = true
         }
-        pumpLooper(8)
-        assertTrue(releasedOk)
+        pumpUntil { releaseDone }
+        assertTrue("Release failed: $releaseMsg", releasedOk)
 
         var deletedOk = false
-        viewModel.deleteCurrentCustomerAccount { ok, _ ->
+        var deletedDone = false
+        var deletedMsg = ""
+        viewModel.deleteCurrentCustomerAccount { ok, msg ->
             deletedOk = ok
+            deletedMsg = msg
+            deletedDone = true
         }
-        pumpLooper(8)
-        assertTrue(deletedOk)
+        pumpUntil { deletedDone }
+        assertTrue("Deletion failed (done=$deletedDone): $deletedMsg", deletedOk)
         assertEquals(null, viewModel.currentCustomer.value)
     }
 
