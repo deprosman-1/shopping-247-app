@@ -1247,10 +1247,11 @@ BEGIN
           OR UPPER(COALESCE(escrow_status, '')) IN ('HELD', 'DELIVERY_CONFIRMED', 'DISPUTED')
       );
 
-    SELECT COUNT(*) INTO v_blocking_batches FROM public.shipment_batches
-    WHERE customer_id = p_customer_id
-      AND handover_verified_at IS NULL
-      AND UPPER(COALESCE(batch_status, '')) NOT IN ('CANCELLED', 'REFUNDED', 'HANDED_OVER');
+    SELECT COUNT(*) INTO v_blocking_batches FROM public.shipment_batches sb
+    JOIN public.orders o ON o.order_id = sb.order_id
+    WHERE o.customer_id = p_customer_id
+      AND sb.handover_verified_at IS NULL
+      AND UPPER(COALESCE(sb.batch_status, '')) NOT IN ('CANCELLED', 'REFUNDED', 'HANDED_OVER');
 
     IF v_blocking_escrow > 0 OR v_blocking_dispute > 0 OR v_blocking_orders > 0 OR v_blocking_batches > 0 THEN
         RETURN jsonb_build_object(

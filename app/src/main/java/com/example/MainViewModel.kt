@@ -7088,8 +7088,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val unresolvedDispute = (ord.disputeFlag || ord.orderId in activeReturnOrderIds) &&
                 ord.cashlessState != CashlessEscrowState.REFUNDED &&
                 ord.escrowStatus != EscrowStatus.REFUNDED
-            val inTransitOrActiveBatch = ord.status == OrderStatus.OUT_FOR_DELIVERY ||
-                ord.orderId in activePickupParentOrderIds
+            val inTransitOrActiveBatch = ord.status != OrderStatus.DELIVERED &&
+                ord.escrowStatus != EscrowStatus.RELEASED &&
+                ord.escrowStatus != EscrowStatus.REFUNDED &&
+                ord.cashlessState != CashlessEscrowState.RELEASED &&
+                ord.cashlessState != CashlessEscrowState.REFUNDED &&
+                (ord.status == OrderStatus.OUT_FOR_DELIVERY || ord.orderId in activePickupParentOrderIds)
             val awaitingPayment = ord.status == OrderStatus.PENDING_VERIFICATION &&
                 !ord.isCreditAlertConfirmed &&
                 ord.creditVerificationStatus != CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED &&
@@ -14472,6 +14476,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 creditPendingPartnerSharesForOrder(orderId = ord.orderId, portalRef = ord.paymentReference, orderFallback = ord)
                 repository.updateOrderStatus(orderId, OrderStatus.DELIVERED, cleanReason)
             }
+            if (_orderPickupBatches.value.any { it.parentOrderId == orderId && it.milestoneStage != PickupMilestoneStage.PAID_AND_COLLECTED }) {
+                val updatedBatches = _orderPickupBatches.value.map { batch ->
+                    if (batch.parentOrderId == orderId && batch.milestoneStage != PickupMilestoneStage.CANCELLED_UNCOLLECTED) {
+                        batch.copy(milestoneStage = PickupMilestoneStage.PAID_AND_COLLECTED)
+                    } else batch
+                }
+                _orderPickupBatches.value = updatedBatches
+                DeliveryZoneHelper.saveOrderPickupBatches(getApplication(), updatedBatches)
+            }
             val updatedWallet = _userWallet.value.copy(
                 lockedEscrowNaira = nextLedger.filter {
                     it.status == EscrowStatus.HELD || it.status == EscrowStatus.DELIVERY_CONFIRMED
@@ -14563,6 +14576,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     OrderStatus.CANCELLED,
                     "Escrow Refunded to Customer Wallet: $cleanReason"
                 )
+            }
+            if (_orderPickupBatches.value.any { it.parentOrderId == orderId && it.milestoneStage != PickupMilestoneStage.CANCELLED_UNCOLLECTED }) {
+                val updatedBatches = _orderPickupBatches.value.map { batch ->
+                    if (batch.parentOrderId == orderId) {
+                        batch.copy(milestoneStage = PickupMilestoneStage.CANCELLED_UNCOLLECTED)
+                    } else batch
+                }
+                _orderPickupBatches.value = updatedBatches
+                DeliveryZoneHelper.saveOrderPickupBatches(getApplication(), updatedBatches)
             }
             creditInternalWalletRefund(
                 order = targetOrder,
