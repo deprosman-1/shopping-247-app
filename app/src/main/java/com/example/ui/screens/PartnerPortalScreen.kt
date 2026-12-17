@@ -59,12 +59,18 @@ import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -79,8 +85,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -147,6 +155,9 @@ fun PartnerPortalScreen(
     val allProducts by viewModel.allProducts.collectAsState()
     val transactions by viewModel.partnerTransactions.collectAsState()
     val storeProfile by viewModel.storeProfile.collectAsState()
+    val adminPromo by viewModel.adminPromo.collectAsState()
+    val adminBargainConfig by viewModel.adminBargainConfig.collectAsState()
+    val adminLoyaltyOfferConfig by viewModel.adminLoyaltyOfferConfig.collectAsState()
     val isWideDualAxisMode by viewModel.isWideDualAxisMode.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = MOU Form, 1 = Upload Products, 2 = Partner Offline Sale Login
@@ -167,7 +178,7 @@ fun PartnerPortalScreen(
         SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
     }
 
-    // Shared sample/pre-fill fields from MOU Form -> Staging Product Upload Tab
+    // Shared sample/pre-fill fields from MOU Form / Restock New Brand -> Staging Product Upload Tab
     var uploadCategory by rememberSaveable { mutableStateOf(ProductCategory.CLOTHES.displayName) }
     var uploadProductName by rememberSaveable { mutableStateOf("") }
     var uploadBrand by rememberSaveable { mutableStateOf("") }
@@ -178,6 +189,8 @@ fun PartnerPortalScreen(
     var uploadPromoPercent by rememberSaveable { mutableStateOf("0") }
     var uploadCommissionPercent by rememberSaveable { mutableStateOf("10.0") }
     var uploadImageUri by rememberSaveable { mutableStateOf("") }
+    var uploadPartnerProductId by rememberSaveable { mutableStateOf("") }
+    var uploadExpiryMonths by rememberSaveable { mutableStateOf("12") }
 
     // PDF Save Launcher for MOU
     var pendingPdfPartner by remember { mutableStateOf<PartnerOrganization?>(null) }
@@ -336,18 +349,24 @@ fun PartnerPortalScreen(
                     var monthlyHostingPayment by rememberSaveable { mutableStateOf("15000") }
                     var commissionPercent by rememberSaveable { mutableStateOf("10.0") }
 
-                    // Dedicated Paystack Split Settlement Account
-                    var paystackBankCode by rememberSaveable { mutableStateOf("999992") }
+                    // Dedicated Paystack Split Settlement Business Account (Conventional Nigerian Banks)
+                    var paystackBankCode by rememberSaveable { mutableStateOf("044") }
                     var paystackAccountNum by rememberSaveable { mutableStateOf("") }
                     var paystackAccountName by rememberSaveable { mutableStateOf("") }
+                    var isBusinessAccountVerified by rememberSaveable { mutableStateOf(false) }
+                    var isVerifyingBusinessAccount by remember { mutableStateOf(false) }
+                    var businessVerifyMessage by rememberSaveable { mutableStateOf("") }
+                    var verifiedBusinessBankName by rememberSaveable { mutableStateOf("") }
                     var autoDeductHostingSplit by rememberSaveable { mutableStateOf(true) }
                     var mouBargainAgreed by rememberSaveable { mutableStateOf(true) }
                     var mouPromoAgreed by rememberSaveable { mutableStateOf(true) }
                     var mouLoyaltyAgreed by rememberSaveable { mutableStateOf(false) }
 
-                    // Dual Signatures
+                    // Dual Signatures & Post-Signature Terms Acceptance
                     var partnerSignatoryName by rememberSaveable { mutableStateOf("") }
                     var partnerSignatureStrokes by rememberSaveable { mutableStateOf("") }
+                    var mouTermsReadChecked by rememberSaveable { mutableStateOf(false) }
+                    var mouTermsDecision by rememberSaveable { mutableStateOf("") } // "", "ACCEPTED", "DECLINED"
 
                     Column(
                         modifier = Modifier
@@ -671,13 +690,86 @@ fun PartnerPortalScreen(
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                OutlinedTextField(
-                                    value = sampleProductName,
-                                    onValueChange = { sampleProductName = it },
-                                    label = { Text("Product Name") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                var sampleCategoryDropdownExpanded by remember { mutableStateOf(false) }
+                                ExposedDropdownMenuBox(
+                                    expanded = sampleCategoryDropdownExpanded,
+                                    onExpandedChange = { sampleCategoryDropdownExpanded = !sampleCategoryDropdownExpanded },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("partner_mou_product_category_dropdown")
+                                ) {
+                                    OutlinedTextField(
+                                        value = primaryCategory,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("Intended Hosting Product Category (All App Categories) *") },
+                                        trailingIcon = {
+                                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = sampleCategoryDropdownExpanded)
+                                        },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .menuAnchor()
+                                            .fillMaxWidth()
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = sampleCategoryDropdownExpanded,
+                                        onDismissRequest = { sampleCategoryDropdownExpanded = false }
+                                    ) {
+                                        ProductCategory.entries.forEach { cat ->
+                                            DropdownMenuItem(
+                                                text = { Text(cat.displayName, fontWeight = FontWeight.SemiBold) },
+                                                onClick = {
+                                                    selectedCategories = listOf(cat.displayName) +
+                                                        selectedCategories.filterNot { it.equals(cat.displayName, ignoreCase = true) }
+                                                    if (sampleProductName.isBlank()) {
+                                                        sampleProductName = "${cat.displayName} Hosting Line"
+                                                    }
+                                                    sampleCategoryDropdownExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                var productNameCatMenuExpanded by remember { mutableStateOf(false) }
+                                ExposedDropdownMenuBox(
+                                    expanded = productNameCatMenuExpanded,
+                                    onExpandedChange = { productNameCatMenuExpanded = !productNameCatMenuExpanded },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("partner_mou_product_name_dropdown")
+                                ) {
+                                    OutlinedTextField(
+                                        value = sampleProductName,
+                                        onValueChange = { sampleProductName = it },
+                                        label = { Text("Product Name / Select Category *") },
+                                        placeholder = { Text("Type product name or tap dropdown for app categories") },
+                                        trailingIcon = {
+                                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = productNameCatMenuExpanded)
+                                        },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .menuAnchor()
+                                            .fillMaxWidth()
+                                            .testTag("partner_mou_sample_product_name_input")
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = productNameCatMenuExpanded,
+                                        onDismissRequest = { productNameCatMenuExpanded = false }
+                                    ) {
+                                        ProductCategory.entries.forEach { cat ->
+                                            DropdownMenuItem(
+                                                text = { Text("${cat.displayName} (Category)", fontSize = 13.sp) },
+                                                onClick = {
+                                                    sampleProductName = cat.displayName
+                                                    selectedCategories = listOf(cat.displayName) +
+                                                        selectedCategories.filterNot { it.equals(cat.displayName, ignoreCase = true) }
+                                                    productNameCatMenuExpanded = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedTextField(
                                         value = sampleBrand,
@@ -704,13 +796,13 @@ fun PartnerPortalScreen(
                                         singleLine = true,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    OutlinedTextField(
+                                    SelectablePercentDropdownField(
                                         value = samplePromoPercent,
                                         onValueChange = { samplePromoPercent = it.filter { c -> c.isDigit() } },
-                                        label = { Text("Promo % (Optional)") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true,
-                                        modifier = Modifier.weight(0.8f)
+                                        label = "Promo % (Opt)",
+                                        presets = listOf("0", "5", "10", "15", "20", "25", "30", "40", "50"),
+                                        modifier = Modifier.weight(0.85f),
+                                        fieldTestTag = "partner_mou_sample_promo_percent_input"
                                     )
                                 }
 
@@ -854,25 +946,80 @@ fun PartnerPortalScreen(
                                     }
                                 }
 
-                                OutlinedTextField(
+                                SelectablePercentDropdownField(
                                     value = commissionPercent,
                                     onValueChange = { commissionPercent = it.filter { c -> c.isDigit() || c == '.' } },
-                                    label = { Text("Stipulated % Offer Paid to Shoppapp per Product (Editable)") },
+                                    label = "Stipulated % Offer Paid to ${storeProfile.storeName} per Product (Dropdown or Custom)",
+                                    presets = listOf("5.0", "7.5", "10.0", "12.5", "15.0", "20.0", "25.0", "30.0"),
                                     supportingText = {
-                                        Text("Example: 10% paid to Shoppapp per unit sold; editable per product during upload or Admin verification.")
+                                        Text("Select a percentage tier from the dropdown or type custom % (paid to ${storeProfile.storeName} per unit sold).")
                                     },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth().testTag("partner_commission_percent_input")
+                                    modifier = Modifier.fillMaxWidth(),
+                                    fieldTestTag = "partner_commission_percent_input"
                                 )
 
                                 HorizontalDivider()
                                 Text(
-                                    text = "MOU-Approved Promotional Offers (Gates Product Upload Toggles)",
+                                    text = "App Promotional Offers Box (Read Summaries Before Choosing)",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Black,
                                     color = CyberCyan
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.4f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("partner_mou_promo_summaries_card")
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Column {
+                                            Text(
+                                                text = "1. Price Bargain Offer (${if (adminBargainConfig.isActive) "Active Storewide" else "Admin Standby"})",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = CyberCyan
+                                            )
+                                            Text(
+                                                text = "Customers propose an offer at checkout up to ${adminBargainConfig.maxBargainDiscountPercent}% max discount (Scope: ${adminBargainConfig.designatedCategory}, Min Cart: ${nairaFormat.format(adminBargainConfig.minCheckoutThreshold)}). Accepting lets your products participate in instant price bargaining.",
+                                                fontSize = 10.5.sp,
+                                                lineHeight = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                        Column {
+                                            Text(
+                                                text = "2. ${adminPromo.title} (${adminPromo.discountPercent}% Promo Markdown)",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = AccentGold
+                                            )
+                                            Text(
+                                                text = "Applies promotional percentage discounts (current storefront promo: ${adminPromo.discountPercent}% on ${adminPromo.targetCategory ?: "All Categories"}, or your SKU Promo %) to boost conversion during campaigns.",
+                                                fontSize = 10.5.sp,
+                                                lineHeight = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                        Column {
+                                            Text(
+                                                text = "3. ${adminLoyaltyOfferConfig.title} (Repeat-Buyer Reward)",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = SuccessGreen
+                                            )
+                                            Text(
+                                                text = "Customers spending ≥ ${nairaFormat.format(adminLoyaltyOfferConfig.minRecurrentCheckoutAmount)} across ${adminLoyaltyOfferConfig.minPatronages} orders within ${adminLoyaltyOfferConfig.windowDays} days unlock a ${nairaFormat.format(adminLoyaltyOfferConfig.claimableTotalReward)} loyalty reward + points redemption (Scope: ${adminLoyaltyOfferConfig.designatedCategory}).",
+                                                fontSize = 10.5.sp,
+                                                lineHeight = 14.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -883,25 +1030,31 @@ fun PartnerPortalScreen(
                                         selected = mouBargainAgreed,
                                         onClick = { mouBargainAgreed = !mouBargainAgreed },
                                         label = { Text("Bargain Agreed", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                                        modifier = Modifier.testTag("partner_mou_bargain_agreed_chip")
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("partner_mou_bargain_agreed_chip")
                                     )
                                     FilterChip(
                                         selected = mouPromoAgreed,
                                         onClick = { mouPromoAgreed = !mouPromoAgreed },
                                         label = { Text("Promo Agreed", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                                        modifier = Modifier.testTag("partner_mou_promo_agreed_chip")
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("partner_mou_promo_agreed_chip")
                                     )
                                     FilterChip(
                                         selected = mouLoyaltyAgreed,
                                         onClick = { mouLoyaltyAgreed = !mouLoyaltyAgreed },
                                         label = { Text("Loyalty Agreed", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                                        modifier = Modifier.testTag("partner_mou_loyalty_agreed_chip")
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("partner_mou_loyalty_agreed_chip")
                                     )
                                 }
                             }
                         }
 
-                        // 4. Dedicated Paystack Automated Split Settlement Account
+                        // 4. Dedicated Paystack Automated Split Settlement Corporate Business Account
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
@@ -911,15 +1064,15 @@ fun PartnerPortalScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.AccountBalance, contentDescription = null, tint = PaystackTeal, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("4. Paystack Split Settlement Bank", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
+                                    Text("4. Paystack Split Settlement Business Bank", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Black)
                                 }
                                 Text(
-                                    text = "Each Partner Folder receives automated Next-Day Paystack Split settlement directly to your 10-digit NUBAN using your signed MOU percentage formula.",
+                                    text = "Partner MUST provide a verifiable corporate/business account at any conventional commercial bank in Nigeria maintaining a residual minimum balance of ₦100,000 deductible every 30 days for automated hosting fee settlement & Paystack transaction split.",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = "Paystack Automated Split Settlement Bank",
+                                    text = "Select Conventional Nigerian Commercial Bank *",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Black,
                                     color = PaystackTeal
@@ -928,23 +1081,34 @@ fun PartnerPortalScreen(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    PaystackGatewayService.SUPPORTED_NIGERIAN_SETTLEMENT_BANKS.forEach { bank ->
+                                    PaystackGatewayService.CONVENTIONAL_NIGERIAN_COMMERCIAL_BANKS.forEach { bank ->
                                         FilterChip(
                                             selected = paystackBankCode == bank.code,
-                                            onClick = { paystackBankCode = bank.code },
+                                            onClick = {
+                                                paystackBankCode = bank.code
+                                                isBusinessAccountVerified = false
+                                                verifiedBusinessBankName = ""
+                                                businessVerifyMessage = ""
+                                            },
                                             label = { Text(bank.name.substringBefore(" ("), fontSize = 10.5.sp) },
                                             colors = FilterChipDefaults.filterChipColors(
                                                 selectedContainerColor = PaystackTeal,
                                                 selectedLabelColor = PaystackNavy
-                                            )
+                                            ),
+                                            modifier = Modifier.heightIn(min = 48.dp)
                                         )
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedTextField(
                                         value = paystackAccountNum,
-                                        onValueChange = { paystackAccountNum = it.filter { c -> c.isDigit() }.take(10) },
-                                        label = { Text("Paystack 10-Digit Acct") },
+                                        onValueChange = {
+                                            paystackAccountNum = it.filter { c -> c.isDigit() }.take(10)
+                                            isBusinessAccountVerified = false
+                                            verifiedBusinessBankName = ""
+                                            businessVerifyMessage = ""
+                                        },
+                                        label = { Text("10-Digit Business NUBAN *") },
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         singleLine = true,
                                         modifier = Modifier.weight(1f).testTag("partner_paystack_account_input")
@@ -952,10 +1116,81 @@ fun PartnerPortalScreen(
                                     OutlinedTextField(
                                         value = paystackAccountName,
                                         onValueChange = { paystackAccountName = it },
-                                        label = { Text("Account Name") },
+                                        label = { Text("Registered Business Acct Name") },
                                         singleLine = true,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1f).testTag("partner_paystack_account_name_input")
                                     )
+                                }
+                                Button(
+                                    enabled = !isVerifyingBusinessAccount && paystackAccountNum.length == 10,
+                                    onClick = {
+                                        isVerifyingBusinessAccount = true
+                                        businessVerifyMessage = ""
+                                        viewModel.verifyPartnerBusinessBankAccount(
+                                            businessName = businessName,
+                                            bankCode = paystackBankCode,
+                                            accountNumber = paystackAccountNum,
+                                            enteredAccountName = paystackAccountName
+                                        ) { res ->
+                                            isVerifyingBusinessAccount = false
+                                            isBusinessAccountVerified = res.success && res.isVerifiedBusinessAccount
+                                            verifiedBusinessBankName = res.bankName
+                                            if (res.resolvedAccountName.isNotBlank()) {
+                                                paystackAccountName = res.resolvedAccountName
+                                            }
+                                            businessVerifyMessage = res.message
+                                            Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isBusinessAccountVerified) SuccessGreen else PaystackTeal,
+                                        contentColor = if (isBusinessAccountVerified) Color.White else PaystackNavy
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("partner_verify_business_account_button")
+                                ) {
+                                    if (isVerifyingBusinessAccount) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = PaystackNavy)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Verifying Business Account via Paystack...", fontWeight = FontWeight.Black, fontSize = 11.5.sp)
+                                    } else {
+                                        Icon(
+                                            imageVector = if (isBusinessAccountVerified) Icons.Default.Verified else Icons.Default.AccountBalance,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (isBusinessAccountVerified) {
+                                                "Verified Corporate Account ($verifiedBusinessBankName)"
+                                            } else {
+                                                "Verify Business Bank Account (Paystack Auth)"
+                                            },
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                                if (businessVerifyMessage.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isBusinessAccountVerified) SuccessGreen.copy(alpha = 0.14f) else Color(0xFFDC2626).copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, if (isBusinessAccountVerified) SuccessGreen else Color(0xFFDC2626)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("partner_business_account_verify_status")
+                                    ) {
+                                        Text(
+                                            text = businessVerifyMessage,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isBusinessAccountVerified) SuccessGreen else Color(0xFFDC2626),
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -963,7 +1198,7 @@ fun PartnerPortalScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Auto-deduct due Monthly Hosting Fee in Paystack sales split",
+                                        text = "Auto-deduct due Monthly Hosting Fee (₦100,000 residual min every 30 days) in Paystack split",
                                         fontSize = 11.sp,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -1003,9 +1238,9 @@ fun PartnerPortalScreen(
                                             
                                             1. Category, Identifier & Supply: Partner ($badgePreview) supplies authentic '${selectedCategories.joinToString(", ")}' items at ${agreedQtyPerPeriod.ifBlank { "20" }} units ${periodUnit.label} for a hosting duration of $hostingDuration.
                                             2. Automated Per-Product MOU % Split: When a customer pays for a Partner product, $commVal% is automatically deducted to ${storeProfile.storeName}'s account and the remaining balance is deposited to the Partner's account via Paystack transaction split matched to $badgePreview.
-                                            3. Automated 30-Day Hosting Deduction: Monthly Hosting Payment of ${nairaFormat.format(feeAmt)} is automatically deducted every 30-day cycle from the Partner's account to ${storeProfile.storeName}'s account.
+                                            3. Verifiable Conventional Business Bank & 30-Day Minimum Balance Rule: Partner must add a verifiable corporate/business bank account with any conventional commercial bank in Nigeria maintaining a residual minimum account balance of ₦100,000 (One Hundred Thousand Naira), from which the Monthly Hosting Fee of ${nairaFormat.format(feeAmt)} is automatically deducted every 30-day cycle to ${storeProfile.storeName}'s account.
                                             4. End-of-Period Catalog Lock, Renewal & Termination: At the end of each hosting period, Admin clicks Catalog Lock to pause customer Add-to-Cart while keeping products displayed. On renewal, Admin unlocks the Catalog Lock. On contract termination, Admin permanently deletes all Partner product images and information.
-                                            5. Offline Sale Add-to-Cart Rule & Accrued Fee Right: Whenever a Partner sells any hosted product offline, Partner must log into this app (Tab 3: Offline Sale) and Add-to-Cart the sold product to remove the exact quantity sold. If Partner fails to do so, ${storeProfile.storeName} reserves the right to collect the accrued hosting unit cost percentage ($commVal%) from that product.
+                                            5. Offline Sale Add-to-Cart Rule & Accrued Fee Right: Whenever a Partner sells any hosted product offline, Partner must log into this app (Tab 3: Offline Sale) and Add-to-Cart the sold product to remove the exact quantity sold. Automated per-product MOU split % still applies. If Partner fails to do so, ${storeProfile.storeName} reserves the right to collect the accrued hosting unit cost percentage ($commVal%) from that product.
                                         """.trimIndent(),
                                         fontSize = 11.sp,
                                         lineHeight = 16.sp,
@@ -1034,6 +1269,118 @@ fun PartnerPortalScreen(
                                         ?: "Shoppapp Management (Counter-signs upon review)",
                                     roleLabel = "SHOPPAPP COUNTER-SIGNATURE STATUS"
                                 )
+
+                                HorizontalDivider()
+
+                                // Post-Signature Terms & Conditions Read Checkbox & Accept/Decline Buttons
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clickable {
+                                            mouTermsReadChecked = !mouTermsReadChecked
+                                            if (!mouTermsReadChecked && mouTermsDecision == "ACCEPTED") {
+                                                mouTermsDecision = ""
+                                            }
+                                        }
+                                        .testTag("partner_mou_read_terms_row")
+                                ) {
+                                    Checkbox(
+                                        checked = mouTermsReadChecked,
+                                        onCheckedChange = { checked ->
+                                            mouTermsReadChecked = checked
+                                            if (!checked && mouTermsDecision == "ACCEPTED") {
+                                                mouTermsDecision = ""
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("partner_mou_read_terms_checkbox")
+                                    )
+                                    Text(
+                                        text = "I have read and understand the Partnership Terms and Conditions",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (mouTermsReadChecked) SuccessGreen else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            if (!mouTermsReadChecked) {
+                                                mouTermsReadChecked = true
+                                            }
+                                            mouTermsDecision = "ACCEPTED"
+                                            Toast.makeText(context, "Partnership MOU Terms & Conditions Accepted.", Toast.LENGTH_SHORT).show()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (mouTermsDecision == "ACCEPTED") SuccessGreen else SuccessGreen.copy(alpha = 0.22f),
+                                            contentColor = if (mouTermsDecision == "ACCEPTED") Color.White else SuccessGreen
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("partner_mou_accept_terms_button")
+                                    ) {
+                                        Text(
+                                            text = if (mouTermsDecision == "ACCEPTED") "✓ Accepted MOU Terms" else "Accept MOU Terms & Conditions",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 2
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            mouTermsDecision = "DECLINED"
+                                            Toast.makeText(context, "Partnership MOU Terms Declined. Application cannot be submitted unless accepted.", Toast.LENGTH_LONG).show()
+                                        },
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = if (mouTermsDecision == "DECLINED") Color(0xFFDC2626).copy(alpha = 0.14f) else Color.Transparent,
+                                            contentColor = Color(0xFFDC2626)
+                                        ),
+                                        border = BorderStroke(1.2.dp, Color(0xFFDC2626)),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("partner_mou_decline_terms_button")
+                                    ) {
+                                        Text(
+                                            text = if (mouTermsDecision == "DECLINED") "✕ Declined MOU Terms" else "Decline MOU Terms & Conditions",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Black,
+                                            maxLines = 2
+                                        )
+                                    }
+                                }
+
+                                if (mouTermsDecision.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (mouTermsDecision == "ACCEPTED") SuccessGreen.copy(alpha = 0.12f) else Color(0xFFDC2626).copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, if (mouTermsDecision == "ACCEPTED") SuccessGreen else Color(0xFFDC2626)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = if (mouTermsDecision == "ACCEPTED") {
+                                                "✓ MOU Terms & Conditions Confirmed Accepted — Ready to Submit."
+                                            } else {
+                                                "✕ MOU Terms & Conditions Declined — Accept terms above to proceed with submission."
+                                            },
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (mouTermsDecision == "ACCEPTED") SuccessGreen else Color(0xFFDC2626),
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -1043,8 +1390,20 @@ fun PartnerPortalScreen(
                                     Toast.makeText(context, "Enter Business Name, Owner Name, and Phone Number.", Toast.LENGTH_SHORT).show()
                                     return@Button
                                 }
+                                if (!PaystackGatewayService.isConventionalNigerianBank(paystackBankCode) || paystackAccountNum.length != 10) {
+                                    Toast.makeText(context, "Select a conventional Nigerian bank and enter a 10-digit business account number.", Toast.LENGTH_LONG).show()
+                                    return@Button
+                                }
+                                if (!isBusinessAccountVerified) {
+                                    Toast.makeText(context, "Verify your conventional business bank account via Paystack first.", Toast.LENGTH_LONG).show()
+                                    return@Button
+                                }
                                 if (partnerSignatureStrokes.isBlank()) {
                                     Toast.makeText(context, "Please draw your Partner Business Owner signature on the MOU pad.", Toast.LENGTH_SHORT).show()
+                                    return@Button
+                                }
+                                if (!mouTermsReadChecked || mouTermsDecision != "ACCEPTED") {
+                                    Toast.makeText(context, "Tick 'I have read and understand...' and click Accept MOU Terms & Conditions first.", Toast.LENGTH_LONG).show()
                                     return@Button
                                 }
                                 val comm = commissionPercent.toDoubleOrNull() ?: 10.0
@@ -1084,7 +1443,10 @@ fun PartnerPortalScreen(
                                     partnerIdentifierIcon = partnerIdentifierIcon.trim().ifBlank { "🏷️" },
                                     bargainAgreed = mouBargainAgreed,
                                     promoAgreed = mouPromoAgreed,
-                                    loyaltyAgreed = mouLoyaltyAgreed
+                                    loyaltyAgreed = mouLoyaltyAgreed,
+                                    isBusinessAccountVerified = isBusinessAccountVerified,
+                                    verifiedBusinessBankName = verifiedBusinessBankName,
+                                    mouTermsAccepted = (mouTermsDecision == "ACCEPTED")
                                 ) { created ->
                                     viewModel.clearPendingPartnershipDraft()
                                     selectedPartnerId = created.id
@@ -1098,6 +1460,8 @@ fun PartnerPortalScreen(
                                     uploadPromoPercent = samplePromoPercent
                                     uploadCommissionPercent = commissionPercent
                                     uploadImageUri = sampleProductImageUri
+                                    uploadPartnerProductId = ""
+                                    uploadExpiryMonths = "12"
                                     Toast.makeText(
                                         context,
                                         "MOU Signed & Submitted (${created.id})! Awaiting Shoppapp counter-signature in Admin Control Room.",
@@ -1127,7 +1491,6 @@ fun PartnerPortalScreen(
                     // =============================================================
                     var uploadDescription by rememberSaveable { mutableStateOf("") }
                     var uploadBatchNumber by rememberSaveable { mutableStateOf("") }
-                    var uploadPartnerProductId by rememberSaveable { mutableStateOf("") }
                     var uploadBargainActive by rememberSaveable(activePartner?.id) { mutableStateOf(activePartner?.bargainAgreed == true) }
                     var uploadPromoActive by rememberSaveable(activePartner?.id) { mutableStateOf(activePartner?.promoAgreed == true) }
                     var uploadLoyaltyActive by rememberSaveable(activePartner?.id) { mutableStateOf(activePartner?.loyaltyAgreed == true) }
@@ -1375,6 +1738,49 @@ fun PartnerPortalScreen(
                                             }
                                         }
 
+                                        var uploadCatExpanded by remember { mutableStateOf(false) }
+                                        ExposedDropdownMenuBox(
+                                            expanded = uploadCatExpanded,
+                                            onExpandedChange = { uploadCatExpanded = !uploadCatExpanded },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("partner_upload_category_dropdown")
+                                        ) {
+                                            OutlinedTextField(
+                                                value = uploadCategory,
+                                                onValueChange = {},
+                                                readOnly = true,
+                                                label = { Text("Select Hosting Product Category *") },
+                                                trailingIcon = {
+                                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = uploadCatExpanded)
+                                                },
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .menuAnchor()
+                                                    .fillMaxWidth()
+                                            )
+                                            ExposedDropdownMenu(
+                                                expanded = uploadCatExpanded,
+                                                onDismissRequest = { uploadCatExpanded = false }
+                                            ) {
+                                                ProductCategory.entries.forEach { cat ->
+                                                    val inMou = mouCategories.any { it.equals(cat.displayName, ignoreCase = true) }
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                text = if (inMou) "${cat.displayName} (MOU Approved ★)" else cat.displayName,
+                                                                fontWeight = if (inMou) FontWeight.Bold else FontWeight.Normal
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            uploadCategory = cat.displayName
+                                                            uploadCatExpanded = false
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+
                                         OutlinedTextField(
                                             value = uploadProductName,
                                             onValueChange = { uploadProductName = it },
@@ -1408,23 +1814,23 @@ fun PartnerPortalScreen(
                                                 singleLine = true,
                                                 modifier = Modifier.weight(1f).testTag("partner_upload_price_input")
                                             )
-                                            OutlinedTextField(
+                                            SelectablePercentDropdownField(
                                                 value = uploadPromoPercent,
                                                 onValueChange = { uploadPromoPercent = it.filter { c -> c.isDigit() } },
-                                                label = { Text("Promo % (Opt)") },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                singleLine = true,
-                                                modifier = Modifier.weight(0.75f)
+                                                label = "Promo % (Opt)",
+                                                presets = listOf("0", "5", "10", "15", "20", "25", "30", "40", "50"),
+                                                modifier = Modifier.weight(0.85f),
+                                                fieldTestTag = "partner_upload_promo_percent_input"
                                             )
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedTextField(
+                                            SelectablePercentDropdownField(
                                                 value = uploadCommissionPercent,
                                                 onValueChange = { uploadCommissionPercent = it.filter { c -> c.isDigit() || c == '.' } },
-                                                label = { Text("% Offer to Shoppapp (Editable)") },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                                singleLine = true,
-                                                modifier = Modifier.weight(1f)
+                                                label = "% Offer to ${storeProfile.storeName}",
+                                                presets = listOf("5.0", "7.5", "10.0", "12.5", "15.0", "20.0", "25.0", "30.0"),
+                                                modifier = Modifier.weight(1f),
+                                                fieldTestTag = "partner_upload_commission_percent_input"
                                             )
                                             OutlinedTextField(
                                                 value = uploadBatchNumber,
@@ -1435,6 +1841,14 @@ fun PartnerPortalScreen(
                                                 modifier = Modifier.weight(0.9f)
                                             )
                                         }
+                                        OutlinedTextField(
+                                            value = uploadExpiryMonths,
+                                            onValueChange = { uploadExpiryMonths = it.filter { c -> c.isDigit() }.take(2) },
+                                            label = { Text("Expiry Months Remaining (1-60)") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth().testTag("partner_upload_expiry_months_input")
+                                        )
 
                                         SizeSelectionBox(
                                             category = uploadCategory,
@@ -1546,6 +1960,7 @@ fun PartnerPortalScreen(
                                                 val qty = uploadQuantity.toIntOrNull() ?: 0
                                                 val promo = uploadPromoPercent.toIntOrNull() ?: 0
                                                 val comm = uploadCommissionPercent.toDoubleOrNull() ?: partner.stipulatedCommissionPercent
+                                                val expiryMos = (uploadExpiryMonths.toIntOrNull() ?: 12).coerceIn(1, 60)
                                                 viewModel.submitPartnerProductToAdminStaging(
                                                     partnerId = partner.id,
                                                     category = uploadCategory,
@@ -1563,7 +1978,8 @@ fun PartnerPortalScreen(
                                                     partnerProductId = uploadPartnerProductId,
                                                     isBargainActive = uploadBargainActive && partner.bargainAgreed,
                                                     isPromoActive = uploadPromoActive && partner.promoAgreed,
-                                                    isLoyaltyActive = uploadLoyaltyActive && partner.loyaltyAgreed
+                                                    isLoyaltyActive = uploadLoyaltyActive && partner.loyaltyAgreed,
+                                                    expiryMonthsRemaining = expiryMos
                                                 ) { ok, msg ->
                                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                                     if (ok) {
@@ -1571,6 +1987,7 @@ fun PartnerPortalScreen(
                                                         uploadSellingPrice = ""
                                                         uploadDescription = ""
                                                         uploadPartnerProductId = ""
+                                                        uploadExpiryMonths = "12"
                                                         pickedImageUri = null
                                                     }
                                                 }
@@ -1593,6 +2010,7 @@ fun PartnerPortalScreen(
                                                 val qty = uploadQuantity.toIntOrNull() ?: 0
                                                 val promo = uploadPromoPercent.toIntOrNull() ?: 0
                                                 val comm = uploadCommissionPercent.toDoubleOrNull() ?: partner.stipulatedCommissionPercent
+                                                val expiryMos = (uploadExpiryMonths.toIntOrNull() ?: 12).coerceIn(1, 60)
                                                 if (uploadProductName.isBlank() || uploadBrand.isBlank() || price <= 0.0 || qty <= 0) {
                                                     Toast.makeText(context, "Enter Product Name, Brand, Qty > 0, and Price > 0 first.", Toast.LENGTH_SHORT).show()
                                                     return@OutlinedButton
@@ -1620,7 +2038,8 @@ fun PartnerPortalScreen(
                                                     partnerProductId = resolvedSku,
                                                     isBargainActive = uploadBargainActive && partner.bargainAgreed,
                                                     isPromoActive = uploadPromoActive && partner.promoAgreed,
-                                                    isLoyaltyActive = uploadLoyaltyActive && partner.loyaltyAgreed
+                                                    isLoyaltyActive = uploadLoyaltyActive && partner.loyaltyAgreed,
+                                                    expiryMonthsRemaining = expiryMos
                                                 )
                                                 stagedPartnerBatch = stagedPartnerBatch + draft
                                                 uploadProductName = ""
@@ -2023,6 +2442,11 @@ fun PartnerPortalScreen(
                                 }
                             }
 
+                            var restockTargetProduct by remember { mutableStateOf<com.example.data.model.Product?>(null) }
+                            var restockQtyInput by remember { mutableStateOf("20") }
+                            var restockExpiryInput by remember { mutableStateOf("12") }
+                            var restockNoteInput by remember { mutableStateOf("") }
+
                             // Offline Sale Cart Checkout Card
                             if (offlineCart.isNotEmpty()) {
                                 val cartTotalUnits = offlineCart.values.sum()
@@ -2030,6 +2454,14 @@ fun PartnerPortalScreen(
                                     val p = partnerProducts.find { it.id == pid }
                                     (p?.basePrice ?: 0.0) * qty
                                 }
+                                val cartCommissionSplit = offlineCart.entries.sumOf { (pid, qty) ->
+                                    val p = partnerProducts.find { it.id == pid }
+                                    val unitPrice = p?.basePrice ?: 0.0
+                                    val pct = (p?.partnerCommissionPercent?.takeIf { it > 0.0 }
+                                        ?: loggedPartner.stipulatedCommissionPercent).coerceIn(0.5, 90.0)
+                                    (unitPrice * qty) * (pct / 100.0)
+                                }
+                                val cartPartnerNetSplit = (cartTotalRetail - cartCommissionSplit).coerceAtLeast(0.0)
                                 Card(
                                     shape = RoundedCornerShape(16.dp),
                                     colors = CardDefaults.cardColors(containerColor = AccentGold.copy(alpha = 0.12f)),
@@ -2045,6 +2477,20 @@ fun PartnerPortalScreen(
                                             fontSize = 12.sp,
                                             color = AccentGold
                                         )
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = CyberCyan.copy(alpha = 0.10f),
+                                            border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.45f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "Automated Per-Product MOU % Split Applies: ${storeProfile.storeName} Share ${nairaFormat.format(cartCommissionSplit)} • Partner Net ${nairaFormat.format(cartPartnerNetSplit)}",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CyberCyan,
+                                                modifier = Modifier.padding(8.dp)
+                                            )
+                                        }
                                         offlineCart.entries.toList().forEach { (pid, qty) ->
                                             val prod = partnerProducts.find { it.id == pid }
                                             if (prod != null) {
@@ -2062,7 +2508,7 @@ fun PartnerPortalScreen(
                                                             onClick = {
                                                                 if (qty <= 1) offlineCart.remove(pid) else offlineCart[pid] = qty - 1
                                                             },
-                                                            modifier = Modifier.size(36.dp)
+                                                            modifier = Modifier.minimumInteractiveComponentSize()
                                                         ) {
                                                             Icon(Icons.Default.Remove, contentDescription = "Decrease offline qty", modifier = Modifier.size(16.dp))
                                                         }
@@ -2071,7 +2517,7 @@ fun PartnerPortalScreen(
                                                             onClick = {
                                                                 if (qty < prod.stockQuantity) offlineCart[pid] = qty + 1
                                                             },
-                                                            modifier = Modifier.size(36.dp)
+                                                            modifier = Modifier.minimumInteractiveComponentSize()
                                                         ) {
                                                             Icon(Icons.Default.Add, contentDescription = "Increase offline qty", modifier = Modifier.size(16.dp))
                                                         }
@@ -2110,9 +2556,34 @@ fun PartnerPortalScreen(
                                         ) {
                                             Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Confirm Offline Sale & Remove Qty Online", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                                            Text("Confirm Offline Sale & Remove Qty (MOU Split)", fontWeight = FontWeight.Black, fontSize = 12.sp)
                                         }
                                     }
+                                }
+                            }
+
+                            // Hosted Product Restocking Rules Card
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("partner_restocking_rules_card")
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = "HOSTED PRODUCT RESTOCKING RULES",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = CyberCyan
+                                    )
+                                    Text(
+                                        text = "• LOW STOCK (1–5 units) / OUT OF STOCK (0 units) / EXPIRED or SHORT-DATED (< 5 mos): Partner can click 'Update My Product Quantity' for the same brand (staged for Admin review) or 'Upload a New Brand of Same Product' to submit an alternative brand.",
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
 
@@ -2130,10 +2601,23 @@ fun PartnerPortalScreen(
                             } else {
                                 partnerProducts.forEach { prod ->
                                     val inOfflineCart = offlineCart[prod.id] ?: 0
+                                    val isOutOfStock = prod.stockQuantity <= 0
+                                    val isLowStock = prod.stockQuantity in 1..5
+                                    val isExpired = prod.expiryMonthsRemaining <= 0
+                                    val isShortDated = prod.expiryMonthsRemaining in 1..4
+                                    val needsRestock = isOutOfStock || isLowStock || isExpired || isShortDated
                                     Card(
                                         shape = RoundedCornerShape(14.dp),
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                        border = BorderStroke(1.dp, if (inOfflineCart > 0) AccentGold else MaterialTheme.colorScheme.outlineVariant),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            when {
+                                                inOfflineCart > 0 -> AccentGold
+                                                isOutOfStock || isExpired -> Color(0xFFDC2626)
+                                                isLowStock || isShortDated -> AccentGold
+                                                else -> MaterialTheme.colorScheme.outlineVariant
+                                            }
+                                        ),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2155,7 +2639,12 @@ fun PartnerPortalScreen(
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(prod.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     Text(
-                                                        "SKU: ${prod.partnerProductId.ifBlank { prod.sku }} • Stock: ${prod.stockQuantity} • ${nairaFormat.format(prod.basePrice)}",
+                                                        "Brand: ${prod.brand.ifBlank { loggedPartner.businessName }} • SKU: ${prod.partnerProductId.ifBlank { prod.sku }}",
+                                                        fontSize = 10.5.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Text(
+                                                        "Stock: ${prod.stockQuantity} • Expiry: ${prod.expiryMonthsRemaining} mo • ${nairaFormat.format(prod.basePrice)}",
                                                         fontSize = 11.sp,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
@@ -2174,7 +2663,7 @@ fun PartnerPortalScreen(
                                                     colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
                                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                                     modifier = Modifier
-                                                        .height(40.dp)
+                                                        .heightIn(min = 48.dp)
                                                         .testTag("partner_offline_add_${prod.id}")
                                                 ) {
                                                     Icon(Icons.Default.ShoppingCart, contentDescription = "Add offline sold item", modifier = Modifier.size(14.dp))
@@ -2184,6 +2673,80 @@ fun PartnerPortalScreen(
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.Black
                                                     )
+                                                }
+                                            }
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.horizontalScroll(rememberScrollState())
+                                            ) {
+                                                if (isOutOfStock) {
+                                                    Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFDC2626).copy(alpha = 0.16f)) {
+                                                        Text("OUT OF STOCK", color = Color(0xFFDC2626), fontSize = 9.5.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                                    }
+                                                } else if (isLowStock) {
+                                                    Surface(shape = RoundedCornerShape(6.dp), color = AccentGold.copy(alpha = 0.2f)) {
+                                                        Text("LOW STOCK (${prod.stockQuantity} left)", color = AccentGold, fontSize = 9.5.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                                    }
+                                                }
+                                                if (isExpired) {
+                                                    Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFDC2626).copy(alpha = 0.16f)) {
+                                                        Text("EXPIRED", color = Color(0xFFDC2626), fontSize = 9.5.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                                    }
+                                                } else if (isShortDated) {
+                                                    Surface(shape = RoundedCornerShape(6.dp), color = AccentGold.copy(alpha = 0.2f)) {
+                                                        Text("SHORT-DATED (${prod.expiryMonthsRemaining} mo)", color = AccentGold, fontSize = 9.5.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                                    }
+                                                }
+                                            }
+                                            if (needsRestock) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Button(
+                                                        onClick = {
+                                                            restockTargetProduct = prod
+                                                            restockQtyInput = "20"
+                                                            restockExpiryInput = "12"
+                                                            restockNoteInput = ""
+                                                        },
+                                                        colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = Color.Black),
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("partner_restock_same_brand_${prod.id}")
+                                                    ) {
+                                                        Text("Update My Product Quantity", fontSize = 10.5.sp, fontWeight = FontWeight.Black, maxLines = 2)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            selectedPartnerId = loggedPartner.id
+                                                            uploadCategory = prod.category
+                                                            uploadProductName = prod.title
+                                                            uploadBrand = ""
+                                                            uploadQuantity = "20"
+                                                            uploadSizesCsv = prod.availableSizes.joinToString(", ")
+                                                            uploadColors = prod.availableColors
+                                                            uploadSellingPrice = prod.basePrice.toInt().toString()
+                                                            uploadCommissionPercent = (prod.partnerCommissionPercent.takeIf { it > 0.0 } ?: loggedPartner.stipulatedCommissionPercent).toString()
+                                                            uploadPartnerProductId = ""
+                                                            uploadExpiryMonths = "12"
+                                                            uploadImageUri = ""
+                                                            selectedTab = 1
+                                                            Toast.makeText(context, "Enter your new brand for '${prod.title}' and upload to Admin Staging.", Toast.LENGTH_LONG).show()
+                                                        },
+                                                        border = BorderStroke(1.2.dp, CyberCyan),
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("partner_upload_new_brand_${prod.id}")
+                                                    ) {
+                                                        Text("Upload a New Brand of Same Product", fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = CyberCyan, maxLines = 2)
+                                                    }
                                                 }
                                             }
                                             Row(
@@ -2222,13 +2785,92 @@ fun PartnerPortalScreen(
                                                                 fontWeight = FontWeight.Bold
                                                             )
                                                         },
-                                                        modifier = Modifier.testTag("partner_sku_offer_${key.lowercase()}_${prod.id}")
+                                                        modifier = Modifier
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("partner_sku_offer_${key.lowercase()}_${prod.id}")
                                                     )
                                                 }
                                             }
                                         }
                                     }
                                 }
+                            }
+
+                            restockTargetProduct?.let { rProd ->
+                                AlertDialog(
+                                    onDismissRequest = { restockTargetProduct = null },
+                                    title = {
+                                        Text(
+                                            text = "Restock ${rProd.title} (${rProd.brand.ifBlank { loggedPartner.businessName }})",
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 15.sp
+                                        )
+                                    },
+                                    text = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Text(
+                                                text = "Submit updated quantity & fresh expiry for this same brand directly to Admin Staging.",
+                                                fontSize = 11.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            OutlinedTextField(
+                                                value = restockQtyInput,
+                                                onValueChange = { restockQtyInput = it.filter { c -> c.isDigit() } },
+                                                label = { Text("Updated Stock Quantity *") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth().testTag("partner_restock_qty_input")
+                                            )
+                                            OutlinedTextField(
+                                                value = restockExpiryInput,
+                                                onValueChange = { restockExpiryInput = it.filter { c -> c.isDigit() }.take(2) },
+                                                label = { Text("Expiry Months Remaining (1-60)") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth().testTag("partner_restock_expiry_input")
+                                            )
+                                            OutlinedTextField(
+                                                value = restockNoteInput,
+                                                onValueChange = { restockNoteInput = it },
+                                                label = { Text("Batch / Restock Note (Optional)") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    },
+                                    confirmButton = {
+                                        Button(
+                                            onClick = {
+                                                val qty = restockQtyInput.toIntOrNull() ?: 0
+                                                val exp = (restockExpiryInput.toIntOrNull() ?: 12).coerceIn(1, 60)
+                                                viewModel.submitPartnerProductQuantityRestock(
+                                                    partnerId = loggedPartner.id,
+                                                    productId = rProd.id,
+                                                    updatedQuantity = qty,
+                                                    updatedExpiryMonths = exp,
+                                                    restockNote = restockNoteInput
+                                                ) { ok, msg ->
+                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                    if (ok) {
+                                                        restockTargetProduct = null
+                                                    }
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = Color.Black),
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("partner_restock_confirm_button")
+                                        ) {
+                                            Text("Send Quantity Update", fontWeight = FontWeight.Black)
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(
+                                            onClick = { restockTargetProduct = null },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("Cancel")
+                                        }
+                                    }
+                                )
                             }
 
                             val offlineLogs = remember(transactions, loggedPartner.id) {
@@ -2298,5 +2940,52 @@ fun PartnerPortalScreen(
                 com.example.util.WebPortalExporter.openExternalUrl(context, fallbackUrl)
             }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectablePercentDropdownField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    presets: List<String>,
+    modifier: Modifier = Modifier,
+    supportingText: (@Composable () -> Unit)? = null,
+    fieldTestTag: String = ""
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = !expanded },
+        modifier = modifier
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = { Text(label) },
+            supportingText = supportingText,
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            modifier = Modifier
+                .menuAnchor()
+                .fillMaxWidth()
+                .then(if (fieldTestTag.isNotBlank()) Modifier.testTag(fieldTestTag) else Modifier)
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            presets.forEach { pct ->
+                DropdownMenuItem(
+                    text = { Text("$pct%", fontWeight = FontWeight.SemiBold) },
+                    onClick = {
+                        onValueChange(pct)
+                        expanded = false
+                    }
+                )
+            }
+        }
     }
 }

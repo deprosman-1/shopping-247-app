@@ -444,23 +444,48 @@ fun CheckoutScreen(
     } else emptyList()
     val effectiveMerchandiseAfterPromoAndLoyalty = (subtotal - couponDiscountAmount - combinedLoyaltyDiscountAmount).coerceAtLeast(0.0)
     val effectiveBargainDiscount = appliedCheckoutBargainDiscount.coerceIn(0.0, effectiveMerchandiseAfterPromoAndLoyalty)
-    val finalPayableTotal = (effectiveMerchandiseAfterPromoAndLoyalty - effectiveBargainDiscount + deliveryFee + vatAmount).coerceAtLeast(0.0)
-    val customBargainTotalForSubmission: Double? = if (effectiveBargainDiscount > 0.0) finalPayableTotal else null
     val liveOrder = remember(placedOrderId, placedOrderSnapshot, allOrders) {
         placedOrderId?.let { id -> allOrders.find { it.orderId == id } } ?: placedOrderSnapshot
     }
     val activePendingOrder = remember(liveOrder, topPaystackUiState.orderId, checkoutSnapshot.pendingOrderId, allOrders) {
-        liveOrder ?: topPaystackUiState.orderId.takeIf { it.isNotBlank() }?.let { id ->
+        val candidate = liveOrder ?: topPaystackUiState.orderId.takeIf { it.isNotBlank() }?.let { id ->
             allOrders.find { it.orderId == id }
         } ?: checkoutSnapshot.pendingOrderId.takeIf { it.isNotBlank() }?.let { id ->
             allOrders.find { it.orderId == id }
         }
+        candidate?.takeIf { it.status != OrderStatus.CANCELLED }
+    }
+    val isResumingSubmittedOrder = remember(cartItems, activePendingOrder) {
+        cartItems.isEmpty() &&
+            activePendingOrder != null &&
+            !activePendingOrder.isCreditAlertConfirmed &&
+            activePendingOrder.creditVerificationStatus != CreditVerificationStatus.CONFIRMED_CREDITED
+    }
+    val finalPayableTotal = if (isResumingSubmittedOrder && activePendingOrder != null) {
+        (activePendingOrder.totalAmount - activePendingOrder.walletAmountUsed).coerceAtLeast(0.0)
+    } else {
+        (effectiveMerchandiseAfterPromoAndLoyalty - effectiveBargainDiscount + deliveryFee + vatAmount).coerceAtLeast(0.0)
+    }
+    val customBargainTotalForSubmission: Double? = if (!isResumingSubmittedOrder && effectiveBargainDiscount > 0.0) finalPayableTotal else null
+
+    LaunchedEffect(checkoutSnapshot.pendingOrderId) {
+        if (checkoutSnapshot.pendingOrderId.isNotBlank() && cartItems.isEmpty()) {
+            placedOrderId = checkoutSnapshot.pendingOrderId
+            currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
+        }
     }
 
-    LaunchedEffect(currentCustomer, savedDeliveryInfo, savedSenderName) {
-        val autoName = currentCustomer?.fullName?.takeIf { it.isNotBlank() } ?: savedDeliveryInfo.fullName
-        val autoPhone = currentCustomer?.phoneNumber?.takeIf { it.isNotBlank() } ?: savedDeliveryInfo.phoneNumber
-        val autoAddress = currentCustomer?.deliveryAddress?.takeIf { it.isNotBlank() } ?: savedDeliveryInfo.deliveryAddress
+    LaunchedEffect(currentCustomer, savedDeliveryInfo, savedSenderName, activePendingOrder) {
+        val pendingOrd = activePendingOrder?.takeIf { cartItems.isEmpty() }
+        val autoName = pendingOrd?.customerName?.takeIf { it.isNotBlank() }
+            ?: currentCustomer?.fullName?.takeIf { it.isNotBlank() }
+            ?: savedDeliveryInfo.fullName
+        val autoPhone = pendingOrd?.customerPhone?.takeIf { it.isNotBlank() }
+            ?: currentCustomer?.phoneNumber?.takeIf { it.isNotBlank() }
+            ?: savedDeliveryInfo.phoneNumber
+        val autoAddress = pendingOrd?.deliveryAddress?.takeIf { it.isNotBlank() }
+            ?: currentCustomer?.deliveryAddress?.takeIf { it.isNotBlank() }
+            ?: savedDeliveryInfo.deliveryAddress
         val autoSender = savedSenderName.ifBlank { autoName }
         if (!hasManuallyEditedDelivery) {
             if (fullName.isBlank() && autoName.isNotBlank()) fullName = autoName
@@ -666,54 +691,88 @@ fun CheckoutScreen(
                                     return@UploadPaymentReceiptOrderConfirmationAndTotalStep
                                 }
                                 val restoredItems = viewModel.reloadPersistedCartIfEmpty()
-                                if (restoredItems.isEmpty() && activePendingOrder == null) {
+                                val pendingForResume = activePendingOrder?.takeIf {
+                                    !it.isCreditAlertConfirmed &&
+                                        it.creditVerificationStatus != CreditVerificationStatus.CONFIRMED_CREDITED &&
+                                        it.status != OrderStatus.CANCELLED
+                                }
+                                if (restoredItems.isEmpty() && pendingForResume == null) {
                                     Toast.makeText(context, "Your cart is empty", Toast.LENGTH_SHORT).show()
                                     return@UploadPaymentReceiptOrderConfirmationAndTotalStep
                                 }
 
-                                val payableBeforeWallet = finalPayableTotal
-                                val walletAppliedAmt = if (useWalletBalance || selectedCashlessMode == CashlessPaymentMode.WALLET) {
-                                    minOf(userWallet.balanceNaira, payableBeforeWallet).coerceAtLeast(0.0)
-                                } else 0.0
-
                                 isPlacingOrder = true
-                                viewModel.startCashlessPaystackOrder(
-                                    customerName = fullName,
-                                    customerEmail = currentCustomer?.email?.takeIf { it.isNotBlank() }
-                                        ?: com.example.data.remote.PaystackGatewayService.formatShoppappCustomerEmail(phone),
-                                    customerPhone = phone,
-                                    deliveryAddress = address,
-                                    deliveryZoneLabel = selectedDeliveryZone.zoneName,
-                                    cashlessMode = selectedCashlessMode,
-                                    deliveryConditionTitle = "${selectedDeliveryOption?.title ?: "Standard Delivery"} (${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel})",
-                                    deliveryFeeAmount = deliveryFee,
-                                    vatAmount = vatAmount,
-                                    customBargainTotal = customBargainTotalForSubmission,
-                                    appliedCouponCode = appliedCouponCode,
-                                    couponDiscountAmount = couponDiscountAmount,
-                                    loyaltyPointsRedeemed = appliedLoyaltyPoints,
-                                    loyaltyDiscountAmount = combinedLoyaltyDiscountAmount,
-                                    specialLoyaltyOfferClaimed = effectiveSpecialLoyaltyClaimed,
-                                    specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
-                                    useWalletBalance = useWalletBalance || selectedCashlessMode == CashlessPaymentMode.WALLET,
-                                    walletAppliedNaira = walletAppliedAmt
-                                ) { _, createdOrder, psResult, statusMsg ->
-                                    isPlacingOrder = false
-                                    if (createdOrder != null) {
-                                        placedOrderSnapshot = createdOrder
-                                        placedOrderId = createdOrder.orderId
-                                        if (psResult != null && psResult.reference.isNotBlank()) {
-                                            paymentReference = psResult.reference
+                                if (restoredItems.isEmpty() && pendingForResume != null) {
+                                    viewModel.resumePaymentForSubmittedOrder(
+                                        orderId = pendingForResume.orderId,
+                                        cashlessMode = selectedCashlessMode,
+                                        customerName = fullName,
+                                        customerPhone = phone,
+                                        deliveryAddress = address,
+                                        deliveryZoneLabel = selectedDeliveryZone.zoneName,
+                                        useWalletBalance = useWalletBalance || selectedCashlessMode == CashlessPaymentMode.WALLET
+                                    ) { _, mergedOrder, psResult, statusMsg ->
+                                        isPlacingOrder = false
+                                        if (mergedOrder != null) {
+                                            placedOrderSnapshot = mergedOrder
+                                            placedOrderId = mergedOrder.orderId
+                                            if (psResult != null && psResult.reference.isNotBlank()) {
+                                                paymentReference = psResult.reference
+                                            }
+                                            if (selectedCashlessMode == CashlessPaymentMode.ONLINE_CARD_USSD &&
+                                                psResult?.authorizationUrl?.isNotBlank() == true
+                                            ) {
+                                                activePaystackPortalSession = psResult.authorizationUrl to psResult.reference
+                                            } else {
+                                                currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                                            }
                                         }
-                                        if (selectedCashlessMode == CashlessPaymentMode.ONLINE_CARD_USSD &&
-                                            psResult?.authorizationUrl?.isNotBlank() == true
-                                        ) {
-                                            activePaystackPortalSession = psResult.authorizationUrl to psResult.reference
-                                        } else {
-                                            currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
-                                        }
+                                        Toast.makeText(context, statusMsg, Toast.LENGTH_LONG).show()
                                     }
-                                    Toast.makeText(context, statusMsg, Toast.LENGTH_LONG).show()
+                                } else {
+                                    val payableBeforeWallet = finalPayableTotal
+                                    val walletAppliedAmt = if (useWalletBalance || selectedCashlessMode == CashlessPaymentMode.WALLET) {
+                                        minOf(userWallet.balanceNaira, payableBeforeWallet).coerceAtLeast(0.0)
+                                    } else 0.0
+
+                                    viewModel.startCashlessPaystackOrder(
+                                        customerName = fullName,
+                                        customerEmail = currentCustomer?.email?.takeIf { it.isNotBlank() }
+                                            ?: com.example.data.remote.PaystackGatewayService.formatShoppappCustomerEmail(phone),
+                                        customerPhone = phone,
+                                        deliveryAddress = address,
+                                        deliveryZoneLabel = selectedDeliveryZone.zoneName,
+                                        cashlessMode = selectedCashlessMode,
+                                        deliveryConditionTitle = "${selectedDeliveryOption?.title ?: "Standard Delivery"} (${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel})",
+                                        deliveryFeeAmount = deliveryFee,
+                                        vatAmount = vatAmount,
+                                        customBargainTotal = customBargainTotalForSubmission,
+                                        appliedCouponCode = appliedCouponCode,
+                                        couponDiscountAmount = couponDiscountAmount,
+                                        loyaltyPointsRedeemed = appliedLoyaltyPoints,
+                                        loyaltyDiscountAmount = combinedLoyaltyDiscountAmount,
+                                        specialLoyaltyOfferClaimed = effectiveSpecialLoyaltyClaimed,
+                                        specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
+                                        useWalletBalance = useWalletBalance || selectedCashlessMode == CashlessPaymentMode.WALLET,
+                                        walletAppliedNaira = walletAppliedAmt
+                                    ) { _, createdOrder, psResult, statusMsg ->
+                                        isPlacingOrder = false
+                                        if (createdOrder != null) {
+                                            placedOrderSnapshot = createdOrder
+                                            placedOrderId = createdOrder.orderId
+                                            if (psResult != null && psResult.reference.isNotBlank()) {
+                                                paymentReference = psResult.reference
+                                            }
+                                            if (selectedCashlessMode == CashlessPaymentMode.ONLINE_CARD_USSD &&
+                                                psResult?.authorizationUrl?.isNotBlank() == true
+                                            ) {
+                                                activePaystackPortalSession = psResult.authorizationUrl to psResult.reference
+                                            } else {
+                                                currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                                            }
+                                        }
+                                        Toast.makeText(context, statusMsg, Toast.LENGTH_LONG).show()
+                                    }
                                 }
                             },
                             onAutofill = {
@@ -828,33 +887,55 @@ fun CheckoutScreen(
                                     return@UploadPaymentReceiptOrderConfirmationAndTotalStep
                                 }
                                 isPlacingOrder = true
-                                val pTotal = finalPayableTotal
-                                val wAmt = if (useWalletBalance) minOf(userWallet.balanceNaira, pTotal).coerceAtLeast(0.0) else 0.0
-                                viewModel.payWithSavedCardOneClick(
-                                    savedCard = card,
-                                    customerName = fullName,
-                                    customerPhone = phone,
-                                    deliveryAddress = address,
-                                    deliveryConditionTitle = "${selectedDeliveryOption?.title ?: "Standard Delivery"} (${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel})",
-                                    deliveryFeeAmount = deliveryFee,
-                                    vatAmount = vatAmount,
-                                    customBargainTotal = customBargainTotalForSubmission,
-                                    appliedCouponCode = appliedCouponCode,
-                                    couponDiscountAmount = couponDiscountAmount,
-                                    loyaltyPointsRedeemed = appliedLoyaltyPoints,
-                                    loyaltyDiscountAmount = combinedLoyaltyDiscountAmount,
-                                    specialLoyaltyOfferClaimed = effectiveSpecialLoyaltyClaimed,
-                                    specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
-                                    useWalletBalance = useWalletBalance,
-                                    walletAppliedNaira = wAmt
-                                ) { _, cardOrder, cardMsg ->
-                                    isPlacingOrder = false
-                                    if (cardOrder != null) {
-                                        placedOrderSnapshot = cardOrder
-                                        placedOrderId = cardOrder.orderId
-                                        currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                                val restoredItems = viewModel.reloadPersistedCartIfEmpty()
+                                val pendingForResume = activePendingOrder?.takeIf {
+                                    !it.isCreditAlertConfirmed &&
+                                        it.creditVerificationStatus != CreditVerificationStatus.CONFIRMED_CREDITED &&
+                                        it.status != OrderStatus.CANCELLED
+                                }
+                                if (restoredItems.isEmpty() && pendingForResume != null) {
+                                    viewModel.resumeSavedCardPaymentForSubmittedOrder(
+                                        orderId = pendingForResume.orderId,
+                                        savedCard = card,
+                                        useWalletBalance = useWalletBalance
+                                    ) { _, cardOrder, cardMsg ->
+                                        isPlacingOrder = false
+                                        if (cardOrder != null) {
+                                            placedOrderSnapshot = cardOrder
+                                            placedOrderId = cardOrder.orderId
+                                            currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                                        }
+                                        Toast.makeText(context, cardMsg, Toast.LENGTH_LONG).show()
                                     }
-                                    Toast.makeText(context, cardMsg, Toast.LENGTH_LONG).show()
+                                } else {
+                                    val pTotal = finalPayableTotal
+                                    val wAmt = if (useWalletBalance) minOf(userWallet.balanceNaira, pTotal).coerceAtLeast(0.0) else 0.0
+                                    viewModel.payWithSavedCardOneClick(
+                                        savedCard = card,
+                                        customerName = fullName,
+                                        customerPhone = phone,
+                                        deliveryAddress = address,
+                                        deliveryConditionTitle = "${selectedDeliveryOption?.title ?: "Standard Delivery"} (${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel})",
+                                        deliveryFeeAmount = deliveryFee,
+                                        vatAmount = vatAmount,
+                                        customBargainTotal = customBargainTotalForSubmission,
+                                        appliedCouponCode = appliedCouponCode,
+                                        couponDiscountAmount = couponDiscountAmount,
+                                        loyaltyPointsRedeemed = appliedLoyaltyPoints,
+                                        loyaltyDiscountAmount = combinedLoyaltyDiscountAmount,
+                                        specialLoyaltyOfferClaimed = effectiveSpecialLoyaltyClaimed,
+                                        specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
+                                        useWalletBalance = useWalletBalance,
+                                        walletAppliedNaira = wAmt
+                                    ) { _, cardOrder, cardMsg ->
+                                        isPlacingOrder = false
+                                        if (cardOrder != null) {
+                                            placedOrderSnapshot = cardOrder
+                                            placedOrderId = cardOrder.orderId
+                                            currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                                        }
+                                        Toast.makeText(context, cardMsg, Toast.LENGTH_LONG).show()
+                                    }
                                 }
                             },
                             onOpenChangeLocation = { showRelocationDialog = true },
@@ -881,8 +962,16 @@ fun CheckoutScreen(
                                 exitReceiptToHome()
                             },
                             onReturnToCheckout = {
-                                placedOrderId = null
-                                placedOrderSnapshot = null
+                                val pendingId = liveOrder?.orderId ?: placedOrderId ?: placedOrderSnapshot?.orderId
+                                if (!pendingId.isNullOrBlank()) {
+                                    placedOrderId = pendingId
+                                    viewModel.updateCheckoutSnapshot { snap ->
+                                        snap.copy(
+                                            pendingOrderId = pendingId,
+                                            stepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
+                                        )
+                                    }
+                                }
                                 currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
                             }
                         )
@@ -898,6 +987,17 @@ fun CheckoutScreen(
             reference = portalReference,
             onDismissReturnToCheckout = {
                 activePaystackPortalSession = null
+                val pendingId = placedOrderId ?: placedOrderSnapshot?.orderId ?: topPaystackUiState.orderId.takeIf { it.isNotBlank() }
+                if (!pendingId.isNullOrBlank()) {
+                    placedOrderId = pendingId
+                    viewModel.updateCheckoutSnapshot { snap ->
+                        snap.copy(
+                            pendingOrderId = pendingId,
+                            stepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
+                        )
+                    }
+                }
+                currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
             },
             onCallbackDetectedAndVerify = { detectedRef ->
                 activePaystackPortalSession = null
@@ -2368,9 +2468,17 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
     onOpenChangeLocation: () -> Unit = {},
     viewModel: MainViewModel
 ) {
+    val isResumingSubmittedOrder = cartItems.isEmpty() &&
+        activePendingOrder != null &&
+        !activePendingOrder.isCreditAlertConfirmed &&
+        activePendingOrder.creditVerificationStatus != CreditVerificationStatus.CONFIRMED_CREDITED
     val effectiveMerchandiseAfterPromoAndLoyalty = (subtotal - couponDiscountAmount - loyaltyDiscountAmount).coerceAtLeast(0.0)
     val safeBargainDiscount = appliedBargainDiscount.coerceIn(0.0, effectiveMerchandiseAfterPromoAndLoyalty)
-    val effectivePayableTotal = (effectiveMerchandiseAfterPromoAndLoyalty - safeBargainDiscount + deliveryFee + vatAmount).coerceAtLeast(0.0)
+    val effectivePayableTotal = if (isResumingSubmittedOrder && activePendingOrder != null) {
+        (activePendingOrder.totalAmount - activePendingOrder.walletAmountUsed).coerceAtLeast(0.0)
+    } else {
+        (effectiveMerchandiseAfterPromoAndLoyalty - safeBargainDiscount + deliveryFee + vatAmount).coerceAtLeast(0.0)
+    }
     val pointsOnlyDiscountAmount = (loyaltyDiscountAmount - specialLoyaltyDiscountAmount).coerceAtLeast(0.0)
     val baseConditionFee = selectedDeliveryOption?.price ?: 0.0
     val zoneFee = selectedDeliveryZone?.fee ?: 0.0
@@ -2476,6 +2584,33 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             }
         }
 
+        if (isResumingSubmittedOrder && activePendingOrder != null) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = AccentGold.copy(alpha = 0.14f)),
+                border = BorderStroke(1.5.dp, AccentGold),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .testTag("checkout_resuming_submitted_order_banner")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "RESUMING CHECKOUT FOR ORDER ${activePendingOrder.orderId}",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = AccentGold
+                    )
+                    Text(
+                        text = "Your initial order total (${nairaFormat.format(activePendingOrder.totalAmount)}) and submitted items are preserved. Choose any 2nd payment option below to complete ONLY the remaining balance and merge onto ${activePendingOrder.orderId} without placing a duplicate order.",
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
@@ -2485,119 +2620,159 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                 .testTag("checkout_final_payable_breakdown_card")
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Products Subtotal (${cartItems.sumOf { it.quantity }} items):", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(nairaFormat.format(subtotal), fontWeight = FontWeight.Bold)
-                }
-                if (couponDiscountAmount > 0.0 && appliedCouponCode.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                if (isResumingSubmittedOrder && activePendingOrder != null) {
+                    val resumeLinesCount = OrderSlipFormatter.parseOrderSlipDetails(activePendingOrder).items.size.coerceAtLeast(1)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Promo Coupon ($appliedCouponCode):", style = MaterialTheme.typography.bodySmall, color = SuccessGreen, fontWeight = FontWeight.Bold)
-                        Text("-${nairaFormat.format(couponDiscountAmount)}", fontWeight = FontWeight.Black, color = SuccessGreen)
+                        Text("Submitted Order Total ($resumeLinesCount item line(s)):", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(nairaFormat.format(activePendingOrder.totalAmount), fontWeight = FontWeight.Bold)
                     }
-                }
-                if (pointsOnlyDiscountAmount > 0.0 && loyaltyPointsRedeemed > 0) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    if (activePendingOrder.walletAmountUsed > 0.0) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Wallet Already Applied:", style = MaterialTheme.typography.bodySmall, color = SuccessGreen, fontWeight = FontWeight.Bold)
+                            Text("-${nairaFormat.format(activePendingOrder.walletAmountUsed)}", fontWeight = FontWeight.Black, color = SuccessGreen)
+                        }
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Loyalty Points ($loyaltyPointsRedeemed pts):", style = MaterialTheme.typography.bodySmall, color = AccentGold, fontWeight = FontWeight.Bold)
-                        Text("-${nairaFormat.format(pointsOnlyDiscountAmount)}", fontWeight = FontWeight.Black, color = AccentGold)
-                    }
-                }
-                if (specialLoyaltyDiscountAmount > 0.0) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("🎁 Regular Customer Loyalty Reward:", style = MaterialTheme.typography.bodySmall, color = SuccessGreen, fontWeight = FontWeight.Bold)
-                        Text("-${nairaFormat.format(specialLoyaltyDiscountAmount)}", fontWeight = FontWeight.Black, color = SuccessGreen)
-                    }
-                }
-                if (safeBargainDiscount > 0.0) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Checkout Bargain Offer Approved:", style = MaterialTheme.typography.bodySmall, color = CyberCyan, fontWeight = FontWeight.Bold)
-                        Text("-${nairaFormat.format(safeBargainDiscount)}", fontWeight = FontWeight.Black, color = CyberCyan)
-                    }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (flatShippingConfig.isActive) "Flat Shipping Fee (Active):" else "Delivery & Zone ETA:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Remaining Payable (Merged 2nd Payment):",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = if (flatShippingConfig.isActive) {
-                                "Flat Rate • ${selectedDeliveryZone?.zoneName ?: "Standard"} (${selectedDeliveryZone?.etaLabel ?: "Fast Dispatch"})"
-                            } else {
-                                buildString {
-                                    append(selectedDeliveryOption?.title ?: "Standard Delivery")
-                                    if (selectedDeliveryZone != null) {
-                                        append(" • ${selectedDeliveryZone.zoneName} (${selectedDeliveryZone.etaLabel})")
+                            text = nairaFormat.format(effectivePayableTotal),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Products Subtotal (${cartItems.sumOf { it.quantity }} items):", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(nairaFormat.format(subtotal), fontWeight = FontWeight.Bold)
+                    }
+                    if (couponDiscountAmount > 0.0 && appliedCouponCode.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Promo Coupon ($appliedCouponCode):", style = MaterialTheme.typography.bodySmall, color = SuccessGreen, fontWeight = FontWeight.Bold)
+                            Text("-${nairaFormat.format(couponDiscountAmount)}", fontWeight = FontWeight.Black, color = SuccessGreen)
+                        }
+                    }
+                    if (pointsOnlyDiscountAmount > 0.0 && loyaltyPointsRedeemed > 0) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Loyalty Points ($loyaltyPointsRedeemed pts):", style = MaterialTheme.typography.bodySmall, color = AccentGold, fontWeight = FontWeight.Bold)
+                            Text("-${nairaFormat.format(pointsOnlyDiscountAmount)}", fontWeight = FontWeight.Black, color = AccentGold)
+                        }
+                    }
+                    if (specialLoyaltyDiscountAmount > 0.0) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("🎁 Regular Customer Loyalty Reward:", style = MaterialTheme.typography.bodySmall, color = SuccessGreen, fontWeight = FontWeight.Bold)
+                            Text("-${nairaFormat.format(specialLoyaltyDiscountAmount)}", fontWeight = FontWeight.Black, color = SuccessGreen)
+                        }
+                    }
+                    if (safeBargainDiscount > 0.0) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Checkout Bargain Offer Approved:", style = MaterialTheme.typography.bodySmall, color = CyberCyan, fontWeight = FontWeight.Bold)
+                            Text("-${nairaFormat.format(safeBargainDiscount)}", fontWeight = FontWeight.Black, color = CyberCyan)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (flatShippingConfig.isActive) "Flat Shipping Fee (Active):" else "Delivery & Zone ETA:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (flatShippingConfig.isActive) {
+                                    "Flat Rate • ${selectedDeliveryZone?.zoneName ?: "Standard"} (${selectedDeliveryZone?.etaLabel ?: "Fast Dispatch"})"
+                                } else {
+                                    buildString {
+                                        append(selectedDeliveryOption?.title ?: "Standard Delivery")
+                                        if (selectedDeliveryZone != null) {
+                                            append(" • ${selectedDeliveryZone.zoneName} (${selectedDeliveryZone.etaLabel})")
+                                        }
                                     }
-                                }
-                            },
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = if (deliveryFee == 0.0) "FREE" else "+${nairaFormat.format(deliveryFee)}",
+                            fontWeight = FontWeight.Bold,
+                            color = if (deliveryFee == 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
                         )
                     }
-                    Text(
-                        text = if (deliveryFee == 0.0) "FREE" else "+${nairaFormat.format(deliveryFee)}",
-                        fontWeight = FontWeight.Bold,
-                        color = if (deliveryFee == 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
-                    )
-                }
-                if (vatPercent > 0.0 && vatAmount > 0.0) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    if (vatPercent > 0.0 && vatAmount > 0.0) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "VAT (${String.format(Locale.US, "%.1f", vatPercent)}%):",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text("+${nairaFormat.format(vatAmount)}", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "VAT (${String.format(Locale.US, "%.1f", vatPercent)}%):",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Final Payable:",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.primary
                         )
-                        Text("+${nairaFormat.format(vatAmount)}", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = nairaFormat.format(effectivePayableTotal),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Final Payable:",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = nairaFormat.format(effectivePayableTotal),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.primary
-                    )
                 }
             }
         }
@@ -4040,19 +4215,23 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             } else {
                 Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                val formattedTotal = nairaFormat.format(appliedBargainPrice ?: effectivePayableTotal)
+                val formattedTotal = nairaFormat.format(if (isResumingSubmittedOrder) effectivePayableTotal else (appliedBargainPrice ?: effectivePayableTotal))
                 Text(
-                    text = when (selectedCashlessMode) {
-                        CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT ->
-                            "Place Pay-on-Arrival Order — Doorstep 1-Time Acct ($formattedTotal)"
-                        CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK ->
-                            "Place Pay-on-Arrival Order — Doorstep QR / Link ($formattedTotal)"
-                        CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT ->
-                            "Get 1-Time Paystack Account & Pay $formattedTotal"
-                        CashlessPaymentMode.ONLINE_CARD_USSD, CashlessPaymentMode.SAVED_CARD ->
-                            "Pay Card / USSD via Paystack Portal → Escrow ($formattedTotal)"
-                        CashlessPaymentMode.WALLET ->
-                            "Pay $formattedTotal from Wallet (Escrow Locked)"
+                    text = if (isResumingSubmittedOrder && activePendingOrder != null) {
+                        "Complete Order ${activePendingOrder.orderId} via ${selectedCashlessMode.title} ($formattedTotal)"
+                    } else {
+                        when (selectedCashlessMode) {
+                            CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT ->
+                                "Place Pay-on-Arrival Order — Doorstep 1-Time Acct ($formattedTotal)"
+                            CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK ->
+                                "Place Pay-on-Arrival Order — Doorstep QR / Link ($formattedTotal)"
+                            CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT ->
+                                "Get 1-Time Paystack Account & Pay $formattedTotal"
+                            CashlessPaymentMode.ONLINE_CARD_USSD, CashlessPaymentMode.SAVED_CARD ->
+                                "Pay Card / USSD via Paystack Portal → Escrow ($formattedTotal)"
+                            CashlessPaymentMode.WALLET ->
+                                "Pay $formattedTotal from Wallet (Escrow Locked)"
+                        }
                     },
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 13.sp,

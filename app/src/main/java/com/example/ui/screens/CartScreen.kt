@@ -93,6 +93,23 @@ fun CartScreen(
     val flatShippingConfig by viewModel.flatShippingFeeConfig.collectAsState()
     val selectedCurrency by viewModel.selectedCurrency.collectAsState()
     val cartLocks by viewModel.cartLocks.collectAsState()
+    val checkoutSnapshot by viewModel.checkoutSnapshot.collectAsState()
+    val allOrders by viewModel.allOrders.collectAsState()
+    val partnerOrganizations by viewModel.partnerOrganizations.collectAsState()
+    val unpaidPendingOrder = remember(checkoutSnapshot.pendingOrderId, allOrders) {
+        val candidate = checkoutSnapshot.pendingOrderId.takeIf { it.isNotBlank() }?.let { pid ->
+            allOrders.find { it.orderId == pid }
+        } ?: allOrders.firstOrNull {
+            !it.isCreditAlertConfirmed &&
+                it.creditVerificationStatus != com.example.data.model.CreditVerificationStatus.CONFIRMED_CREDITED &&
+                it.status == com.example.data.model.OrderStatus.PENDING_VERIFICATION
+        }
+        candidate?.takeIf {
+            !it.isCreditAlertConfirmed &&
+                it.creditVerificationStatus != com.example.data.model.CreditVerificationStatus.CONFIRMED_CREDITED &&
+                it.status != com.example.data.model.OrderStatus.CANCELLED
+        }
+    }
     val deliveryFee = when {
         cartItems.isEmpty() -> 0.0
         flatShippingConfig.isActive -> flatShippingConfig.amount
@@ -224,7 +241,53 @@ fun CartScreen(
                         .then(if (isWideDualAxisMode) Modifier else Modifier.widthIn(max = 500.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    ) {
+                        if (unpaidPendingOrder != null) {
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = CyberCyan.copy(alpha = 0.12f)),
+                                border = androidx.compose.foundation.BorderStroke(1.5.dp, CyberCyan),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 18.dp)
+                                    .testTag("cart_resume_pending_order_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "UNPAID ORDER AWAITING PAYMENT: ${unpaidPendingOrder.orderId}",
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.sp,
+                                        color = CyberCyan
+                                    )
+                                    Text(
+                                        text = "Initial Checkout Total: ${nairaFormat.format(unpaidPendingOrder.totalAmount)} • ${unpaidPendingOrder.itemsSummary.take(120)}",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Button(
+                                        onClick = { viewModel.openCheckoutToResumeOrder(unpaidPendingOrder.orderId) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("cart_resume_checkout_button")
+                                    ) {
+                                        Text(
+                                            text = "Return to Checkout & Complete Payment (${nairaFormat.format((unpaidPendingOrder.totalAmount - unpaidPendingOrder.walletAmountUsed).coerceAtLeast(0.0))})",
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Icon(
                             imageVector = Icons.Default.RemoveShoppingCart,
                             contentDescription = null,
@@ -246,7 +309,8 @@ fun CartScreen(
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(
                             onClick = { viewModel.navigateTo(AppScreen.HOME) },
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text("Start 3D Shopping")
                         }
@@ -284,6 +348,31 @@ fun CartScreen(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                    }
+                    val partnerOwnedItemsInCart = cartItems.filter { it.product.partnerId.isNotBlank() }
+                    if (partnerOwnedItemsInCart.isNotEmpty()) {
+                        item {
+                            val activePartnerSummary = partnerOwnedItemsInCart
+                                .mapNotNull { item -> partnerOrganizations.find { it.id == item.product.partnerId }?.businessName ?: item.product.partnerName.takeIf { it.isNotBlank() } }
+                                .distinct()
+                                .joinToString(", ")
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f)),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("cart_partner_mou_split_notice")
+                            ) {
+                                Text(
+                                    text = "Partner Catalog Split Active" + (if (activePartnerSummary.isNotBlank()) " ($activePartnerSummary)" else "") + ": Whether purchased by a customer or removed via Partner Add-to-Cart, the automated per-product MOU % split applies at checkout.",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
                         }
                     }
                     item {

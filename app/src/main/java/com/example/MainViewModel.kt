@@ -4587,6 +4587,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         reportCustomerOnlineHeartbeat(screenName = AppScreen.ORDERS.name)
     }
 
+    fun openCheckoutToResumeOrder(orderId: String) {
+        val ord = allOrders.value.find { it.orderId == orderId } ?: return
+        _checkoutSnapshot.value = _checkoutSnapshot.value.copy(
+            pendingOrderId = ord.orderId,
+            stepName = "UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL",
+            paymentReference = ord.paymentReference,
+            useWalletBalance = ord.walletAmountUsed > 0.0
+        )
+        _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState(
+            orderId = ord.orderId,
+            reference = ord.paymentReference,
+            purpose = "ORDER_CHECKOUT",
+            statusMessage = "Resume or switch payment option for Order ${ord.orderId}"
+        )
+        screenStack.removeAll { it == AppScreen.CHECKOUT }
+        _isFullScreen.value = false
+        _currentScreen.value = AppScreen.CHECKOUT
+        _activeWorkspace.value = resolveWorkspaceForScreen(AppScreen.CHECKOUT)
+        reportCustomerOnlineHeartbeat(screenName = AppScreen.CHECKOUT.name)
+    }
+
     // Navigation Methods
     fun navigateTo(screen: AppScreen) {
         if (_currentScreen.value != screen) {
@@ -4596,7 +4617,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val keepCheckoutInStack = if (leavingCheckout) {
                 val ps = _paystackCheckoutState.value
-                val checkoutDone = (ps.isVerifiedPaid && ps.purpose != "PARTNER_HOSTING_FEE") || _cartItems.value.isEmpty()
+                val pendingOrdId = _checkoutSnapshot.value.pendingOrderId
+                val pendingOrd = pendingOrdId.takeIf { it.isNotBlank() }?.let { pid ->
+                    allOrders.value.find { it.orderId == pid }
+                }
+                val hasUnpaidPendingOrder = pendingOrd != null &&
+                    !pendingOrd.isCreditAlertConfirmed &&
+                    pendingOrd.cashlessState == CashlessEscrowState.UNPAID
+                val checkoutDone = (ps.isVerifiedPaid && ps.purpose != "PARTNER_HOSTING_FEE") ||
+                    (_cartItems.value.isEmpty() && !hasUnpaidPendingOrder)
                 if (checkoutDone) {
                     resetCheckoutSessionForNewOrder()
                     false
@@ -8342,7 +8371,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     partnerIdentifierIcon = obj.optString("partnerIdentifierIcon", "🏷️"),
                     bargainAgreed = obj.optBoolean("bargainAgreed", true),
                     promoAgreed = obj.optBoolean("promoAgreed", true),
-                    loyaltyAgreed = obj.optBoolean("loyaltyAgreed", false)
+                    loyaltyAgreed = obj.optBoolean("loyaltyAgreed", false),
+                    isBusinessAccountVerified = obj.optBoolean("isBusinessAccountVerified", false),
+                    verifiedBusinessBankName = obj.optString("verifiedBusinessBankName", ""),
+                    mouTermsAccepted = obj.optBoolean("mouTermsAccepted", true)
                 )
             }
         } catch (_: Exception) {
@@ -8408,6 +8440,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("bargainAgreed", p.bargainAgreed)
                 put("promoAgreed", p.promoAgreed)
                 put("loyaltyAgreed", p.loyaltyAgreed)
+                put("isBusinessAccountVerified", p.isBusinessAccountVerified)
+                put("verifiedBusinessBankName", p.verifiedBusinessBankName)
+                put("mouTermsAccepted", p.mouTermsAccepted)
             })
         }
         adminPrefs.edit().putString("partner_organizations_json", arr.toString()).apply()
@@ -8455,7 +8490,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     partnerProductId = obj.optString("partnerProductId", "PRT-${id.takeLast(6)}").ifBlank { "PRT-${id.takeLast(6)}" },
                     isBargainActive = obj.optBoolean("isBargainActive", false),
                     isPromoActive = obj.optBoolean("isPromoActive", false),
-                    isLoyaltyActive = obj.optBoolean("isLoyaltyActive", false)
+                    isLoyaltyActive = obj.optBoolean("isLoyaltyActive", false),
+                    expiryMonthsRemaining = obj.optInt("expiryMonthsRemaining", 12)
                 )
             }
         } catch (_: Exception) {
@@ -8494,6 +8530,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("isBargainActive", s.isBargainActive)
                 put("isPromoActive", s.isPromoActive)
                 put("isLoyaltyActive", s.isLoyaltyActive)
+                put("expiryMonthsRemaining", s.expiryMonthsRemaining)
             })
         }
         adminPrefs.edit().putString("partner_submissions_json", arr.toString()).apply()
@@ -9269,6 +9306,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         bargainAgreed: Boolean = true,
         promoAgreed: Boolean = true,
         loyaltyAgreed: Boolean = false,
+        isBusinessAccountVerified: Boolean = false,
+        verifiedBusinessBankName: String = "",
+        mouTermsAccepted: Boolean = true,
         onComplete: (PartnerOrganization) -> Unit
     ) {
         val cleanPaystackBank = paystackBankCode.trim().ifBlank {
@@ -9297,6 +9337,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "ID-$codePrefix-${(10..99).random()}"
         }
         val autoIcon = partnerIdentifierIcon.trim().ifBlank { "🏷️" }
+        val resolvedBankLabel = verifiedBusinessBankName.trim().ifBlank {
+            com.example.data.remote.PaystackGatewayService.SUPPORTED_NIGERIAN_SETTLEMENT_BANKS
+                .find { it.code == cleanPaystackBank }?.name.orEmpty()
+        }
         val newPartner = PartnerOrganization(
             businessName = businessName.trim(),
             ownerName = ownerName.trim(),
@@ -9334,7 +9378,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             partnerIdentifierIcon = autoIcon,
             bargainAgreed = bargainAgreed,
             promoAgreed = promoAgreed,
-            loyaltyAgreed = loyaltyAgreed
+            loyaltyAgreed = loyaltyAgreed,
+            isBusinessAccountVerified = isBusinessAccountVerified,
+            verifiedBusinessBankName = resolvedBankLabel,
+            mouTermsAccepted = mouTermsAccepted
         )
         val updated = listOf(newPartner) + _partnerOrganizations.value
         _partnerOrganizations.value = updated
@@ -9343,6 +9390,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pushPartnerLedgerAsync(preferLocal = true)
         voiceManager.speakText("New Business Partnership & MOU application received from ${newPartner.businessName} for ${cleanCategories.joinToString(", ")}.")
         onComplete(newPartner)
+    }
+
+    fun verifyPartnerBusinessBankAccount(
+        businessName: String,
+        bankCode: String,
+        accountNumber: String,
+        enteredAccountName: String = "",
+        onResult: (com.example.data.remote.PaystackBusinessBankVerifyResult) -> Unit
+    ) {
+        viewModelScope.launch {
+            val sbCfg = repository.supabaseSync.getConfig()
+            val profile = _storeProfile.value
+            val result = paystackGateway.verifyPartnerBusinessBankAccount(
+                supabaseUrl = sbCfg.url,
+                supabaseAnonKey = sbCfg.anonKey,
+                overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                businessName = businessName,
+                bankCode = bankCode,
+                accountNumber = accountNumber,
+                enteredAccountName = enteredAccountName
+            )
+            onResult(result)
+        }
     }
 
     fun finalizePartnerAgreement(
@@ -9592,6 +9662,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isBargainActive: Boolean = false,
         isPromoActive: Boolean = false,
         isLoyaltyActive: Boolean = false,
+        expiryMonthsRemaining: Int = 12,
+        publishedProductId: String = "",
         onComplete: (Boolean, String) -> Unit
     ) {
         val partner = _partnerOrganizations.value.find { it.id == partnerId }
@@ -9650,13 +9722,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 description = description.trim().ifBlank { "${productName.trim()} by ${brand.trim()} — Hosted via ${partner.businessName}" },
                 batchNumber = cleanBatch,
                 status = PartnerSubmissionStatus.PENDING_ADMIN_VERIFICATION,
+                publishedProductId = publishedProductId.trim(),
                 submittedAt = System.currentTimeMillis(),
                 partnerIdentifierLabel = resolvedIdLabel,
                 partnerIdentifierIcon = resolvedIdIcon,
                 partnerProductId = safeSku,
                 isBargainActive = effBargain,
                 isPromoActive = effPromo,
-                isLoyaltyActive = effLoyalty
+                isLoyaltyActive = effLoyalty,
+                expiryMonthsRemaining = expiryMonthsRemaining.coerceAtLeast(1)
             )
             val updated = listOf(sub) + _partnerSubmissions.value
             _partnerSubmissions.value = updated
@@ -9940,7 +10014,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     partnerProductId = sub.partnerProductId.ifBlank { "PRT-${sub.id.takeLast(6)}" },
                     isBargainActive = sub.isBargainActive && (partnerOrg?.bargainAgreed != false),
                     isPromoActive = sub.isPromoActive && (partnerOrg?.promoAgreed != false),
-                    isLoyaltyActive = sub.isLoyaltyActive && (partnerOrg?.loyaltyAgreed == true)
+                    isLoyaltyActive = sub.isLoyaltyActive && (partnerOrg?.loyaltyAgreed == true),
+                    expiryMonthsRemaining = sub.expiryMonthsRemaining.coerceAtLeast(1)
                 )
             }
 
@@ -10554,7 +10629,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val totalRemoved = matchedMap.values.sumOf { it.second }
             val totalRetailValue = matchedMap.values.sumOf { (p, q) -> p.basePrice * q }
             val summaryNames = matchedMap.values.joinToString(", ") { (p, q) -> "${q}x ${p.title}" }
-            val avgComm = matchedMap.values.firstOrNull()?.first?.partnerCommissionPercent ?: partner.stipulatedCommissionPercent
+            // Enforce usual automated per-product MOU percentage split on partner self-removal
+            val totalCommissionAmt = matchedMap.values.sumOf { (p, q) ->
+                val effPct = p.partnerCommissionPercent.takeIf { it > 0.0 } ?: partner.stipulatedCommissionPercent
+                (p.basePrice * q) * (effPct.coerceIn(0.0, 95.0) / 100.0)
+            }
+            val totalPartnerNetAmt = (totalRetailValue - totalCommissionAmt).coerceAtLeast(0.0)
+            val weightedCommPct = if (totalRetailValue > 0.0) {
+                Math.round((totalCommissionAmt / totalRetailValue) * 1000.0) / 10.0
+            } else {
+                partner.stipulatedCommissionPercent
+            }
+            val naira = java.text.NumberFormat.getCurrencyInstance(java.util.Locale("en", "NG")).apply {
+                maximumFractionDigits = 0
+            }
 
             // Sync remaining quantities back into partnerSubmissions mirror for clean reporting
             val updatedSubs = _partnerSubmissions.value.map { sub ->
@@ -10567,30 +10655,115 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _partnerSubmissions.value = updatedSubs
             persistPartnerSubmissions(updatedSubs)
 
-            appendPartnerTransaction(
-                PartnerFolderTransaction(
-                    partnerId = partner.id,
-                    partnerName = partner.businessName,
-                    type = PartnerTransactionType.PARTNER_OFFLINE_SALE_REMOVAL,
-                    productId = matchedMap.keys.firstOrNull().orEmpty(),
-                    productName = summaryNames,
-                    category = partner.primaryCategory,
-                    quantity = totalRemoved,
-                    grossAmount = totalRetailValue,
-                    commissionPercent = avgComm,
-                    commissionProfitAmount = 0.0,
-                    partnerNetAmount = totalRetailValue,
-                    paymentMethod = "Partner Offline Sale (Self Add-to-Cart)",
-                    paymentAccount = "Stock Removed: -$totalRemoved units",
-                    alertSentToAdmin = true,
-                    alertSentToPartner = true,
-                    timestamp = now,
-                    note = note.trim().ifBlank { "Partner logged in and removed $totalRemoved offline-sold unit(s): $summaryNames" }
-                )
+            val updatedOrgs = _partnerOrganizations.value.map { org ->
+                if (org.id == partner.id) {
+                    org.copy(
+                        totalAutoDeducted247Share = org.totalAutoDeducted247Share + totalCommissionAmt,
+                        totalAutoPartnerNetDeposited = org.totalAutoPartnerNetDeposited + totalPartnerNetAmt
+                    )
+                } else org
+            }
+            _partnerOrganizations.value = updatedOrgs
+            persistPartnerOrganizations(updatedOrgs)
+
+            val offlineTxn = PartnerFolderTransaction(
+                partnerId = partner.id,
+                partnerName = partner.businessName,
+                type = PartnerTransactionType.PARTNER_OFFLINE_SALE_REMOVAL,
+                productId = matchedMap.keys.firstOrNull().orEmpty(),
+                productName = summaryNames,
+                category = partner.primaryCategory,
+                quantity = totalRemoved,
+                grossAmount = totalRetailValue,
+                commissionPercent = weightedCommPct,
+                commissionProfitAmount = totalCommissionAmt,
+                partnerNetAmount = totalPartnerNetAmt,
+                paymentMethod = "Partner Offline Sale (Add-to-Cart MOU Split)",
+                paymentAccount = "Shoppapp ${String.format(java.util.Locale.US, "%.1f", weightedCommPct)}%: ${naira.format(totalCommissionAmt)} | Partner Net: ${naira.format(totalPartnerNetAmt)}",
+                alertSentToAdmin = true,
+                alertSentToPartner = true,
+                timestamp = now,
+                note = buildString {
+                    if (note.isNotBlank()) {
+                        append(note.trim())
+                        append(" • ")
+                    }
+                    append("Partner logged in & removed $totalRemoved unit(s) ($summaryNames). Automated per-product MOU % split applied: Shoppapp ${naira.format(totalCommissionAmt)} / Partner Net ${naira.format(totalPartnerNetAmt)}.")
+                }
+            )
+            appendPartnerTransaction(offlineTxn)
+            _latestPartnerPaymentAlert.value = offlineTxn
+            ShopNotificationHelper.notifyPartnerPaymentAlert(
+                context = getApplication(),
+                partnerName = partner.businessName,
+                orderId = "OFFLINE-${now.toString().takeLast(5)}",
+                grossAmountText = naira.format(totalRetailValue),
+                commissionProfitText = naira.format(totalCommissionAmt),
+                partnerPayoutText = naira.format(totalPartnerNetAmt),
+                paymentAccount = offlineTxn.paymentAccount
             )
             pushPartnerLedgerAsync(preferLocal = true)
-            voiceManager.speakText("${partner.businessName} logged an offline sale removing $totalRemoved units from online stock.")
-            onComplete(true, "✅ Offline sale recorded! Removed $totalRemoved unit(s) ($summaryNames) from live online catalog & cloud.")
+            voiceManager.speakText("${partner.businessName} logged an offline sale removing $totalRemoved units; automated MOU percentage split applied.")
+            onComplete(
+                true,
+                "✅ Removed $totalRemoved unit(s) ($summaryNames). Automated MOU Split applied: Shoppapp ${naira.format(totalCommissionAmt)} (${String.format(java.util.Locale.US, "%.1f", weightedCommPct)}%) | Partner Net ${naira.format(totalPartnerNetAmt)}."
+            )
+        }
+    }
+
+    fun submitPartnerProductQuantityRestock(
+        partnerId: String,
+        productId: String,
+        updatedQuantity: Int,
+        updatedExpiryMonths: Int = 12,
+        restockNote: String = "",
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val partner = _partnerOrganizations.value.find { it.id == partnerId }
+        val product = allProducts.value.find { it.id == productId && it.partnerId == partnerId }
+        if (partner == null || product == null) {
+            onComplete(false, "Partner or hosted product not found.")
+            return
+        }
+        if (partner.status != PartnerAgreementStatus.FINALIZED) {
+            onComplete(false, "Partnership MOU must be finalized before submitting restock updates.")
+            return
+        }
+        if (updatedQuantity <= 0) {
+            onComplete(false, "Enter a restock quantity greater than 0.")
+            return
+        }
+        val cleanExpiry = updatedExpiryMonths.coerceIn(1, 60)
+        val cleanBatch = "RST-${java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())}"
+        val noteDesc = restockNote.trim().ifBlank {
+            "Quantity & expiry restock request for same brand (${product.brand})"
+        }
+        submitPartnerProductToAdminStaging(
+            partnerId = partner.id,
+            category = product.category,
+            productName = product.title,
+            brand = product.brand.ifBlank { partner.businessName },
+            quantity = updatedQuantity,
+            sizesCsv = product.availableSizes.joinToString(", ").ifBlank { "Standard" },
+            colors = product.availableColors,
+            sellingPrice = product.basePrice,
+            promoDiscountPercent = product.discountPercent,
+            commissionPercent = product.partnerCommissionPercent.takeIf { it > 0.0 } ?: partner.stipulatedCommissionPercent,
+            pickedImageUriString = product.imageUrl,
+            description = "$noteDesc\n${product.description}".trim(),
+            batchNumber = cleanBatch,
+            partnerProductId = product.partnerProductId.ifBlank { product.sku },
+            isBargainActive = product.isBargainActive,
+            isPromoActive = product.isPromoActive,
+            isLoyaltyActive = product.isLoyaltyActive,
+            expiryMonthsRemaining = cleanExpiry,
+            publishedProductId = product.id
+        ) { ok, msg ->
+            if (ok) {
+                onComplete(true, "✅ Restock update for '${product.title}' (${product.brand}) Qty $updatedQuantity (Expiry ${cleanExpiry}mo) sent to Admin Staging!")
+            } else {
+                onComplete(false, msg)
+            }
         }
     }
 
@@ -15287,6 +15460,310 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 },
                 onFailure = { err -> onResult(false, null, null, err) }
             )
+        }
+    }
+
+    /**
+     * Completes payment for an already-submitted order whose initial payment attempt was
+     * interrupted/failed/cancelled, sending ONLY the checkout total without duplicating the order,
+     * and merges the 2nd payment completion back into the initial order record.
+     */
+    fun resumePaymentForSubmittedOrder(
+        orderId: String,
+        cashlessMode: CashlessPaymentMode,
+        customerName: String = "",
+        customerPhone: String = "",
+        deliveryAddress: String = "",
+        deliveryZoneLabel: String = "",
+        useWalletBalance: Boolean = false,
+        onResult: (Boolean, Order?, com.example.data.remote.PaystackOneTimeAccountResult?, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val existingOrder = allOrders.value.find { it.orderId == orderId }
+            if (existingOrder == null) {
+                onResult(false, null, null, "Submitted order $orderId could not be found.")
+                return@launch
+            }
+            if (existingOrder.isCreditAlertConfirmed && existingOrder.creditVerificationStatus == CreditVerificationStatus.CONFIRMED_CREDITED) {
+                onResult(true, existingOrder, null, "Order ${existingOrder.orderId} is already paid & confirmed!")
+                return@launch
+            }
+
+            val existingTotal = existingOrder.totalAmount.coerceAtLeast(0.0)
+            val alreadyAppliedWallet = existingOrder.walletAmountUsed.coerceIn(0.0, existingTotal)
+            val outstandingBeforeNewWallet = (existingTotal - alreadyAppliedWallet).coerceAtLeast(0.0)
+
+            if (cashlessMode.isDoorstep) {
+                val (eligible, reason) = checkPayOnArrivalEligibility(
+                    outstandingBeforeNewWallet,
+                    deliveryZoneLabel.ifBlank { deliveryAddress.ifBlank { existingOrder.deliveryAddress } }
+                )
+                if (!eligible) {
+                    onResult(false, existingOrder, null, reason)
+                    return@launch
+                }
+            }
+
+            val newAdditionalWallet = if (useWalletBalance || cashlessMode == CashlessPaymentMode.WALLET) {
+                minOf(_userWallet.value.balanceNaira, outstandingBeforeNewWallet).coerceAtLeast(0.0)
+            } else 0.0
+            val remainderToCharge = (outstandingBeforeNewWallet - newAdditionalWallet).coerceAtLeast(0.0)
+            val walletCoversRemaining = remainderToCharge <= 0.5 && outstandingBeforeNewWallet > 0.0
+
+            if (newAdditionalWallet > 0.0) {
+                debitWalletForOrderInternal(
+                    customerId = existingOrder.customerId,
+                    customerEmail = existingOrder.customerEmail,
+                    customerPhone = existingOrder.customerPhone,
+                    orderId = existingOrder.orderId,
+                    amountNaira = newAdditionalWallet
+                )
+            }
+
+            val mergedWalletTotal = (alreadyAppliedWallet + newAdditionalWallet).coerceIn(0.0, existingTotal)
+            val mappedMethod = when {
+                walletCoversRemaining -> PaymentMethod.WALLET
+                cashlessMode == CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT -> PaymentMethod.PAYSTACK
+                cashlessMode == CashlessPaymentMode.ONLINE_CARD_USSD -> PaymentMethod.SAVED_CARD
+                cashlessMode == CashlessPaymentMode.SAVED_CARD -> PaymentMethod.SAVED_CARD
+                cashlessMode == CashlessPaymentMode.WALLET -> PaymentMethod.WALLET
+                else -> PaymentMethod.CASH_ON_DELIVERY
+            }
+            val newRef = paystackGateway.generatePaystackReference("MRG")
+            val mergedNote = "Payment channel switched & merged on ${existingOrder.orderId}: ${cashlessMode.title} (Ref: $newRef, Amount: ₦${outstandingBeforeNewWallet.toInt()})"
+            val mergedOrder = existingOrder.copy(
+                customerName = customerName.trim().ifBlank { existingOrder.customerName },
+                customerPhone = customerPhone.trim().ifBlank { existingOrder.customerPhone },
+                deliveryAddress = existingOrder.deliveryAddress.ifBlank { deliveryAddress.trim() },
+                paymentMethod = mappedMethod,
+                paymentAccount = if (walletCoversRemaining) "Shoppapp In-App Wallet (Merged)" else "${cashlessMode.title} (Merged)",
+                paymentReference = newRef,
+                walletAmountUsed = mergedWalletTotal,
+                creditVerificationStatus = if (walletCoversRemaining) CreditVerificationStatus.CONFIRMED_CREDITED else CreditVerificationStatus.PENDING_CREDIT,
+                isCreditAlertConfirmed = walletCoversRemaining,
+                verificationNote = mergedNote
+            )
+            repository.updateOrderDetailsInDbAndCloud(mergedOrder)
+
+            recordEscrowAuditLog(
+                orderId = mergedOrder.orderId,
+                actorRole = "CUSTOMER",
+                actorId = mergedOrder.customerId,
+                action = "PAYMENT_OPTION_SWITCHED_AND_MERGED",
+                summary = mergedNote
+            )
+
+            if (walletCoversRemaining) {
+                setOrderCreditState(mergedOrder.orderId, true, CreditVerificationStatus.CONFIRMED_CREDITED)
+                recordOrderCreditAlertReceived(mergedOrder.orderId, "Merged Wallet Payment ($newRef)")
+                clearCheckoutSnapshot()
+                val latest = enrichOrderWithCreditState(mergedOrder)
+                onResult(true, latest, null, "✅ Merged payment completed for ${mergedOrder.orderId} via Shoppapp Wallet!")
+                return@launch
+            }
+
+            if (cashlessMode.isDoorstep) {
+                val prevMeta = _orderEscrowMetaMap.value[mergedOrder.orderId] ?: OrderEscrowMeta()
+                setOrderEscrowMeta(
+                    mergedOrder.orderId,
+                    prevMeta.copy(
+                        cashlessState = CashlessEscrowState.UNPAID,
+                        cashlessPaymentMode = cashlessMode,
+                        escrowStatus = EscrowStatus.NONE,
+                        walletAmountUsed = mergedWalletTotal
+                    )
+                )
+                setOrderCreditState(mergedOrder.orderId, false, CreditVerificationStatus.PENDING_CREDIT)
+                _checkoutSnapshot.value = _checkoutSnapshot.value.copy(
+                    pendingOrderId = mergedOrder.orderId,
+                    paymentReference = newRef
+                )
+                val latest = enrichOrderWithCreditState(mergedOrder)
+                onResult(true, latest, null, "✅ Switched ${mergedOrder.orderId} to Pay-on-Arrival (₦${remainderToCharge.toInt()} due on delivery).")
+                return@launch
+            }
+
+            // Online 1-Time Account or Online Card/USSD: send ONLY the remaining checkout total on the existing orderId
+            val sbCfg = repository.supabaseSync.getConfig()
+            val profile = _storeProfile.value
+            val resolvedSplits = resolvePartnerSplitsForOrder(mergedOrder)
+            val rule = _partnerSubaccountRules.value.find { it.partnerId == mergedOrder.partnerId }
+            val splitPartnerNaira = if (resolvedSplits.isNotEmpty()) {
+                resolvedSplits.sumOf { it.partnerNetAmount }
+            } else {
+                mergedOrder.partnerNetPayout.coerceAtLeast(0.0)
+            }
+            val psResult = paystackGateway.createCashlessPaystackPayment(
+                supabaseUrl = sbCfg.url,
+                supabaseAnonKey = sbCfg.anonKey,
+                overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                orderId = mergedOrder.orderId,
+                customerId = mergedOrder.customerId,
+                customerName = mergedOrder.customerName,
+                customerPhone = mergedOrder.customerPhone,
+                customerEmail = mergedOrder.customerEmail,
+                paymentMode = cashlessMode,
+                amountNaira = remainderToCharge.coerceAtLeast(1.0),
+                deliveryZone = deliveryZoneLabel.ifBlank { mergedOrder.deliveryAddress },
+                partnerId = mergedOrder.partnerId,
+                partnerName = mergedOrder.partnerName,
+                subaccountCode = rule?.subaccountCode.orEmpty(),
+                partnerSplitNaira = splitPartnerNaira,
+                partnerSplits = resolvedSplits,
+                referenceOverride = newRef,
+                callbackUrl = profile.paystackCallbackUrl
+            )
+            val prevMeta = _orderEscrowMetaMap.value[mergedOrder.orderId] ?: OrderEscrowMeta()
+            val acctExp = psResult.expiresAtMs.takeIf { it > 0L } ?: (System.currentTimeMillis() + ONE_TIME_VIRTUAL_ACCOUNT_MS)
+            setOrderEscrowMeta(
+                mergedOrder.orderId,
+                prevMeta.copy(
+                    cashlessState = CashlessEscrowState.UNPAID,
+                    cashlessPaymentMode = cashlessMode,
+                    virtualAccountNumber = psResult.accountNumber,
+                    virtualBankName = psResult.bankName,
+                    virtualAccountName = psResult.accountName,
+                    virtualAccountExpiresAtMs = acctExp,
+                    doorstepQrPayload = psResult.doorstepQrPayload,
+                    doorstepPaymentUrl = psResult.authorizationUrl,
+                    walletAmountUsed = mergedWalletTotal,
+                    partnerSplits = resolvedSplits
+                )
+            )
+            setOrderCreditState(mergedOrder.orderId, false, CreditVerificationStatus.PENDING_CREDIT)
+            _checkoutSnapshot.value = _checkoutSnapshot.value.copy(
+                pendingOrderId = mergedOrder.orderId,
+                paymentReference = newRef
+            )
+            if (psResult.accountNumber.isNotBlank()) {
+                _checkoutOneTimeAccount.value = psResult
+            }
+            if (psResult.authorizationUrl.isNotBlank()) {
+                _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState(
+                    isLoading = false,
+                    orderId = mergedOrder.orderId,
+                    reference = psResult.reference,
+                    authorizationUrl = psResult.authorizationUrl,
+                    statusMessage = "Complete merged payment (₦${remainderToCharge.toInt()}) for Order ${mergedOrder.orderId}."
+                )
+            } else if (!psResult.success && !repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                val msgLower = psResult.message.lowercase(Locale.US)
+                val looksLikeNet = msgLower.contains("timeout") || msgLower.contains("failed to connect") ||
+                    msgLower.contains("unable to resolve") || msgLower.contains("network")
+                if (looksLikeNet) {
+                    markCheckoutPaymentFailedForNetworkOrDecline(
+                        orderId = mergedOrder.orderId,
+                        reason = psResult.message,
+                        isNetworkDisruption = true,
+                        reference = psResult.reference,
+                        channel = cashlessMode.title
+                    )
+                } else {
+                    markCheckoutPaymentInconclusive(
+                        orderId = mergedOrder.orderId,
+                        reason = psResult.message,
+                        reference = psResult.reference,
+                        channel = cashlessMode.title
+                    )
+                }
+            }
+            val latest = enrichOrderWithCreditState(mergedOrder)
+            onResult(psResult.success, latest, psResult, psResult.message)
+        }
+    }
+
+    fun resumeSavedCardPaymentForSubmittedOrder(
+        orderId: String,
+        savedCard: SavedPaymentCard,
+        useWalletBalance: Boolean = false,
+        onResult: (Boolean, Order?, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val existingOrder = allOrders.value.find { it.orderId == orderId }
+            if (existingOrder == null) {
+                onResult(false, null, "Submitted order $orderId not found.")
+                return@launch
+            }
+            val existingTotal = existingOrder.totalAmount.coerceAtLeast(0.0)
+            val alreadyAppliedWallet = existingOrder.walletAmountUsed.coerceIn(0.0, existingTotal)
+            val outstandingBeforeNewWallet = (existingTotal - alreadyAppliedWallet).coerceAtLeast(0.0)
+            val additionalWallet = if (useWalletBalance) {
+                minOf(_userWallet.value.balanceNaira, outstandingBeforeNewWallet).coerceAtLeast(0.0)
+            } else 0.0
+            val remainderToCharge = (outstandingBeforeNewWallet - additionalWallet).coerceAtLeast(0.0)
+            if (additionalWallet > 0.0) {
+                debitWalletForOrderInternal(
+                    customerId = existingOrder.customerId,
+                    customerEmail = existingOrder.customerEmail,
+                    customerPhone = existingOrder.customerPhone,
+                    orderId = existingOrder.orderId,
+                    amountNaira = additionalWallet
+                )
+            }
+            val ref = paystackGateway.generatePaystackReference("MC${savedCard.last4}")
+            val mergedOrder = existingOrder.copy(
+                paymentMethod = PaymentMethod.SAVED_CARD,
+                paymentAccount = "Saved ${savedCard.cardBrand} •••• ${savedCard.last4} (Merged)",
+                paymentReference = ref,
+                walletAmountUsed = (alreadyAppliedWallet + additionalWallet).coerceIn(0.0, existingTotal),
+                savedCardLast4 = savedCard.last4,
+                creditVerificationStatus = CreditVerificationStatus.PENDING_CREDIT,
+                verificationNote = "Merged Saved Card attempt (${savedCard.cardBrand} •••• ${savedCard.last4}, Ref: $ref) onto ${existingOrder.orderId}"
+            )
+            repository.updateOrderDetailsInDbAndCloud(mergedOrder)
+
+            if (remainderToCharge <= 0.5) {
+                recordOrderCreditAlertReceived(mergedOrder.orderId, "Merged Wallet Payment ($ref)")
+                clearCheckoutSnapshot()
+                onResult(true, enrichOrderWithCreditState(mergedOrder), "✅ Order ${mergedOrder.orderId} payment completed!")
+                return@launch
+            }
+
+            val sbCfg = repository.supabaseSync.getConfig()
+            val profile = _storeProfile.value
+            val chargeRes = paystackGateway.chargeSavedCardAuthorization(
+                supabaseUrl = sbCfg.url,
+                supabaseAnonKey = sbCfg.anonKey,
+                overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                orderId = mergedOrder.orderId,
+                authorizationCode = savedCard.authorizationCode,
+                customerId = mergedOrder.customerId,
+                customerEmail = savedCard.customerEmail.ifBlank { mergedOrder.customerEmail },
+                customerName = mergedOrder.customerName,
+                customerPhone = mergedOrder.customerPhone,
+                amountNaira = remainderToCharge,
+                reference = ref
+            )
+            if (chargeRes.success) {
+                recordOrderCreditAlertReceived(
+                    orderId = mergedOrder.orderId,
+                    portalRef = "Merged Saved Card (${savedCard.cardBrand} •••• ${savedCard.last4} • ${chargeRes.reference})"
+                )
+                setOrderPaymentOutcome(
+                    mergedOrder.orderId,
+                    CheckoutPaymentOutcomeState(
+                        orderId = mergedOrder.orderId,
+                        outcome = CheckoutPaymentOutcome.PAYMENT_COMPLETED,
+                        headline = "Payment Completed & Locked in Escrow",
+                        detailMessage = "Paystack merged 2nd payment completion into order ${mergedOrder.orderId}.",
+                        reference = chargeRes.reference,
+                        expectedNaira = mergedOrder.totalAmount,
+                        paidNaira = remainderToCharge,
+                        channel = "Saved Card (${savedCard.cardBrand})"
+                    )
+                )
+                clearCheckoutSnapshot()
+                onResult(true, enrichOrderWithCreditState(mergedOrder), chargeRes.message)
+            } else {
+                markCheckoutPaymentFailedForNetworkOrDecline(
+                    orderId = mergedOrder.orderId,
+                    reason = chargeRes.message,
+                    isNetworkDisruption = chargeRes.isNetworkError,
+                    reference = chargeRes.reference,
+                    channel = "card"
+                )
+                onResult(false, enrichOrderWithCreditState(mergedOrder), chargeRes.message)
+            }
         }
     }
 

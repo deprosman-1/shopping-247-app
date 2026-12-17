@@ -109,8 +109,10 @@ object PartnerDocumentExporter {
             "Category: ${partner.primaryCategory} | Date: ${partner.agreementDate}",
             "Hosting Duration: ${partner.hostingDuration} | Monthly Fee: ${naira.format(partner.monthlyHostingPayment)}",
             "Commission: ${String.format(Locale.US, "%.1f", partner.stipulatedCommissionPercent)}% per product sold",
+            "Settlement Bank: ${partner.verifiedBusinessBankName.ifBlank { partner.paystackBankCode.ifBlank { "Conventional Nigerian Bank" } }} | Acct: ${partner.paystackAccountNumber} (${partner.paystackAccountName.ifBlank { partner.businessName }})",
+            "Business Account Rule: Verifiable conventional Nigerian bank business account, N100,000 min residual balance deductible every 30 days.",
             "3. SIGNATORIES",
-            "Partner Signature: ${partner.partnerSignatureName.ifBlank { partner.ownerName }}",
+            "Partner Signature: ${partner.partnerSignatureName.ifBlank { partner.ownerName }} (Terms Accepted: ${if (partner.mouTermsAccepted) "YES" else "NO"})",
             "Admin Counter-Signature: ${partner.adminCounterSignatureName.ifBlank { "Pending Admin Counter-Signature" }}"
         )
         fun escPdf(s: String): String = s
@@ -227,24 +229,31 @@ object PartnerDocumentExporter {
         drawRow("Stipulated Commission:", "${String.format(Locale.US, "%.1f", partner.stipulatedCommissionPercent)}% per product sold (Editable per item)")
 
         y += 6f; canvas.drawLine(36f, y, 559f, y, linePaint); y += 22f
-        canvas.drawText("3. FOLDER SETTLEMENT ACCOUNTS", 36f, y, sectionPaint); y += 18f
-        drawRow("OPay Account:", "${partner.opayAccountNumber.ifBlank { "Pending" }} (${partner.opayAccountName.ifBlank { partner.businessName }})")
-        drawRow("Moniepoint Account:", "${partner.moniepointAccountNumber.ifBlank { "Pending" }} (${partner.moniepointAccountName.ifBlank { partner.businessName }})")
+        canvas.drawText("3. VERIFIED CONVENTIONAL BUSINESS BANK SETTLEMENT ACCOUNT", 36f, y, sectionPaint); y += 18f
+        val bankLabel = partner.verifiedBusinessBankName.ifBlank {
+            com.example.data.remote.PaystackGatewayService.SUPPORTED_NIGERIAN_SETTLEMENT_BANKS
+                .find { it.code == partner.paystackBankCode }?.name ?: partner.paystackBankCode.ifBlank { "Conventional Nigerian Bank" }
+        }
+        val acctNumDisplay = partner.paystackAccountNumber.ifBlank { partner.opayAccountNumber.ifBlank { "Pending Verification" } }
+        val acctNameDisplay = partner.paystackAccountName.ifBlank { partner.businessName }
+        drawRow("Settlement Bank:", "$bankLabel (${if (partner.isBusinessAccountVerified) "Verified Corporate" else "Pending Auth"})")
+        drawRow("Business Account:", "$acctNumDisplay ($acctNameDisplay)")
 
         y += 8f; canvas.drawLine(36f, y, 559f, y, linePaint); y += 22f
         canvas.drawText("4. WORKFLOW, AUTOMATED SPLIT & CONTRACT LIFECYCLE CLAUSES", 36f, y, sectionPaint); y += 16f
-        val clausePaint = Paint().apply { color = Color.parseColor("#111827"); textSize = 9.5f; isAntiAlias = true }
+        val clausePaint = Paint().apply { color = Color.parseColor("#111827"); textSize = 9.0f; isAntiAlias = true }
         val clauses = listOf(
             "a) Partner uploads products & images strictly to Admin Control Room; verified items sync to Cloud.",
             "b) Automated Split: On customer payment, Shoppapp % deducts automatically; balance credits Partner.",
-            "c) Monthly Hosting Fee deducts automatically every 30-day cycle from Partner to Shoppapp account.",
+            "c) Business Bank & N100,000 Residual Rule: Partner must link a verifiable business account at any",
+            "   conventional bank in Nigeria holding N100,000 min residual balance deductible every 30 days.",
             "d) End of Hosting Period: Admin activates Catalog Lock (display-only; customer Add-to-Cart disabled).",
-            "e) Renewal unlocks Catalog Lock; Termination authorizes Admin to delete all product images & info outright.",
-            "f) Offline Sales: Partner must log in & use Offline Add-to-Cart to remove sold qty, else Shoppapp collects unit % fee."
+            "e) Renewal unlocks Catalog Lock; Termination authorizes Admin to delete all product images & info.",
+            "f) Offline Sales: Partner logs in & Adds-to-Cart sold items to remove qty; usual MOU % split applies."
         )
         clauses.forEach { clause ->
-            canvas.drawText(clause.take(98), 36f, y, clausePaint)
-            y += 14.5f
+            canvas.drawText(clause.take(102), 36f, y, clausePaint)
+            y += 13.5f
         }
 
         y += 12f
@@ -327,9 +336,9 @@ object PartnerDocumentExporter {
         val offlineSales = transactions.filter {
             it.type == PartnerTransactionType.PARTNER_OFFLINE_SALE_REMOVAL && it.timestamp >= cutoffMs
         }
-        val grossRevenue = periodSales.sumOf { it.grossAmount }
-        val totalCommissionProfit = periodSales.sumOf { it.commissionProfitAmount }
-        val totalPartnerNet = periodSales.sumOf { it.partnerNetAmount }
+        val grossRevenue = periodSales.sumOf { it.grossAmount } + offlineSales.sumOf { it.grossAmount }
+        val totalCommissionProfit = periodSales.sumOf { it.commissionProfitAmount } + offlineSales.sumOf { it.commissionProfitAmount }
+        val totalPartnerNet = periodSales.sumOf { it.partnerNetAmount } + offlineSales.sumOf { it.partnerNetAmount }
         val totalUnitsSold = periodSales.sumOf { it.quantity }
         val totalOfflineUnits = offlineSales.sumOf { it.quantity }
         val totalStockRemaining = partnerProducts.sumOf { it.stockQuantity }

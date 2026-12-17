@@ -139,6 +139,17 @@ data class PaystackSubaccountResult(
     val message: String = ""
 )
 
+data class PaystackBusinessBankVerifyResult(
+    val success: Boolean,
+    val isConventionalBank: Boolean = false,
+    val isVerifiedBusinessAccount: Boolean = false,
+    val resolvedAccountName: String = "",
+    val bankName: String = "",
+    val bankCode: String = "",
+    val accountNumber: String = "",
+    val message: String = ""
+)
+
 /**
  * Supabase Edge Function-backed Paystack Merchant Gateway client.
  * Security Architecture:
@@ -151,11 +162,7 @@ class PaystackGatewayService {
         val ALLOWED_PAYSTACK_CHANNELS = listOf("card", "bank", "bank_transfer", "ussd", "qr", "payattitude", "mobile_money", "eft")
         val DEFAULT_PAYSTACK_CHANNELS = listOf("card", "bank", "bank_transfer", "ussd", "qr", "payattitude")
 
-        val SUPPORTED_NIGERIAN_SETTLEMENT_BANKS = listOf(
-            PaystackBankOption("OPay Digital Services (OPay)", "999992"),
-            PaystackBankOption("Moniepoint MFB", "50515"),
-            PaystackBankOption("PalmPay", "999991"),
-            PaystackBankOption("Kuda Bank", "50211"),
+        val CONVENTIONAL_NIGERIAN_COMMERCIAL_BANKS = listOf(
             PaystackBankOption("Access Bank", "044"),
             PaystackBankOption("Guaranty Trust Bank (GTBank)", "058"),
             PaystackBankOption("First Bank of Nigeria", "011"),
@@ -166,8 +173,52 @@ class PaystackGatewayService {
             PaystackBankOption("Stanbic IBTC Bank", "221"),
             PaystackBankOption("Sterling Bank", "232"),
             PaystackBankOption("Polaris Bank", "076"),
-            PaystackBankOption("Union Bank of Nigeria", "032")
+            PaystackBankOption("Union Bank of Nigeria", "032"),
+            PaystackBankOption("First City Monument Bank (FCMB)", "214"),
+            PaystackBankOption("Ecobank Nigeria", "050"),
+            PaystackBankOption("Keystone Bank", "082"),
+            PaystackBankOption("Providus Bank", "101"),
+            PaystackBankOption("Unity Bank", "215")
         )
+
+        val SUPPORTED_NIGERIAN_SETTLEMENT_BANKS = CONVENTIONAL_NIGERIAN_COMMERCIAL_BANKS + listOf(
+            PaystackBankOption("Kuda Bank", "50211"),
+            PaystackBankOption("OPay Digital Services (OPay)", "999992"),
+            PaystackBankOption("Moniepoint MFB", "50515"),
+            PaystackBankOption("PalmPay", "999991")
+        )
+
+        private val CONVENTIONAL_BANK_CODE_SET = CONVENTIONAL_NIGERIAN_COMMERCIAL_BANKS.map { it.code }.toSet()
+
+        fun isConventionalNigerianBank(bankCode: String): Boolean {
+            return bankCode.trim() in CONVENTIONAL_BANK_CODE_SET
+        }
+
+        fun looksLikeCorporateBusinessAccountName(accountName: String, declaredBusinessName: String = ""): Boolean {
+            val upper = accountName.trim().uppercase()
+            if (upper.isBlank()) return false
+            val markers = listOf(
+                "LIMITED", "LTD", "PLC", "ENTERPRISE", "ENTERPRISES", "VENTURES",
+                "NIG", "NIGERIA", "GLOBAL", "STORES", "STORE", "BOUTIQUE",
+                "COLLECTIONS", "TRADING", "PARTNERS", "INDUSTRIES", "CONCEPT",
+                "CONCEPTS", "SHOP", "SERVICES", "GROUP", "INC", "LLC", "LLP",
+                "CONSULT", "LOGISTICS", "SUPPLIES", "HOLDINGS", "SOLUTIONS", "CO"
+            )
+            if (markers.any { marker -> Regex("\\b$marker\\b").containsMatchIn(upper) }) {
+                return true
+            }
+            val bizTokens = declaredBusinessName
+                .uppercase()
+                .replace(Regex("[^A-Z0-9\\s]"), " ")
+                .trim()
+                .split(Regex("\\s+"))
+                .filter { it.length >= 3 }
+            if (bizTokens.size >= 2) {
+                val matched = bizTokens.count { upper.contains(it) }
+                if (matched >= 2) return true
+            }
+            return false
+        }
 
         fun sanitizeAndroidCallbackUrl(rawUrl: String?): String {
             val trimmed = rawUrl?.trim().orEmpty()
@@ -940,6 +991,125 @@ class PaystackGatewayService {
             PaystackSubaccountResult(
                 success = false,
                 message = "Could not reach paystack-subaccount Edge Function: ${e.message ?: "Network error"}"
+            )
+        }
+    }
+
+    suspend fun verifyPartnerBusinessBankAccount(
+        supabaseUrl: String,
+        supabaseAnonKey: String,
+        overrideEdgeBaseUrl: String,
+        businessName: String,
+        bankCode: String,
+        accountNumber: String,
+        enteredAccountName: String = ""
+    ): PaystackBusinessBankVerifyResult = withContext(Dispatchers.IO) {
+        val cleanBankCode = bankCode.trim()
+        val cleanAcc = accountNumber.filter { it.isDigit() }
+        val selectedBank = SUPPORTED_NIGERIAN_SETTLEMENT_BANKS.find { it.code == cleanBankCode }
+        val resolvedBankName = selectedBank?.name ?: cleanBankCode
+
+        if (!isConventionalNigerianBank(cleanBankCode)) {
+            return@withContext PaystackBusinessBankVerifyResult(
+                success = false,
+                isConventionalBank = false,
+                isVerifiedBusinessAccount = false,
+                bankName = resolvedBankName,
+                bankCode = cleanBankCode,
+                accountNumber = cleanAcc,
+                message = "MOU requires a verifiable Business Account with a conventional Nigerian commercial bank (e.g., Access, GTBank, First Bank, Zenith, UBA, Fidelity, Wema, Stanbic)."
+            )
+        }
+        if (cleanAcc.length != 10) {
+            return@withContext PaystackBusinessBankVerifyResult(
+                success = false,
+                isConventionalBank = true,
+                isVerifiedBusinessAccount = false,
+                bankName = resolvedBankName,
+                bankCode = cleanBankCode,
+                accountNumber = cleanAcc,
+                message = "Enter a valid 10-digit corporate NUBAN account number."
+            )
+        }
+
+        val edgeBase = resolveEdgeBaseUrl(supabaseUrl, overrideEdgeBaseUrl)
+        if (edgeBase.isBlank() || supabaseAnonKey.isBlank()) {
+            return@withContext PaystackBusinessBankVerifyResult(
+                success = false,
+                isConventionalBank = true,
+                isVerifiedBusinessAccount = false,
+                bankName = resolvedBankName,
+                bankCode = cleanBankCode,
+                accountNumber = cleanAcc,
+                message = "Connect Supabase Cloud URL & Anon Key so Paystack can authenticate your Business Account live."
+            )
+        }
+
+        val endpoint = "$edgeBase/paystack-subaccount"
+        if (!AppDefenseManager.isTrustedHttpsUrl(endpoint)) {
+            return@withContext PaystackBusinessBankVerifyResult(
+                success = false,
+                isConventionalBank = true,
+                message = "Account verification endpoint must use HTTPS."
+            )
+        }
+        val payload = JSONObject().apply {
+            put("action", "resolve_business_account")
+            put("business_name", AppDefenseManager.sanitizeTextInput(businessName, 80))
+            put("bank_code", cleanBankCode)
+            put("account_number", cleanAcc)
+            if (enteredAccountName.isNotBlank()) {
+                put("entered_account_name", AppDefenseManager.sanitizeTextInput(enteredAccountName, 80))
+            }
+        }
+        try {
+            val req = Request.Builder()
+                .url(endpoint)
+                .addSupabasePublicAuth(supabaseAnonKey)
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+                val resolvedName = json.optString("resolved_account_name", "")
+                    .ifBlank { json.optJSONObject("data")?.optString("account_name").orEmpty() }
+                    .trim()
+                val isConv = json.optBoolean("is_conventional_bank", isConventionalNigerianBank(cleanBankCode))
+                val isBiz = if (json.has("is_verified_business_account")) {
+                    json.optBoolean("is_verified_business_account", false)
+                } else {
+                    looksLikeCorporateBusinessAccountName(resolvedName, businessName)
+                }
+                val ok = resp.isSuccessful && json.optBoolean("status", false) && resolvedName.isNotBlank() && isConv && isBiz
+                val msg = json.optString("message").ifBlank {
+                    when {
+                        !isConv -> "Account must be with a conventional Nigerian commercial bank."
+                        resolvedName.isBlank() -> "Paystack could not resolve NUBAN account ($cleanAcc) at $resolvedBankName."
+                        !isBiz -> "Resolved '$resolvedName', which appears non-corporate. Please enter your registered business/corporate account name."
+                        else -> "✅ Authenticated Corporate Business Account: $resolvedName ($resolvedBankName)"
+                    }
+                }
+                PaystackBusinessBankVerifyResult(
+                    success = ok,
+                    isConventionalBank = isConv,
+                    isVerifiedBusinessAccount = isBiz,
+                    resolvedAccountName = resolvedName,
+                    bankName = resolvedBankName,
+                    bankCode = cleanBankCode,
+                    accountNumber = cleanAcc,
+                    message = msg
+                )
+            }
+        } catch (e: Exception) {
+            PaystackBusinessBankVerifyResult(
+                success = false,
+                isConventionalBank = true,
+                isVerifiedBusinessAccount = false,
+                bankName = resolvedBankName,
+                bankCode = cleanBankCode,
+                accountNumber = cleanAcc,
+                message = "Could not reach Paystack account verification service: ${e.message ?: "Network error"}"
             )
         }
     }

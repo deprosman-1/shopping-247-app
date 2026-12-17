@@ -8,6 +8,34 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+const CONVENTIONAL_NG_BANK_CODES = new Set([
+  "044", "058", "011", "057", "033", "070", "035", "221",
+  "232", "076", "032", "214", "050", "082", "101", "215",
+  "068", "063", "023", "301", "030", "100", "102", "103", "104"
+]);
+
+function looksLikeBusinessAccountName(accountName: string, businessName: string): boolean {
+  const upperAcc = accountName.toUpperCase();
+  const corporateMarkers = [
+    "LIMITED", "LTD", "PLC", "ENTERPRISE", "ENTERPRISES", "VENTURES",
+    "NIG", "NIGERIA", "GLOBAL", "STORES", "STORE", "BOUTIQUE",
+    "COLLECTIONS", "TRADING", "PARTNERS", "INDUSTRIES", "CONCEPT",
+    "CONCEPTS", "SHOP", "SERVICES", "GROUP", "INC", "LLC", "LLP",
+    "CONSULT", "LOGISTICS", "SUPPLIES", "HOLDINGS", "SOLUTIONS", "CO"
+  ];
+  if (corporateMarkers.some((m) => new RegExp(`\\b${m}\\b`, "i").test(upperAcc))) {
+    return true;
+  }
+  const cleanBiz = businessName.toUpperCase().replace(/[^A-Z0-9\s]/g, " ").trim();
+  if (!cleanBiz) return false;
+  const bizTokens = cleanBiz.split(/\s+/).filter((t) => t.length >= 3);
+  if (bizTokens.length >= 2) {
+    const matched = bizTokens.filter((t) => upperAcc.includes(t));
+    if (matched.length >= 2) return true;
+  }
+  return false;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -48,6 +76,77 @@ Deno.serve(async (req: Request) => {
         status: bankRes.status,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+    }
+
+    if (action === "resolve_business_account") {
+      const bankCode = String(body.bank_code ?? body.settlement_bank ?? "").trim();
+      const accountNumber = String(body.account_number ?? "").replace(/\D/g, "");
+      const businessName = String(body.business_name ?? "").trim();
+
+      if (!bankCode || accountNumber.length !== 10) {
+        return new Response(
+          JSON.stringify({
+            status: false,
+            is_conventional_bank: false,
+            is_verified_business_account: false,
+            message: "Conventional Nigerian bank code and a 10-digit NUBAN account number are required.",
+          }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const isConventionalBank = CONVENTIONAL_NG_BANK_CODES.has(bankCode);
+      if (!isConventionalBank) {
+        return new Response(
+          JSON.stringify({
+            status: false,
+            is_conventional_bank: false,
+            is_verified_business_account: false,
+            message: "Per MOU rules, please provide a verifiable Business Account with a conventional Nigerian commercial bank (e.g., Access, GTBank, First Bank, Zenith, UBA, Fidelity, Wema, Stanbic, Polaris, Union, FCMB).",
+          }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const resolveRes = await fetch(
+        `https://api.paystack.co/bank/resolve?account_number=${encodeURIComponent(accountNumber)}&bank_code=${encodeURIComponent(bankCode)}`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${paystackSecret}`,
+            "Content-Type": "application/json",
+          },
+        },
+      );
+      const resolveJson = await resolveRes.json();
+      const resolvedAccountName = String(resolveJson?.data?.account_name ?? "").trim();
+      if (!resolveRes.ok || !resolveJson?.status || !resolvedAccountName) {
+        return new Response(
+          JSON.stringify({
+            status: false,
+            is_conventional_bank: isConventionalBank,
+            is_verified_business_account: false,
+            message: resolveJson?.message ?? "Paystack could not resolve this NUBAN account number. Check bank & account digits.",
+          }),
+          { status: resolveRes.status || 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const isBusinessAccount = looksLikeBusinessAccountName(resolvedAccountName, businessName);
+      return new Response(
+        JSON.stringify({
+          status: true,
+          is_conventional_bank: true,
+          is_verified_business_account: isBusinessAccount,
+          resolved_account_name: resolvedAccountName,
+          account_number: accountNumber,
+          bank_code: bankCode,
+          message: isBusinessAccount
+            ? `Verified Corporate/Business Account: ${resolvedAccountName}`
+            : `Resolved account '${resolvedAccountName}'. Caution: Business/Corporate account registration (e.g. LTD / ENTERPRISES / VENTURES / business name match) is required for automated 30-day ₦100,000-minimum hosting billing.`,
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
     }
 
     const businessName = String(body.business_name ?? "").trim();

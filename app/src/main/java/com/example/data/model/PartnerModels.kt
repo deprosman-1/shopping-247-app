@@ -96,7 +96,10 @@ data class PartnerOrganization(
     val partnerIdentifierIcon: String = "🏷️",
     val bargainAgreed: Boolean = true,
     val promoAgreed: Boolean = true,
-    val loyaltyAgreed: Boolean = false
+    val loyaltyAgreed: Boolean = false,
+    val isBusinessAccountVerified: Boolean = false,
+    val verifiedBusinessBankName: String = "",
+    val mouTermsAccepted: Boolean = true
 )
 
 enum class PartnershipInterestStatus(val label: String) {
@@ -148,7 +151,8 @@ data class PartnerProductSubmission(
     val partnerProductId: String = "SKU-${UUID.randomUUID().toString().take(6).uppercase()}",
     val isBargainActive: Boolean = false,
     val isPromoActive: Boolean = false,
-    val isLoyaltyActive: Boolean = false
+    val isLoyaltyActive: Boolean = false,
+    val expiryMonthsRemaining: Int = 12
 )
 
 data class PartnerFolderTransaction(

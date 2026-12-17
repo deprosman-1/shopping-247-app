@@ -8,6 +8,7 @@ import com.example.data.local.DeprosDatabase
 import com.example.data.local.ProductEntity
 import com.example.data.model.HostingPeriodUnit
 import com.example.data.model.PartnerAgreementStatus
+import com.example.data.model.PartnerSubmissionStatus
 import com.example.data.model.PartnerTransactionType
 import com.example.data.model.PaymentMethod
 import com.example.data.model.Product
@@ -512,5 +513,197 @@ class PartnerMouLifecycleTest {
         assertTrue(sql.contains("odiya_share_kobo BIGINT"))
         assertTrue(sql.contains("hosting_fee_kobo BIGINT"))
         assertTrue(sql.contains("partner_net_kobo BIGINT"))
+    }
+
+    @Test
+    fun interruptedPaymentResumptionMergesOntoExistingOrderWithoutDuplicateOrEmptyCart() = runBlocking {
+        val partnerId = createAndFinalizePartner(
+            businessName = "Lagos Silk Atelier",
+            phone = "08077889900",
+            commissionPct = 10.0,
+            monthlyFee = 15000.0
+        )
+        val prod = insertPartnerProduct(
+            id = "resume-pay-prod-1",
+            partnerId = partnerId,
+            partnerName = "Lagos Silk Atelier",
+            price = 25000.0,
+            stock = 5,
+            commissionPct = 10.0
+        )
+        viewModel.addToCart(prod, brand = "CraftStandard", size = "M", color = ProductColor("Black", "#000000"), quantity = 1) { _, _ -> }
+        pumpLooper(4)
+
+        var firstOrder: com.example.data.model.Order? = null
+        viewModel.startCashlessPaystackOrder(
+            customerName = "Chinedu Okafor",
+            customerEmail = "chinedu@example.com",
+            customerPhone = "+2348099887766",
+            deliveryAddress = "14 Admiralty Way, Lekki Phase 1, Lagos",
+            deliveryZoneLabel = "Lagos Express",
+            cashlessMode = com.example.data.model.CashlessPaymentMode.ONLINE_CARD_USSD,
+            deliveryConditionTitle = "Lagos Express",
+            deliveryFeeAmount = 2500.0
+        ) { _, order, _, _ ->
+            firstOrder = order
+        }
+        pumpLooper(8)
+        assertNotNull(firstOrder)
+        val initialOrderId = firstOrder!!.orderId
+        val initialOrderTotal = firstOrder!!.totalAmount
+        assertTrue(viewModel.cartItems.value.isEmpty())
+        val orderCountAfterFirstSubmit = viewModel.allOrders.value.size
+
+        // Navigate back to Cart / Home then resume interrupted order via openCheckoutToResumeOrder
+        viewModel.navigateTo(AppScreen.CART)
+        pumpLooper(2)
+        viewModel.openCheckoutToResumeOrder(initialOrderId)
+        pumpLooper(2)
+        assertEquals(AppScreen.CHECKOUT, viewModel.currentScreen.value)
+        assertEquals(initialOrderId, viewModel.checkoutSnapshot.value.pendingOrderId)
+
+        // Complete payment via a 2nd payment channel (Doorstep 1-Time Paystack Account)
+        var resumedOk = false
+        var mergedOrder: com.example.data.model.Order? = null
+        viewModel.resumePaymentForSubmittedOrder(
+            orderId = initialOrderId,
+            cashlessMode = com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
+            customerName = "Chinedu Okafor",
+            customerPhone = "+2348099887766",
+            deliveryAddress = "14 Admiralty Way, Lekki Phase 1, Lagos",
+            deliveryZoneLabel = "Lagos Express"
+        ) { ok, updated, _, _ ->
+            resumedOk = ok
+            mergedOrder = updated
+        }
+        pumpLooper(8)
+        assertTrue(resumedOk)
+        assertNotNull(mergedOrder)
+        assertEquals(initialOrderId, mergedOrder!!.orderId)
+        assertEquals(initialOrderTotal, mergedOrder!!.totalAmount, 0.01)
+        assertEquals(orderCountAfterFirstSubmit, viewModel.allOrders.value.size)
+        assertEquals(PaymentMethod.CASH_ON_DELIVERY, mergedOrder!!.paymentMethod)
+        assertTrue(mergedOrder!!.verificationNote.contains("switched & merged", ignoreCase = true))
+    }
+
+    @Test
+    fun conventionalNigerianBankValidationAndVerifiedMouFieldsPersist() = runBlocking {
+        assertTrue(com.example.data.remote.PaystackGatewayService.isConventionalNigerianBank("044")) // Access
+        assertTrue(com.example.data.remote.PaystackGatewayService.isConventionalNigerianBank("058")) // GTBank
+        assertFalse(com.example.data.remote.PaystackGatewayService.isConventionalNigerianBank("999992")) // OPay fintech
+        assertFalse(com.example.data.remote.PaystackGatewayService.isConventionalNigerianBank("50515")) // Moniepoint fintech
+
+        assertTrue(
+            com.example.data.remote.PaystackGatewayService.looksLikeCorporateBusinessAccountName(
+                accountName = "ABUJA VELVET ENTERPRISE LTD",
+                declaredBusinessName = "Abuja Velvet"
+            )
+        )
+        assertFalse(
+            com.example.data.remote.PaystackGatewayService.looksLikeCorporateBusinessAccountName(
+                accountName = "JOHN DOE",
+                declaredBusinessName = "Kano Crafts Hub"
+            )
+        )
+
+        var createdId = ""
+        viewModel.submitPartnerAgreementApplication(
+            businessName = "Kaduna Ventures Ltd",
+            ownerName = "Musa Ibrahim",
+            ownerPhone = "08012345678",
+            businessAddress = "Plot 8 Ahmadu Bello Way",
+            primaryCategory = "Clothes",
+            opayAccountNumber = "",
+            opayAccountName = "",
+            moniepointAccountNumber = "",
+            moniepointAccountName = "",
+            agreementDate = "17 Dec 2026",
+            hostingDuration = "6 Months",
+            agreedQuantityPerPeriod = 20,
+            periodUnit = HostingPeriodUnit.PER_MONTH,
+            monthlyHostingPayment = 15000.0,
+            stipulatedCommissionPercent = 12.5,
+            partnerSignatureName = "Musa Ibrahim",
+            partnerSignatureStrokes = "0.1,0.2;0.8,0.6",
+            paystackBankCode = "044",
+            paystackAccountNumber = "0123456789",
+            paystackAccountName = "KADUNA VENTURES LTD",
+            isBusinessAccountVerified = true,
+            verifiedBusinessBankName = "Access Bank Nigeria",
+            mouTermsAccepted = true
+        ) { org ->
+            createdId = org.id
+        }
+        pumpLooper(4)
+        val reloaded = MainViewModel(app)
+        pumpLooper(8)
+        val restored = reloaded.partnerOrganizations.value.firstOrNull { it.id == createdId }
+        assertNotNull(restored)
+        assertTrue(restored!!.isBusinessAccountVerified)
+        assertEquals("Access Bank Nigeria", restored.verifiedBusinessBankName)
+        assertTrue(restored.mouTermsAccepted)
+    }
+
+    @Test
+    fun partnerOfflineSaleRemovalAppliesAutomatedPerProductMouSplitAndRestockStagesUpdate() = runBlocking {
+        val partnerId = createAndFinalizePartner(
+            businessName = "Benin Bronze Collective",
+            phone = "08066778899",
+            commissionPct = 20.0,
+            monthlyFee = 15000.0
+        )
+        val prod = insertPartnerProduct(
+            id = "offline-split-restock-1",
+            partnerId = partnerId,
+            partnerName = "Benin Bronze Collective",
+            price = 10000.0,
+            stock = 6,
+            commissionPct = 20.0
+        )
+
+        var offlineOk = false
+        viewModel.processPartnerOfflineSaleCart(
+            partnerId = partnerId,
+            quantitiesByProductId = mapOf(prod.id to 3),
+            note = "In-store POS removal"
+        ) { ok, _ ->
+            offlineOk = ok
+        }
+        pumpLooper(8)
+        assertTrue(offlineOk)
+
+        // 3 * ₦10,000 = ₦30,000; 20% MOU split = ₦6,000 Shoppapp + ₦24,000 Partner Net
+        val txn = viewModel.partnerTransactions.value.firstOrNull {
+            it.partnerId == partnerId && it.type == PartnerTransactionType.PARTNER_OFFLINE_SALE_REMOVAL
+        }
+        assertNotNull(txn)
+        assertEquals(6000.0, txn!!.commissionProfitAmount, 0.01)
+        assertEquals(24000.0, txn.partnerNetAmount, 0.01)
+
+        val updatedOrg = viewModel.partnerOrganizations.value.first { it.id == partnerId }
+        assertEquals(6000.0, updatedOrg.totalAutoDeducted247Share, 0.01)
+        assertEquals(24000.0, updatedOrg.totalAutoPartnerNetDeposited, 0.01)
+
+        // Product now has 3 units left (LOW STOCK 1..5); partner clicks "Update My Product Quantity"
+        var restockOk = false
+        viewModel.submitPartnerProductQuantityRestock(
+            partnerId = partnerId,
+            productId = prod.id,
+            updatedQuantity = 25,
+            updatedExpiryMonths = 18,
+            restockNote = "Fresh warehouse arrival"
+        ) { ok, _ ->
+            restockOk = ok
+        }
+        pumpLooper(6)
+        assertTrue(restockOk)
+
+        val staged = viewModel.partnerSubmissions.value.firstOrNull {
+            it.partnerId == partnerId && it.publishedProductId == prod.id
+        }
+        assertNotNull(staged)
+        assertEquals(25, staged!!.quantity)
+        assertEquals(18, staged.expiryMonthsRemaining)
+        assertEquals(PartnerSubmissionStatus.PENDING_ADMIN_VERIFICATION, staged.status)
     }
 }

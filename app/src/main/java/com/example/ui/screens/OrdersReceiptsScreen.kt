@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -92,6 +93,7 @@ import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
@@ -598,6 +600,7 @@ fun OrdersReceiptsScreen(
                                 }
                             },
                             onCancelOrder = { cancellingOrder = order },
+                            onResumeOrderCheckout = { viewModel.openCheckoutToResumeOrder(order.orderId) },
                             onRequestReturn = { returningOrder = order },
                             onRateOrder = {
                                 viewModel.openCustomerAccountShortcut(
@@ -735,7 +738,8 @@ private fun OrderReceiptCard(
     catalogProducts: List<Product> = emptyList(),
     onSubstituteOrder: (Product, String) -> Unit = { _, _ -> },
     onEditOrderDetails: (String, String) -> Unit = { _, _ -> },
-    onQuickCancelOrder: (String) -> Unit = {}
+    onQuickCancelOrder: (String) -> Unit = {},
+    onResumeOrderCheckout: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val parsedSlip = remember(order.itemsSummary, order.deliveryAddress) {
@@ -1020,6 +1024,24 @@ private fun OrderReceiptCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState())
                 ) {
+                    val needsPaymentCompletion = !order.isCreditAlertConfirmed &&
+                        order.creditVerificationStatus != CreditVerificationStatus.CONFIRMED_CREDITED &&
+                        order.status == OrderStatus.PENDING_VERIFICATION
+                    if (needsPaymentCompletion) {
+                        Button(
+                            onClick = onResumeOrderCheckout,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("resume_order_payment_button_${order.orderId}")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Switch Payment / Complete", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+
                     val canCancel = order.status in listOf(
                         OrderStatus.PENDING_VERIFICATION,
                         OrderStatus.CONFIRMED,
