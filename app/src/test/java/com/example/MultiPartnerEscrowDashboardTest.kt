@@ -520,4 +520,85 @@ class MultiPartnerEscrowDashboardTest {
                 .assertIsDisplayed()
         }
     }
+
+    @Test
+    fun checkoutZoneDropdownAndConfirmOrderButton_areConciseOrderedAndFunctional() {
+        runBlocking {
+            val prod = Product(
+                id = "chk-dropdown-prod",
+                title = "Wireless Studio Mic",
+                category = "Audio",
+                brand = "Shoppapp",
+                availableBrands = listOf("Shoppapp"),
+                availableSizes = listOf("Standard"),
+                availableColors = listOf(ProductColor("Black", "#000000")),
+                basePrice = 45_000.0,
+                stockQuantity = 10,
+                imageUrl = "",
+                description = "Microphone"
+            )
+            viewModel.repository.saveProduct(prod)
+            viewModel.updateDeliveryOption("opt_b", "Express Doorstep", 1_500.0)
+            pumpLooper(4)
+            viewModel.addToCart(prod, "Shoppapp", "Standard", ProductColor("Black", "#000000"))
+            pumpLooper(4)
+
+            composeRule.setContent {
+                MyApplicationTheme {
+                    CheckoutScreen(viewModel = viewModel)
+                }
+            }
+            composeRule.waitForIdle()
+
+            // 1. Open Delivery Zone & ETA Calculator dropdown and pick Abuja
+            composeRule.onNodeWithTag("delivery_zone_dropdown")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("delivery_zone_zone_abuja")
+                .assertIsDisplayed()
+                .performClick()
+            composeRule.waitForIdle()
+
+            assertEquals("zone_abuja", viewModel.selectedDeliveryZone.value.id)
+
+            // 2. Verify Confirm Order button appears BEFORE Proceed with Delivery Amount button
+            val confirmButton = composeRule.onNodeWithTag("step1_confirm_order_button")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertTextContains("Confirm Order", substring = true)
+
+            val proceedButton = composeRule.onNodeWithTag("continue_to_summary_button")
+                .performScrollTo()
+                .assertIsDisplayed()
+
+            val confirmTop = confirmButton.fetchSemanticsNode().boundsInRoot.top
+            val proceedTop = proceedButton.fetchSemanticsNode().boundsInRoot.top
+            assertTrue("Confirm Order button must appear above Proceed with Delivery Amount", confirmTop < proceedTop)
+
+            // 3. Click Confirm Order, verify confirmation feedback, then Proceed to Step 2
+            confirmButton.performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("step1_confirm_order_button")
+                .assertTextContains("Order Confirmed", substring = true)
+
+            proceedButton.performClick()
+            composeRule.waitForIdle()
+
+            // 4. Verify concise reshuffled Step 2 sections & quick-jump bar
+            composeRule.onNodeWithTag("checkout_step_navigation_bar").assertIsDisplayed()
+            composeRule.onNodeWithTag("checkout_quick_nav_bar").assertIsDisplayed()
+            composeRule.onNodeWithTag("checkout_final_payable_breakdown_card")
+                .performScrollTo()
+                .assertIsDisplayed()
+            composeRule.onNodeWithTag("checkout_ordered_items_card")
+                .performScrollTo()
+                .assertIsDisplayed()
+            composeRule.onNodeWithTag("checkout_cashless_summary_card")
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
+    }
 }

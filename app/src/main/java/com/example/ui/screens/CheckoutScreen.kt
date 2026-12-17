@@ -87,6 +87,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.window.Dialog
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -94,12 +96,16 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -329,6 +335,7 @@ fun CheckoutScreen(
     var selectedPaystackChannelMode by rememberSaveable { mutableStateOf(PaystackPaymentChannelMode.ALL_CHANNELS) }
     var placedOrderId by rememberSaveable { mutableStateOf<String?>(null) }
     var placedOrderSnapshot by remember { mutableStateOf<Order?>(null) }
+    var step1OrderConfirmed by rememberSaveable { mutableStateOf(false) }
     var showRelocationDialog by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -371,6 +378,7 @@ fun CheckoutScreen(
             lastConsumedCheckoutNonce = checkoutSessionNonce
             placedOrderId = null
             placedOrderSnapshot = null
+            step1OrderConfirmed = false
             paymentReference = "REF-${System.currentTimeMillis().toString().takeLast(6)}"
             isPlacingOrder = false
             activePaystackPortalSession = null
@@ -525,9 +533,9 @@ fun CheckoutScreen(
                 title = {
                     Text(
                         text = when (currentStep) {
-                            CheckoutStep.SELECT_DELIVERY_CONDITION -> "SELECT DELIVERY CONDITIONS"
-                            CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL -> "Order Confirmation & Total"
-                            CheckoutStep.PAYMENT_CONFIRMED_STATUS -> "Payment & Delivery Status"
+                            CheckoutStep.SELECT_DELIVERY_CONDITION -> "Checkout • Delivery"
+                            CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL -> "Checkout • Review & Pay"
+                            CheckoutStep.PAYMENT_CONFIRMED_STATUS -> "Order & Payment Status"
                         },
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleMedium
@@ -580,8 +588,31 @@ fun CheckoutScreen(
                     .fillMaxSize()
                     .then(if (isWideDualAxisMode) Modifier else Modifier.widthIn(max = 500.dp))
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
+                CheckoutProgressStepperBar(
+                    currentStep = currentStep,
+                    canJumpToReview = cartItems.isNotEmpty() || activePendingOrder != null,
+                    canJumpToStatus = placedOrderId != null || activePendingOrder != null,
+                    onSelectStep = { target ->
+                        when (target) {
+                            CheckoutStep.SELECT_DELIVERY_CONDITION -> {
+                                currentStepName = target.name
+                            }
+                            CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL -> {
+                                deliveryAmountsRevealed = true
+                                currentStepName = target.name
+                            }
+                            CheckoutStep.PAYMENT_CONFIRMED_STATUS -> {
+                                if (placedOrderId != null || activePendingOrder != null) {
+                                    currentStepName = target.name
+                                }
+                            }
+                        }
+                    }
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
                 when (currentStep) {
                     CheckoutStep.SELECT_DELIVERY_CONDITION -> {
                         SelectDeliveryConditionStep(
@@ -613,11 +644,24 @@ fun CheckoutScreen(
                                 )
                                 Toast.makeText(context, "Loaded ${addr.label} address & pickup hub!", Toast.LENGTH_SHORT).show()
                             },
+                            isOrderConfirmed = step1OrderConfirmed,
+                            onConfirmOrder = {
+                                viewModel.persistDeliveryInfoLocally(
+                                    fullName = fullName,
+                                    phoneNumber = phone,
+                                    deliveryAddress = address,
+                                    senderName = senderName
+                                )
+                                step1OrderConfirmed = true
+                                Toast.makeText(context, "Order & delivery conditions confirmed. Tap Proceed with Delivery Amount.", Toast.LENGTH_SHORT).show()
+                            },
                             onContinue = {
+                                step1OrderConfirmed = true
                                 deliveryAmountsRevealed = true
                                 currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
                             },
                             subtotal = subtotal,
+                            totalItemsCount = cartItems.sumOf { it.quantity },
                             nairaFormat = nairaFormat,
                             autoFullName = fullName,
                             autoPhone = phone,
@@ -1051,8 +1095,71 @@ fun CheckoutScreen(
 }
 
 // ==============================================================
-// STEP 0: SELECT DELIVERY CONDITION
+// CHECKOUT TOP PROGRESS STEPPER (SIMPLE 3-STEP NAVIGATION)
 // ==============================================================
+@Composable
+private fun CheckoutProgressStepperBar(
+    currentStep: CheckoutStep,
+    canJumpToReview: Boolean,
+    canJumpToStatus: Boolean,
+    onSelectStep: (CheckoutStep) -> Unit
+) {
+    val steps = listOf(
+        Triple(CheckoutStep.SELECT_DELIVERY_CONDITION, "1. Delivery", true),
+        Triple(CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL, "2. Review & Pay", canJumpToReview),
+        Triple(CheckoutStep.PAYMENT_CONFIRMED_STATUS, "3. Status", canJumpToStatus)
+    )
+    val currentIndex = steps.indexOfFirst { it.first == currentStep }.coerceAtLeast(0)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("checkout_step_navigation_bar"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        steps.forEachIndexed { idx, (step, label, enabled) ->
+            val isActive = step == currentStep
+            val isCompleted = idx < currentIndex
+            val bgColor = when {
+                isActive -> MaterialTheme.colorScheme.primary
+                isCompleted -> SuccessGreen.copy(alpha = 0.14f)
+                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            }
+            val textColor = when {
+                isActive -> Color.White
+                isCompleted -> SuccessGreen
+                enabled -> MaterialTheme.colorScheme.onSurface
+                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            }
+            Surface(
+                onClick = { if (enabled) onSelectStep(step) },
+                enabled = enabled,
+                shape = RoundedCornerShape(10.dp),
+                color = bgColor,
+                border = if (isCompleted && !isActive) BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.5f)) else null,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("checkout_stepper_${step.name}")
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
+                    Text(
+                        text = if (isCompleted) "✓ $label" else label,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ==============================================================
+// STEP 1: SELECT DELIVERY CONDITION (CONCISE + DROPDOWN + CONFIRM)
+// ==============================================================
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SelectDeliveryConditionStep(
     deliveryOptions: List<com.example.data.model.DeliveryOption>,
@@ -1063,8 +1170,11 @@ private fun SelectDeliveryConditionStep(
     onSelectZone: (DeliveryZoneOption) -> Unit,
     savedAddresses: List<SavedAddress> = emptyList(),
     onQuickPickAddress: (SavedAddress) -> Unit = {},
+    isOrderConfirmed: Boolean = false,
+    onConfirmOrder: () -> Unit = {},
     onContinue: () -> Unit,
     subtotal: Double,
+    totalItemsCount: Int = 0,
     nairaFormat: NumberFormat,
     autoFullName: String = "",
     autoPhone: String = "",
@@ -1079,79 +1189,69 @@ private fun SelectDeliveryConditionStep(
     onOpenChangeLocation: () -> Unit = {},
     deliveryAmountsRevealed: Boolean = false
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.LocalShipping, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "SELECT DELIVERY CONDITIONS",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Choose your preferred delivery location or VIP package option. The fee will be added to your order subtotal.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+    var zoneDropdownExpanded by remember { mutableStateOf(false) }
+    val combinedDeliveryFee = if (flatShippingConfig.isActive) {
+        flatShippingConfig.amount
+    } else {
+        (selectedOption?.price ?: 0.0) + selectedZone.fee
+    }
+    val estimatedTotal = subtotal + combinedDeliveryFee
 
-        // Automatically display saved Customer Delivery Information on the delivery page
-        if (autoFullName.isNotBlank() || autoPhone.isNotBlank() || autoAddress.isNotBlank()) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = SuccessGreen.copy(alpha = 0.08f)),
-                border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("auto_customer_delivery_info_card")
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(16.dp))
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. COMPACT RECIPIENT & PICKUP HUB SUMMARY CARD
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (autoFullName.isNotBlank() || autoAddress.isNotBlank()) {
+                    SuccessGreen.copy(alpha = 0.08f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                }
+            ),
+            border = BorderStroke(
+                1.dp,
+                if (autoFullName.isNotBlank() || autoAddress.isNotBlank()) {
+                    SuccessGreen.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("auto_customer_delivery_info_card")
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Default.LocationOn,
+                            contentDescription = null,
+                            tint = SuccessGreen,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "CUSTOMER DELIVERY INFORMATION (AUTO-FILLED)",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = if (autoFullName.isNotBlank()) "$autoFullName • $autoPhone" else "Delivery Recipient & Hub",
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Black,
-                            color = SuccessGreen
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (autoFullName.isNotBlank()) {
-                        Text(text = "Recipient: $autoFullName", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                    }
-                    if (autoPhone.isNotBlank()) {
-                        Text(text = "Phone: $autoPhone", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                    }
-                    if (autoAddress.isNotBlank()) {
-                        Text(text = "Address: $autoAddress", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text(
-                        text = "Nearest Pickup Hub: ${selectedPickupStation.stationName} (${selectedPickupStation.state})",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = CyberCyan
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
                     OutlinedButton(
                         onClick = onOpenChangeLocation,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberCyan),
                         border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.65f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("checkout_step1_change_delivery_pickup_button")
                     ) {
@@ -1159,145 +1259,56 @@ private fun SelectDeliveryConditionStep(
                             imageVector = Icons.Default.EditLocationAlt,
                             contentDescription = "Change Delivery or Pickup Station",
                             tint = CyberCyan,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Change Delivery / Pickup Station",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = CyberCyan
-                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Change", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-            }
-        } else {
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onOpenChangeLocation,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberCyan),
-                border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.65f)),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("checkout_step1_change_delivery_pickup_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.EditLocationAlt,
-                    contentDescription = "Change Delivery or Pickup Station",
-                    tint = CyberCyan,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
+                if (autoAddress.isNotBlank()) {
+                    Text(
+                        text = autoAddress,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
-                    text = "Change Delivery / Pickup Station",
-                    fontSize = 12.sp,
+                    text = "Pickup Hub: ${selectedPickupStation.stationName} (${selectedPickupStation.state})",
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = CyberCyan
                 )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        deliveryOptions.forEach { option ->
-            val isSelected = selectedOption?.id == option.id
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface
-                ),
-                border = BorderStroke(
-                    width = if (isSelected) 2.dp else 1.dp,
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp)
-                    .clickable { onSelectOption(option) }
-                    .testTag("delivery_option_${option.id}")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(
-                        selected = isSelected,
-                        onClick = { onSelectOption(option) }
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = option.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (option.description.isNotBlank()) {
-                            Text(
-                                text = option.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (option.rules.isNotBlank()) {
-                            Text(
-                                text = "Rules: ${option.rules}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = AccentGold
+                if (savedAddresses.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        savedAddresses.forEach { addr ->
+                            FilterChip(
+                                selected = autoAddress.equals(addr.streetAddress, ignoreCase = true),
+                                onClick = { onQuickPickAddress(addr) },
+                                leadingIcon = { Icon(Icons.Default.Home, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                label = { Text("${addr.label} • ${addr.stateZone}", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                modifier = Modifier.heightIn(min = 48.dp)
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (option.price == 0.0) "FREE" else nairaFormat.format(option.price),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Black,
-                        color = if (option.price == 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
-                    )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (savedAddresses.isNotEmpty()) {
-            Text(
-                text = "Quick-Pick Saved Address:",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = CyberCyan
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                savedAddresses.forEach { addr ->
-                    FilterChip(
-                        selected = autoAddress.equals(addr.streetAddress, ignoreCase = true),
-                        onClick = { onQuickPickAddress(addr) },
-                        leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                        label = { Text("${addr.label} (${addr.stateZone})", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-        }
-
+        // 2. DELIVERY ZONE & ETA CALCULATOR DROPDOWN
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = CyberCyan.copy(alpha = 0.08f),
             border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.4f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1309,46 +1320,91 @@ private fun SelectDeliveryConditionStep(
                         fontWeight = FontWeight.Black,
                         color = CyberCyan
                     )
-                    Text(
-                        text = selectedZone.etaLabel,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = SuccessGreen
-                    )
-                }
-                deliveryZones.forEach { zone ->
-                    val zoneSelected = selectedZone.id == zone.id
                     Surface(
-                        onClick = { onSelectZone(zone) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (zoneSelected) CyberCyan.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(if (zoneSelected) 1.5.dp else 1.dp, if (zoneSelected) CyberCyan else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("delivery_zone_${zone.id}")
+                        shape = RoundedCornerShape(999.dp),
+                        color = SuccessGreen.copy(alpha = 0.16f)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(selected = zoneSelected, onClick = { onSelectZone(zone) })
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(zone.zoneName, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                Text("${zone.statesSummary} • ETA: ${zone.etaLabel}", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Text(
-                                text = if (zone.fee == 0.0) "FREE" else nairaFormat.format(zone.fee),
-                                fontWeight = FontWeight.Black,
-                                fontSize = 12.sp,
-                                color = if (zone.fee == 0.0) SuccessGreen else CyberCyan
+                        Text(
+                            text = selectedZone.etaLabel,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = SuccessGreen,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = zoneDropdownExpanded,
+                    onExpandedChange = { zoneDropdownExpanded = !zoneDropdownExpanded },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("delivery_zone_dropdown")
+                ) {
+                    val zoneFeeText = if (selectedZone.fee == 0.0) "FREE" else nairaFormat.format(selectedZone.fee)
+                    OutlinedTextField(
+                        value = "${selectedZone.zoneName} ($zoneFeeText) • ${selectedZone.etaLabel}",
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        label = { Text("Select Delivery Zone & ETA") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = zoneDropdownExpanded) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                            .fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = zoneDropdownExpanded,
+                        onDismissRequest = { zoneDropdownExpanded = false }
+                    ) {
+                        deliveryZones.forEach { zone ->
+                            val itemFeeText = if (zone.fee == 0.0) "FREE" else nairaFormat.format(zone.fee)
+                            DropdownMenuItem(
+                                text = {
+                                    Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = zone.zoneName,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = itemFeeText,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 12.sp,
+                                                color = if (zone.fee == 0.0) SuccessGreen else CyberCyan
+                                            )
+                                        }
+                                        Text(
+                                            text = "${zone.statesSummary} • ETA: ${zone.etaLabel}",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    onSelectZone(zone)
+                                    zoneDropdownExpanded = false
+                                },
+                                modifier = Modifier.testTag("delivery_zone_${zone.id}")
                             )
                         }
                     }
                 }
+
+                Text(
+                    text = "Coverage: ${selectedZone.statesSummary} • Arrival: ${selectedZone.etaLabel}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
-
-        Spacer(modifier = Modifier.height(14.dp))
 
         if (selectedZone.id == "zone_pickup") {
             PickupStationSelectorSection(
@@ -1358,82 +1414,190 @@ private fun SelectDeliveryConditionStep(
                 onSelectState = onSelectPickupState,
                 onSelectStation = onSelectPickupStation
             )
-            Spacer(modifier = Modifier.height(12.dp))
         }
 
-        PickupStationConditionsAndReturnPolicyCard(
-            lateFeeNaira = pickupLateFeeNaira,
-            initiallyExpanded = selectedZone.id == "zone_pickup"
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
+        // 3. DELIVERY SPEED / CONDITION CARDS (CONCISE)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Delivery Speed & Service Condition",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            deliveryOptions.forEach { option ->
+                val isSelected = selectedOption?.id == option.id
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface
+                    ),
+                    border = BorderStroke(
+                        width = if (isSelected) 2.dp else 1.dp,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectOption(option) }
+                        .testTag("delivery_option_${option.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = isSelected, onClick = { onSelectOption(option) })
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = option.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val subSummary = listOf(option.description, option.rules.takeIf { it.isNotBlank() }?.let { "Rule: $it" })
+                                .filterNotNull()
+                                .filter { it.isNotBlank() }
+                                .joinToString(" • ")
+                            if (subSummary.isNotBlank()) {
+                                Text(
+                                    text = subSummary,
+                                    fontSize = 11.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (option.price == 0.0) "FREE" else nairaFormat.format(option.price),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Black,
+                            color = if (option.price == 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
 
         if (flatShippingConfig.isActive) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = SuccessGreen.copy(alpha = 0.12f),
-                border = BorderStroke(1.5.dp, SuccessGreen),
+                border = BorderStroke(1.2.dp, SuccessGreen),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp)
                     .testTag("checkout_flat_shipping_active_banner")
             ) {
                 Row(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "FLAT SHIPPING FEE ACTIVE",
-                            fontWeight = FontWeight.Black,
-                            fontSize = 12.sp,
-                            color = SuccessGreen
-                        )
-                        Text(
-                            text = "Admin has activated a unified flat shipping rate across your order.",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = "Flat Shipping Active (Admin rate)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = SuccessGreen
+                    )
                     Text(
                         text = if (flatShippingConfig.amount == 0.0) "FREE" else nairaFormat.format(flatShippingConfig.amount),
                         fontWeight = FontWeight.Black,
-                        fontSize = 16.sp,
+                        fontSize = 14.sp,
                         color = SuccessGreen
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        PickupStationConditionsAndReturnPolicyCard(
+            lateFeeNaira = pickupLateFeeNaira,
+            initiallyExpanded = false
+        )
 
-        val combinedDeliveryFee = if (flatShippingConfig.isActive) {
-            flatShippingConfig.amount
-        } else {
-            (selectedOption?.price ?: 0.0) + selectedZone.fee
-        }
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = CyberCyan.copy(alpha = 0.08f),
-            border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.35f)),
+        // 4. ORDER RECAP + CONFIRM ORDER BUTTON BEFORE PROCEED WITH DELIVERY AMOUNT
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (isOrderConfirmed) SuccessGreen.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            ),
+            border = BorderStroke(
+                1.2.dp,
+                if (isOrderConfirmed) SuccessGreen else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            ),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 10.dp)
-                .testTag("step1_delivery_proceed_hint")
+                .testTag("step1_order_confirm_card")
         ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Order Summary (${if (totalItemsCount > 0) "$totalItemsCount item(s)" else "Active Cart"})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Black
+                    )
+                    Text(
+                        text = if (isOrderConfirmed) "Confirmed ✓" else "Ready",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isOrderConfirmed) SuccessGreen else CyberCyan
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Subtotal • Delivery (${selectedZone.zoneName})", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "${nairaFormat.format(subtotal)} + ${if (combinedDeliveryFee == 0.0) "FREE" else nairaFormat.format(combinedDeliveryFee)}",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Estimated Total", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(
+                        text = nairaFormat.format(estimatedTotal),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        // CONFIRM ORDER BUTTON (BEFORE PROCEED WITH DELIVERY AMOUNT BUTTON)
+        OutlinedButton(
+            onClick = onConfirmOrder,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.5.dp, if (isOrderConfirmed) SuccessGreen else MaterialTheme.colorScheme.primary),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (isOrderConfirmed) SuccessGreen.copy(alpha = 0.14f) else Color.Transparent,
+                contentColor = if (isOrderConfirmed) SuccessGreen else MaterialTheme.colorScheme.primary
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("step1_confirm_order_button")
+        ) {
+            Icon(
+                imageVector = if (isOrderConfirmed) Icons.Default.CheckCircle else Icons.Default.Check,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Tap below to reveal itemized delivery fees attached to each shipping condition and combine them with promo, bargain, and loyalty offers at checkout.",
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(10.dp)
+                text = if (isOrderConfirmed) "Order Confirmed ✓" else "Confirm Order",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 14.sp
             )
         }
+
         Button(
             onClick = onContinue,
             shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
@@ -1453,7 +1617,7 @@ private fun SelectDeliveryConditionStep(
             Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
         }
 
-        Spacer(modifier = Modifier.height(30.dp))
+        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
@@ -2493,92 +2657,93 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             )
         }
     }
-    Column(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        // 1. SUM PAYABLE AMOUNT & CHECKOUT TOTAL BREAKDOWN
-        Text(
-            text = "1. Sum Payable Amount & Breakdown",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(8.dp))
+    val scope = rememberCoroutineScope()
+    val summarySectionRequester = remember { BringIntoViewRequester() }
+    val itemsSectionRequester = remember { BringIntoViewRequester() }
+    val offersSectionRequester = remember { BringIntoViewRequester() }
+    val paySectionRequester = remember { BringIntoViewRequester() }
+    val addressSectionRequester = remember { BringIntoViewRequester() }
 
-        // REVEALED ATTACHED DELIVERY CONDITION & ZONE AMOUNTS BANNER
-        if (deliveryAmountsRevealed || deliveryOptions.isNotEmpty() || selectedDeliveryOption != null) {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = CyberCyan.copy(alpha = 0.08f)),
-                border = BorderStroke(1.2.dp, CyberCyan.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp)
-                    .testTag("delivery_amount_revealed_banner")
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "DELIVERY CONDITION AMOUNTS APPLIED",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Black,
-                            color = CyberCyan
-                        )
-                        Text(
-                            text = if (deliveryFee == 0.0) "FREE" else "+${nairaFormat.format(deliveryFee)}",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Black,
-                            color = if (deliveryFee == 0.0) SuccessGreen else CyberCyan
-                        )
-                    }
-                    deliveryOptions.forEach { opt ->
-                        val isChosen = opt.id == selectedDeliveryOption?.id
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = if (isChosen) "✓ ${opt.title} (Selected)" else "• ${opt.title}",
-                                fontSize = 11.sp,
-                                fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isChosen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = if (opt.price == 0.0) "FREE" else nairaFormat.format(opt.price),
-                                fontSize = 11.sp,
-                                fontWeight = if (isChosen) FontWeight.Black else FontWeight.SemiBold,
-                                color = if (isChosen) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    if (!flatShippingConfig.isActive) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Zone ETA Fee (${selectedDeliveryZone?.zoneName ?: "Standard"}):",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = if (zoneFee == 0.0) "FREE" else "+${nairaFormat.format(zoneFee)}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (zoneFee == 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = "Flat Shipping Override Active: ${if (flatShippingConfig.amount == 0.0) "FREE" else nairaFormat.format(flatShippingConfig.amount)} (Condition ${nairaFormat.format(baseConditionFee)} + Zone ${nairaFormat.format(zoneFee)} waived)",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SuccessGreen
-                        )
+    var showAllOrderItems by rememberSaveable { mutableStateOf(false) }
+    var showDeliveryBreakdownDetails by rememberSaveable { mutableStateOf(false) }
+    var showCustomerEditor by rememberSaveable {
+        mutableStateOf(fullName.isBlank() || phone.isBlank() || address.isBlank())
+    }
+
+    val paystackUiState by viewModel.paystackCheckoutState.collectAsState()
+    val checkoutOneTimeAccount by viewModel.checkoutOneTimeAccount.collectAsState()
+    val partnerOrgsForSplit by viewModel.partnerOrganizations.collectAsState()
+    val paystackSplitPlan = remember(
+        cartItems,
+        partnerOrgsForSplit,
+        deliveryFee,
+        couponDiscountAmount,
+        loyaltyDiscountAmount,
+        appliedBargainPrice
+    ) {
+        viewModel.calculateCartPaystackSplitPlan(
+            deliveryFeeAmount = deliveryFee,
+            couponDiscountAmount = couponDiscountAmount,
+            loyaltyDiscountAmount = loyaltyDiscountAmount,
+            customBargainTotal = appliedBargainPrice
+        )
+    }
+    val paystackContext = LocalContext.current
+
+    val grossPayableBeforeWallet = appliedBargainPrice ?: effectivePayableTotal
+    val walletCreditAppliedNow = if (useWalletBalance || selectedPaymentMethod == PaymentMethod.WALLET) {
+        minOf(userWallet.balanceNaira, grossPayableBeforeWallet).coerceAtLeast(0.0)
+    } else 0.0
+    val remainingDueAfterWallet = (grossPayableBeforeWallet - walletCreditAppliedNow).coerceAtLeast(0.0)
+
+    val zoneCheckLabel = selectedDeliveryZone?.zoneName?.takeIf { it.isNotBlank() } ?: address
+    val (podEligible, podEligibilityMsg) = remember(grossPayableBeforeWallet, zoneCheckLabel) {
+        viewModel.checkPayOnArrivalEligibility(grossPayableBeforeWallet, zoneCheckLabel)
+    }
+    LaunchedEffect(podEligible, selectedCashlessMode) {
+        if (!podEligible && selectedCashlessMode.isDoorstep) {
+            onSelectCashlessMode(CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT)
+        }
+    }
+
+    val pendingSlipItems = remember(cartItems, activePendingOrder) {
+        if (cartItems.isEmpty() && activePendingOrder != null) {
+            OrderSlipFormatter.parseOrderSlipDetails(activePendingOrder).items
+        } else {
+            emptyList()
+        }
+    }
+    val effectiveItemsCount = if (cartItems.isNotEmpty()) cartItems.sumOf { it.quantity } else pendingSlipItems.size
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // QUICK-JUMP NAVIGATION PILLS FOR EASY STEP-2 NAVIGATION
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .testTag("checkout_quick_nav_bar"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val navTargets = listOf(
+                "Summary" to summarySectionRequester,
+                "Items ($effectiveItemsCount)" to itemsSectionRequester,
+                "Offers" to offersSectionRequester,
+                "Address" to addressSectionRequester,
+                "Pay" to paySectionRequester
+            )
+            navTargets.forEach { (label, requester) ->
+                Surface(
+                    onClick = { scope.launch { requester.bringIntoView() } },
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }
@@ -2586,15 +2751,14 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
 
         if (isResumingSubmittedOrder && activePendingOrder != null) {
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = AccentGold.copy(alpha = 0.14f)),
                 border = BorderStroke(1.5.dp, AccentGold),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 10.dp)
                     .testTag("checkout_resuming_submitted_order_banner")
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "RESUMING CHECKOUT FOR ORDER ${activePendingOrder.orderId}",
                         fontSize = 11.5.sp,
@@ -2602,7 +2766,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         color = AccentGold
                     )
                     Text(
-                        text = "Your initial order total (${nairaFormat.format(activePendingOrder.totalAmount)}) and submitted items are preserved. Choose any 2nd payment option below to complete ONLY the remaining balance and merge onto ${activePendingOrder.orderId} without placing a duplicate order.",
+                        text = "Original total (${nairaFormat.format(activePendingOrder.totalAmount)}) & items preserved. Pick any 2nd payment method below to complete only the remaining balance.",
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
                         color = MaterialTheme.colorScheme.onSurface
@@ -2611,1176 +2775,181 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             }
         }
 
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("checkout_final_payable_breakdown_card")
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                if (isResumingSubmittedOrder && activePendingOrder != null) {
-                    val resumeLinesCount = OrderSlipFormatter.parseOrderSlipDetails(activePendingOrder).items.size.coerceAtLeast(1)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Submitted Order Total ($resumeLinesCount item line(s)):", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(nairaFormat.format(activePendingOrder.totalAmount), fontWeight = FontWeight.Bold)
-                    }
-                    if (activePendingOrder.walletAmountUsed > 0.0) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Wallet Already Applied:", style = MaterialTheme.typography.bodySmall, color = SuccessGreen, fontWeight = FontWeight.Bold)
-                            Text("-${nairaFormat.format(activePendingOrder.walletAmountUsed)}", fontWeight = FontWeight.Black, color = SuccessGreen)
-                        }
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Remaining Payable (Merged 2nd Payment):",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Black,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = nairaFormat.format(effectivePayableTotal),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Black,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Products Subtotal (${cartItems.sumOf { it.quantity }} items):", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(nairaFormat.format(subtotal), fontWeight = FontWeight.Bold)
-                    }
-                    if (couponDiscountAmount > 0.0 && appliedCouponCode.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Promo Coupon ($appliedCouponCode):", style = MaterialTheme.typography.bodySmall, color = SuccessGreen, fontWeight = FontWeight.Bold)
-                            Text("-${nairaFormat.format(couponDiscountAmount)}", fontWeight = FontWeight.Black, color = SuccessGreen)
-                        }
-                    }
-                    if (pointsOnlyDiscountAmount > 0.0 && loyaltyPointsRedeemed > 0) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Loyalty Points ($loyaltyPointsRedeemed pts):", style = MaterialTheme.typography.bodySmall, color = AccentGold, fontWeight = FontWeight.Bold)
-                            Text("-${nairaFormat.format(pointsOnlyDiscountAmount)}", fontWeight = FontWeight.Black, color = AccentGold)
-                        }
-                    }
-                    if (specialLoyaltyDiscountAmount > 0.0) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("🎁 Regular Customer Loyalty Reward:", style = MaterialTheme.typography.bodySmall, color = SuccessGreen, fontWeight = FontWeight.Bold)
-                            Text("-${nairaFormat.format(specialLoyaltyDiscountAmount)}", fontWeight = FontWeight.Black, color = SuccessGreen)
-                        }
-                    }
-                    if (safeBargainDiscount > 0.0) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Checkout Bargain Offer Approved:", style = MaterialTheme.typography.bodySmall, color = CyberCyan, fontWeight = FontWeight.Bold)
-                            Text("-${nairaFormat.format(safeBargainDiscount)}", fontWeight = FontWeight.Black, color = CyberCyan)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (flatShippingConfig.isActive) "Flat Shipping Fee (Active):" else "Delivery & Zone ETA:",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = if (flatShippingConfig.isActive) {
-                                    "Flat Rate • ${selectedDeliveryZone?.zoneName ?: "Standard"} (${selectedDeliveryZone?.etaLabel ?: "Fast Dispatch"})"
-                                } else {
-                                    buildString {
-                                        append(selectedDeliveryOption?.title ?: "Standard Delivery")
-                                        if (selectedDeliveryZone != null) {
-                                            append(" • ${selectedDeliveryZone.zoneName} (${selectedDeliveryZone.etaLabel})")
-                                        }
-                                    }
-                                },
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Text(
-                            text = if (deliveryFee == 0.0) "FREE" else "+${nairaFormat.format(deliveryFee)}",
-                            fontWeight = FontWeight.Bold,
-                            color = if (deliveryFee == 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    if (vatPercent > 0.0 && vatAmount > 0.0) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "VAT (${String.format(Locale.US, "%.1f", vatPercent)}%):",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text("+${nairaFormat.format(vatAmount)}", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Final Payable:",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Black,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = nairaFormat.format(effectivePayableTotal),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Black,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-        }
-
-        if (loyaltyPointsBalance > 0) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = AccentGold.copy(alpha = 0.08f)),
-                border = BorderStroke(1.dp, if (redeemLoyaltyPoints) SuccessGreen else AccentGold.copy(alpha = 0.55f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("checkout_loyalty_card")
-            ) {
-                Row(
+        // ============================================================
+        // 1. CONCISE TOTAL & DELIVERY BREAKDOWN HERO CARD
+        // ============================================================
+        Column(modifier = Modifier.bringIntoViewRequester(summarySectionRequester), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (deliveryAmountsRevealed || deliveryOptions.isNotEmpty() || selectedDeliveryOption != null) {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = CyberCyan.copy(alpha = 0.08f)),
+                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .clickable { showDeliveryBreakdownDetails = !showDeliveryBreakdownDetails }
+                        .testTag("delivery_amount_revealed_banner")
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.Loyalty, contentDescription = null, tint = AccentGold, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text("Redeem Loyalty Points", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = AccentGold)
-                            Text(
-                                text = "Balance: $loyaltyPointsBalance pts (Value: ${nairaFormat.format(loyaltyPointsBalance * 50.0)})",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Switch(
-                        checked = redeemLoyaltyPoints,
-                        onCheckedChange = onToggleRedeemLoyalty
-                    )
-                }
-            }
-        }
-
-        if (specialLoyaltyStatus != null && specialLoyaltyStatus.config.isActive) {
-            Spacer(modifier = Modifier.height(12.dp))
-            val cfg = specialLoyaltyStatus.config
-            val progressFraction = if (cfg.claimableTotalReward > 0.0) {
-                (specialLoyaltyStatus.earnedProgressAmount / cfg.claimableTotalReward).toFloat().coerceIn(0f, 1f)
-            } else 0f
-            val loyaltyCtx = LocalContext.current
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = when {
-                        claimSpecialLoyaltyOffer && specialLoyaltyStatus.isClaimBoxActivated -> SuccessGreen.copy(alpha = 0.14f)
-                        specialLoyaltyStatus.isClaimBoxActivated -> AccentGold.copy(alpha = 0.14f)
-                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                    }
-                ),
-                border = BorderStroke(
-                    width = 1.5.dp,
-                    color = when {
-                        claimSpecialLoyaltyOffer && specialLoyaltyStatus.isClaimBoxActivated -> SuccessGreen
-                        specialLoyaltyStatus.isClaimBoxActivated -> AccentGold
-                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                    }
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("checkout_special_loyalty_offer_card")
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(
-                                imageVector = if (specialLoyaltyStatus.isClaimBoxActivated) Icons.Default.CardGiftcard else Icons.Default.Loyalty,
-                                contentDescription = null,
-                                tint = if (specialLoyaltyStatus.isClaimBoxActivated) AccentGold else CyberCyan,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = cfg.title.ifBlank { "Regular Customer Loyalty Offer" },
-                                fontWeight = FontWeight.Black,
-                                fontSize = 13.sp,
-                                color = if (specialLoyaltyStatus.isClaimBoxActivated) AccentGold else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = CyberCyan.copy(alpha = 0.16f)
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (cfg.designatedCategory.equals("All", ignoreCase = true)) "All Categories" else cfg.designatedCategory,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = CyberCyan,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = specialLoyaltyStatus.statusHeadline,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 12.sp,
-                        color = if (specialLoyaltyStatus.isClaimBoxActivated) SuccessGreen else MaterialTheme.colorScheme.onSurface
-                    )
-
-                    LinearProgressIndicator(
-                        progress = { progressFraction },
-                        color = if (specialLoyaltyStatus.isClaimBoxActivated) SuccessGreen else AccentGold,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Earned: ${nairaFormat.format(specialLoyaltyStatus.earnedProgressAmount)} / ${nairaFormat.format(cfg.claimableTotalReward)}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AccentGold
-                        )
-                        Text(
-                            text = "${cfg.windowDays}d • Min ${nairaFormat.format(cfg.minRecurrentCheckoutAmount)}/visit",
-                            fontSize = 10.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Text(
-                        text = specialLoyaltyStatus.statusDetail,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    if (specialLoyaltyStatus.isClaimBoxActivated) {
-                        Button(
-                            onClick = {
-                                val nextClaim = !claimSpecialLoyaltyOffer
-                                onToggleClaimSpecialLoyalty(nextClaim)
-                                Toast.makeText(
-                                    loyaltyCtx,
-                                    if (nextClaim) {
-                                        "🎁 Loyalty reward of ${nairaFormat.format(specialLoyaltyStatus.claimableAmount)} deducted from checkout payable total!"
-                                    } else {
-                                        "Removed loyalty reward deduction."
-                                    },
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (claimSpecialLoyaltyOffer) SuccessGreen else AccentGold,
-                                contentColor = if (claimSpecialLoyaltyOffer) Color.White else Color.Black
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("checkout_claim_special_loyalty_button")
-                        ) {
-                            Icon(
-                                imageVector = if (claimSpecialLoyaltyOffer) Icons.Default.CheckCircle else Icons.Default.CardGiftcard,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (claimSpecialLoyaltyOffer) {
-                                    "✅ CLAIMED -${nairaFormat.format(specialLoyaltyDiscountAmount)} (Tap to Cancel)"
-                                } else {
-                                    "🎁 CLICK & CLAIM -${nairaFormat.format(specialLoyaltyStatus.claimableAmount)} NOW"
-                                },
-                                fontWeight = FontWeight.Black,
-                                fontSize = 12.sp
-                            )
-                        }
-                    } else {
-                        val visitsCountingCurrent = specialLoyaltyStatus.qualifyingPriorVisitsInWindow +
-                            if (specialLoyaltyStatus.currentCartEligibleForVisit) 1 else 0
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Claim Box Unlocks on Visit ${cfg.minPatronages}: $visitsCountingCurrent/${cfg.minPatronages} qualifying checkouts completed",
-                                    fontSize = 11.sp,
+                                    text = "DELIVERY CONDITION AMOUNTS APPLIED",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = CyberCyan
+                                )
+                                Text(
+                                    text = "${selectedDeliveryOption?.title ?: "Standard"} • ${selectedDeliveryZone?.zoneName ?: "Standard"} (${selectedDeliveryZone?.etaLabel ?: "Fast"})",
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Promo / Coupon Code Input Card
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
-            border = BorderStroke(1.dp, if (appliedCouponCode.isNotBlank()) SuccessGreen else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("checkout_coupon_card")
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.LocalOffer, contentDescription = null, tint = AccentGold, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Promo / Coupon Code", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = couponCodeInput,
-                        onValueChange = onCouponCodeInputChange,
-                        placeholder = { Text("Enter promo code") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("checkout_coupon_input")
-                    )
-                    if (appliedCouponCode.isNotBlank()) {
-                        OutlinedButton(onClick = onClearCoupon, modifier = Modifier.height(52.dp)) {
-                            Text("Remove", fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        Button(
-                            onClick = { onApplyCoupon(couponCodeInput) },
-                            enabled = couponCodeInput.isNotBlank(),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .height(52.dp)
-                                .testTag("checkout_apply_coupon_button")
-                        ) {
-                            Text("APPLY", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-                if (appliedCouponCode.isNotBlank() && couponDiscountAmount > 0.0) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "✓ Code $appliedCouponCode active — Saved ${nairaFormat.format(couponDiscountAmount)}!",
-                        color = SuccessGreen,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-
-        // ==============================================================
-        // CHECKOUT PRICE BARGAIN BOX (FOR HIGH-VALUE ORDERS >= ₦200,000)
-        // ==============================================================
-        val bargainConfig by viewModel.adminBargainConfig.collectAsState()
-        val isEligible = bargainConfig.isActive && (bargainConfig.minCheckoutThreshold <= 0.0 || effectivePayableTotal >= bargainConfig.minCheckoutThreshold)
-        
-        var localBargainMsg by remember { mutableStateOf("") }
-        var localIsCapped by remember { mutableStateOf(false) }
-        val context = LocalContext.current
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = if (isEligible) CyberCyan.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-            ),
-            border = BorderStroke(
-                width = 1.5.dp,
-                color = if (isEligible) CyberCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-            ),
-            modifier = Modifier.fillMaxWidth().testTag("checkout_bargain_box")
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isEligible) CyberCyan.copy(alpha = 0.2f) else Color.Gray.copy(alpha = 0.2f),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isEligible) Icons.Default.Sell else Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = if (isEligible) CyberCyan else Color.Gray,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = "CHECKOUT PRICE BARGAIN",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isEligible) CyberCyan else MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (isEligible) "High-value order privilege UNLOCKED" else "Bargain privilege LOCKED (Min ${nairaFormat.format(bargainConfig.minCheckoutThreshold)})",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontSize = 11.sp,
-                            color = if (isEligible) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                if (!isEligible) {
-                    val remainingAmount = (bargainConfig.minCheckoutThreshold - total).coerceAtLeast(0.0)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFFFEF2F2),
-                            border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = if (deliveryFee == 0.0) "FREE" else "+${nairaFormat.format(deliveryFee)}",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (deliveryFee == 0.0) SuccessGreen else CyberCyan
+                                )
                                 Icon(
-                                    Icons.Default.Lock,
-                                    contentDescription = null,
-                                    tint = Color(0xFFDC2626),
+                                    imageVector = if (showDeliveryBreakdownDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = "Toggle delivery details",
+                                    tint = CyberCyan,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Unlock the bargain offer by adding the remaining amount (${nairaFormat.format(remainingAmount)}) to unlock the offer!",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFDC2626),
-                                    fontSize = 12.sp
-                                )
                             }
                         }
-                        Text(
-                            text = "Price bargaining is exclusive to orders of ${nairaFormat.format(bargainConfig.minCheckoutThreshold)} and above. Add ${nairaFormat.format(remainingAmount)} more to your cart to unlock custom price bargaining!",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Button(
-                            onClick = {
-                                viewModel.autoUnlockBargainByBoostingQuantity()
-                                Toast.makeText(context, "Added remaining quantity to Cart! Price Bargain Offer UNLOCKED!", Toast.LENGTH_SHORT).show()
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("checkout_add_quantity_unlock_bargain_button")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "➕ Add Quantity to Cart to Unlock Bargain Offer (${nairaFormat.format(remainingAmount)})",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                color = Color.Black
-                            )
-                        }
-                    }
-                } else {
-                    val preBargainMerchandise = (subtotal - couponDiscountAmount - loyaltyDiscountAmount).coerceAtLeast(0.0)
-                    val preBargainPayable = (preBargainMerchandise + deliveryFee + vatAmount).coerceAtLeast(0.0)
-                    val defaultDiscountedMerch = (preBargainMerchandise - bargainConfig.defaultBargainAmount).coerceAtLeast(preBargainMerchandise * 0.10)
-                    val defaultFinalAfterBargain = (defaultDiscountedMerch + deliveryFee + vatAmount).coerceAtLeast(0.0)
-                    Button(
-                        onClick = {
-                            onProposedBargainInputChange(defaultFinalAfterBargain.toLong().toString())
-                            val res = viewModel.evaluateBargain(preBargainMerchandise, defaultDiscountedMerch)
-                            val discountAmt = (preBargainMerchandise - res.approvedPrice).coerceAtLeast(0.0)
-                            localBargainMsg = res.message
-                            localIsCapped = res.isCappedAtMax
-                            onBargainPriceApplied(discountAmt, res.message, res.isCappedAtMax)
-                            Toast.makeText(context, "Applied Admin Default Bargain Offer!", Toast.LENGTH_SHORT).show()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = Color.Black),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("apply_default_bargain_checkout_button")
-                    ) {
-                        Icon(Icons.Default.Sell, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "⚡ Apply Default Offer: Save ${nairaFormat.format(bargainConfig.defaultBargainAmount)} (Pay ${nairaFormat.format(defaultFinalAfterBargain)})",
-                            fontWeight = FontWeight.Black,
-                            fontSize = 11.5.sp
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(
-                        text = "Or propose your custom total amount (₦):",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = proposedBargainInput,
-                            onValueChange = onProposedBargainInputChange,
-                            placeholder = { Text("e.g. 190000") },
-                            label = { Text("Choice Amount (₦)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f).testTag("checkout_bargain_input")
-                        )
-
-                        Button(
-                            onClick = {
-                                val proposed = proposedBargainInput.toDoubleOrNull() ?: 0.0
-                                if (proposed <= 0.0) {
-                                    Toast.makeText(context, "Enter a valid amount", Toast.LENGTH_SHORT).show()
-                                    return@Button
+                        AnimatedVisibility(visible = showDeliveryBreakdownDetails) {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                if (!flatShippingConfig.isActive) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Service Condition (${selectedDeliveryOption?.title ?: "Standard"})", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(if (baseConditionFee == 0.0) "FREE" else nairaFormat.format(baseConditionFee), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Zone ETA Fee (${selectedDeliveryZone?.zoneName ?: "Standard"})", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(if (zoneFee == 0.0) "FREE" else "+${nairaFormat.format(zoneFee)}", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Flat Shipping Override Active: ${if (flatShippingConfig.amount == 0.0) "FREE" else nairaFormat.format(flatShippingConfig.amount)}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SuccessGreen
+                                    )
                                 }
-                                val res = viewModel.evaluateBargain(preBargainPayable, proposed)
-                                val discountAmt = (preBargainPayable - res.approvedPrice).coerceAtLeast(0.0)
-                                localBargainMsg = res.message
-                                localIsCapped = res.isCappedAtMax
-                                onBargainPriceApplied(discountAmt, res.message, res.isCappedAtMax)
-                                Toast.makeText(context, if (res.isCappedAtMax) "Bargain Capped!" else "Bargain Applied!", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.height(54.dp)
-                        ) {
-                            Text("APPLY", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    if (localBargainMsg.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (localIsCapped) AccentGold.copy(alpha = 0.12f) else SuccessGreen.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, if (localIsCapped) AccentGold else SuccessGreen)
-                        ) {
-                            Text(
-                                text = localBargainMsg,
-                                modifier = Modifier.padding(10.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Updated Summary Card showing Bargained Total
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)),
-            border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = if (safeBargainDiscount > 0.0) "BARGAIN + OFFERS TOTAL" else "CHECKOUT TOTAL",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Black,
-                            color = if (safeBargainDiscount > 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Final Payable Amount",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        if (safeBargainDiscount > 0.0 || couponDiscountAmount > 0.0 || loyaltyDiscountAmount > 0.0) {
-                            Text(
-                                text = nairaFormat.format(total),
-                                style = MaterialTheme.typography.bodySmall,
-                                textDecoration = TextDecoration.LineThrough,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            )
-                        }
-                        Text(
-                            text = nairaFormat.format(effectivePayableTotal),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Black,
-                            color = if (safeBargainDiscount > 0.0 || couponDiscountAmount > 0.0 || loyaltyDiscountAmount > 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
-                        )
-                        if (selectedCurrency != StoreCurrency.NGN) {
-                            Text(
-                                text = "≈ ${viewModel.formatDisplayPrice(effectivePayableTotal)} (${selectedCurrency.code})",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = CyberCyan
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (selectedDeliveryZone?.id == "zone_pickup") {
-            Spacer(modifier = Modifier.height(14.dp))
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = SuccessGreen.copy(alpha = 0.09f),
-                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("checkout_selected_pickup_station_summary")
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "SELECTED PICKUP STATION: ${selectedPickupStation.stationName}",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Black,
-                        color = SuccessGreen
-                    )
-                    Text(
-                        text = "${selectedPickupStation.address} • ${selectedPickupStation.state} (${selectedPickupStation.regionName})",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-        PickupStationConditionsAndReturnPolicyCard(
-            lateFeeNaira = pickupLateFeeNaira,
-            initiallyExpanded = selectedDeliveryZone?.id == "zone_pickup"
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // 2. PAYMENT CHANNELS & OFFICIAL ACCOUNTS
-        Text(
-            text = "2. Official Payment Accounts",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
-        val partnerCartItems = remember(cartItems) { cartItems.filter { it.product.partnerId.isNotBlank() } }
-        val partnerSplitBreakdown = remember(partnerCartItems, subtotal, effectivePayableTotal, deliveryFee, vatAmount, couponDiscountAmount, loyaltyDiscountAmount, safeBargainDiscount) {
-            if (partnerCartItems.isEmpty()) null
-            else {
-                val effMerch = (effectivePayableTotal - deliveryFee - vatAmount).coerceAtLeast(0.0)
-                val factor = if (subtotal > 0.0) (effMerch / subtotal).coerceIn(0.0, 1.0) else 1.0
-                var gross = 0.0
-                var share247 = 0.0
-                var partnerNet = 0.0
-                partnerCartItems.forEach { item ->
-                    val itemGross = (item.unitPrice * item.quantity) * factor
-                    val pct = item.product.partnerCommissionPercent.coerceIn(0.0, 95.0)
-                    val cut = itemGross * (pct / 100.0)
-                    gross += itemGross
-                    share247 += cut
-                    partnerNet += (itemGross - cut).coerceAtLeast(0.0)
-                }
-                Triple(gross, share247, partnerNet)
-            }
-        }
-        if (partnerFolder != null || partnerSplitBreakdown != null) {
-            val hostStoreAcct = storeProfile.storeName
-            val partnerDestAcct = partnerFolder?.let {
-                val bankLabel = com.example.data.remote.PaystackGatewayService.SUPPORTED_NIGERIAN_SETTLEMENT_BANKS
-                    .firstOrNull { b -> b.code == it.paystackBankCode }?.name
-                    ?: it.paystackAccountNumber
-                it.paystackSubaccountCode.ifBlank { bankLabel }.ifBlank { it.businessName }
-            } ?: (partnerCartItems.firstOrNull()?.product?.partnerName ?: "Partner Subaccount")
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = AccentGold.copy(alpha = 0.14f),
-                border = BorderStroke(1.2.dp, AccentGold.copy(alpha = 0.6f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp)
-                    .testTag("checkout_partner_mou_split_card")
-            ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "AUTOMATED MOU SPLIT SETTLEMENT (${partnerFolder?.businessName ?: partnerCartItems.firstOrNull()?.product?.partnerName ?: "Partner"})",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Black,
-                        color = AccentGold
-                    )
-                    if (partnerSplitBreakdown != null) {
-                        val (pGross, pShare247, pNet) = partnerSplitBreakdown
-                        Text(
-                            text = "Partner Items Gross: ${nairaFormat.format(pGross)}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "• Auto-Deducted MOU Split to $hostStoreAcct: ${nairaFormat.format(pShare247)}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SuccessGreen
-                        )
-                        Text(
-                            text = "• Remaining Balance to Partner Subaccount ($partnerDestAcct): ${nairaFormat.format(pNet)}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = CyberCyan
-                        )
-                    }
-                    Text(
-                        text = "Settled uniformly via Paystack Split after 1-hour inspection escrow.",
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-        Card(
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = CyberCyan.copy(alpha = 0.12f)),
-            border = BorderStroke(1.2.dp, CyberCyan.copy(alpha = 0.55f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("checkout_merchant_instruction_card")
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "UNIFORM PAYSTACK MERCHANT CHECKOUT & 1-HOUR ESCROW",
-                    fontWeight = FontWeight.Black,
-                    fontSize = 11.5.sp,
-                    color = CyberCyan
-                )
-                Text(
-                    text = "• Paystack One-Time Virtual Account: Instant automated NUBAN transfer with live webhook escrow lock.\n• Paystack Merchant Portal (Card / Bank / USSD): Direct redirect to Paystack's official hosted portal (${storeProfile.paystackAcceptedCardBrands}), returning automatically to callback verification.",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-
-        val paystackUiState by viewModel.paystackCheckoutState.collectAsState()
-        val checkoutOneTimeAccount by viewModel.checkoutOneTimeAccount.collectAsState()
-        val isGeneratingOneTimeAccount by viewModel.isGeneratingCheckoutOneTimeAccount.collectAsState()
-        val partnerOrgsForSplit by viewModel.partnerOrganizations.collectAsState()
-        val paystackSplitPlan = remember(
-            cartItems,
-            partnerOrgsForSplit,
-            deliveryFee,
-            couponDiscountAmount,
-            loyaltyDiscountAmount,
-            appliedBargainPrice
-        ) {
-            viewModel.calculateCartPaystackSplitPlan(
-                deliveryFeeAmount = deliveryFee,
-                couponDiscountAmount = couponDiscountAmount,
-                loyaltyDiscountAmount = loyaltyDiscountAmount,
-                customBargainTotal = appliedBargainPrice
-            )
-        }
-        val paystackContext = LocalContext.current
-
-        // 100% CASHLESS ESCROW PROTECTION, IN-APP WALLET & SAVED CARDS
-        val grossPayableBeforeWallet = appliedBargainPrice ?: effectivePayableTotal
-        val walletCreditAppliedNow = if (useWalletBalance || selectedPaymentMethod == PaymentMethod.WALLET) {
-            minOf(userWallet.balanceNaira, grossPayableBeforeWallet).coerceAtLeast(0.0)
-        } else 0.0
-        val remainingDueAfterWallet = (grossPayableBeforeWallet - walletCreditAppliedNow).coerceAtLeast(0.0)
-
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = SuccessGreen.copy(alpha = 0.09f),
-            border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.45f)),
-            modifier = Modifier.fillMaxWidth().testTag("checkout_escrow_protection_banner")
-        ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.Security, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "100% CASHLESS • 1-HOUR INSPECTION ESCROW PROTECTION",
-                        fontWeight = FontWeight.Black,
-                        fontSize = 11.sp,
-                        color = SuccessGreen
-                    )
-                    Text(
-                        text = "Zero cash & zero manual receipt uploads. All online & doorstep payments settle via Paystack Webhook, issue a 4-digit Delivery OTP, and lock for 1 hour after handover so you can unbox & test before funds release.",
-                        fontSize = 10.5.sp,
-                        lineHeight = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-
-        if (userWallet.balanceNaira > 0.0 || userWallet.lockedEscrowNaira > 0.0) {
             Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (useWalletBalance) CyberCyan.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                ),
-                border = BorderStroke(1.2.dp, if (useWalletBalance) CyberCyan else MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth().testTag("checkout_wallet_balance_card")
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("checkout_final_payable_breakdown_card")
             ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (isResumingSubmittedOrder && activePendingOrder != null) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Submitted Order Total ($effectiveItemsCount item line(s))", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(nairaFormat.format(activePendingOrder.totalAmount), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        }
+                        if (activePendingOrder.walletAmountUsed > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Wallet Applied", fontSize = 12.sp, color = SuccessGreen, fontWeight = FontWeight.Bold)
+                                Text("-${nairaFormat.format(activePendingOrder.walletAmountUsed)}", fontWeight = FontWeight.Black, color = SuccessGreen, fontSize = 12.sp)
+                            }
+                        }
+                    } else {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Products Subtotal ($effectiveItemsCount items)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(nairaFormat.format(subtotal), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        }
+                        if (couponDiscountAmount > 0.0 && appliedCouponCode.isNotBlank()) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Promo ($appliedCouponCode)", fontSize = 12.sp, color = SuccessGreen, fontWeight = FontWeight.Bold)
+                                Text("-${nairaFormat.format(couponDiscountAmount)}", fontWeight = FontWeight.Black, color = SuccessGreen, fontSize = 12.sp)
+                            }
+                        }
+                        if (pointsOnlyDiscountAmount > 0.0 && loyaltyPointsRedeemed > 0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Loyalty Points ($loyaltyPointsRedeemed pts)", fontSize = 12.sp, color = AccentGold, fontWeight = FontWeight.Bold)
+                                Text("-${nairaFormat.format(pointsOnlyDiscountAmount)}", fontWeight = FontWeight.Black, color = AccentGold, fontSize = 12.sp)
+                            }
+                        }
+                        if (specialLoyaltyDiscountAmount > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Loyalty Reward", fontSize = 12.sp, color = SuccessGreen, fontWeight = FontWeight.Bold)
+                                Text("-${nairaFormat.format(specialLoyaltyDiscountAmount)}", fontWeight = FontWeight.Black, color = SuccessGreen, fontSize = 12.sp)
+                            }
+                        }
+                        if (safeBargainDiscount > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Bargain Approved", fontSize = 12.sp, color = CyberCyan, fontWeight = FontWeight.Bold)
+                                Text("-${nairaFormat.format(safeBargainDiscount)}", fontWeight = FontWeight.Black, color = CyberCyan, fontSize = 12.sp)
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                text = if (flatShippingConfig.isActive) "Flat Shipping (${selectedDeliveryZone?.etaLabel ?: "Fast"})" else "Delivery (${selectedDeliveryZone?.zoneName ?: "Standard"})",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (deliveryFee == 0.0) "FREE" else "+${nairaFormat.format(deliveryFee)}",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp,
+                                color = if (deliveryFee == 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (vatPercent > 0.0 && vatAmount > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("VAT (${String.format(Locale.US, "%.1f", vatPercent)}%)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("+${nairaFormat.format(vatAmount)}", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = CyberCyan, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text("Shoppapp In-App Wallet Balance", fontWeight = FontWeight.Black, fontSize = 12.sp, color = CyberCyan)
+                        Text(
+                            text = if (isResumingSubmittedOrder) "Remaining Payable:" else "Final Payable:",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (!isResumingSubmittedOrder && (safeBargainDiscount > 0.0 || couponDiscountAmount > 0.0 || loyaltyDiscountAmount > 0.0)) {
                                 Text(
-                                    text = "Available: ${nairaFormat.format(userWallet.balanceNaira)} • In Escrow: ${nairaFormat.format(userWallet.lockedEscrowNaira)}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = nairaFormat.format(total),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textDecoration = TextDecoration.LineThrough,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                                 )
                             }
-                        }
-                        if (userWallet.balanceNaira > 0.0) {
-                            Checkbox(
-                                checked = useWalletBalance,
-                                onCheckedChange = { checked ->
-                                    onToggleUseWalletBalance(checked)
-                                    if (checked && userWallet.balanceNaira >= grossPayableBeforeWallet - 0.5) {
-                                        onSelectPaymentMethod(PaymentMethod.WALLET)
-                                    }
-                                },
-                                modifier = Modifier.testTag("checkout_use_wallet_checkbox")
-                            )
-                        }
-                    }
-                    if (userWallet.balanceNaira > 0.0 && useWalletBalance) {
-                        Text(
-                            text = "Wallet Applied: -${nairaFormat.format(walletCreditAppliedNow)} • Remaining Due: ${nairaFormat.format(remainingDueAfterWallet)}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = SuccessGreen
-                        )
-                    }
-                    if (userWallet.balanceNaira >= grossPayableBeforeWallet - 0.5 && grossPayableBeforeWallet > 0.0) {
-                        Button(
-                            enabled = !isPlacingOrder,
-                            onClick = {
-                                onToggleUseWalletBalance(true)
-                                onSelectPaymentMethod(PaymentMethod.WALLET)
-                                onSubmitOrder()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().height(44.dp).testTag("checkout_pay_with_wallet_button")
-                        ) {
-                            Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "1-Click Pay ${nairaFormat.format(grossPayableBeforeWallet)} with Shoppapp Wallet",
+                                text = nairaFormat.format(effectivePayableTotal),
+                                style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Black,
-                                fontSize = 11.5.sp
+                                color = if (safeBargainDiscount > 0.0 || couponDiscountAmount > 0.0 || loyaltyDiscountAmount > 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
                             )
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        if (savedPaymentCards.isNotEmpty()) {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = PaystackTeal.copy(alpha = 0.08f)),
-                border = BorderStroke(1.2.dp, PaystackTeal.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth().testTag("checkout_saved_cards_section")
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CreditCard, contentDescription = null, tint = PaystackTeal, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "SAVED CARDS (1-CLICK PAYSTACK TOKENIZED CHECKOUT)",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Black,
-                            color = PaystackTeal
-                        )
-                    }
-                    Text(
-                        text = "Secured by Paystack authorization tokens — zero card numbers or CVVs stored on device.",
-                        fontSize = 10.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    savedPaymentCards.forEach { card ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${card.cardBrand.uppercase()} •••• ${card.last4}",
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 12.5.sp
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            if (card.expMonth.isNotBlank() && card.expYear.isNotBlank()) {
-                                                append("Exp ${card.expMonth}/${card.expYear}")
-                                            }
-                                            if (card.bankName.isNotBlank()) {
-                                                if (isNotEmpty()) append(" • ")
-                                                append(card.bankName)
-                                            }
-                                        }.ifBlank { "Tokenized Card" },
-                                        fontSize = 10.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Button(
-                                        enabled = !isPlacingOrder,
-                                        onClick = { onPayWithSavedCard(card) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        modifier = Modifier.heightIn(min = 40.dp).testTag("saved_card_one_click_${card.id}")
-                                    ) {
-                                        Text("Pay ${nairaFormat.format(remainingDueAfterWallet)}", fontSize = 11.sp, fontWeight = FontWeight.Black)
-                                    }
-                                    IconButton(
-                                        onClick = { viewModel.deleteSavedPaymentCard(card.id) },
-                                        modifier = Modifier.size(36.dp).testTag("delete_saved_card_${card.id}")
-                                    ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Remove saved card", tint = Color(0xFFDC2626), modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        // MODE A: PAY NOW (ONLINE INSTANT CHECKOUT)
-        Text(
-            text = "MODE A • PAY NOW (ONLINE INSTANT CHECKOUT)",
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Black,
-            color = PaystackTeal,
-            modifier = Modifier
-                .padding(bottom = 6.dp)
-                .testTag("checkout_mode_a_section")
-        )
-
-        PaymentOptionCard(
-            title = "Paystack One-Time Virtual Account (Paystack-Titan / Wema)",
-            subtitle = "Any Nigerian Bank App • Exact Naira Matching • Instant Webhook Escrow",
-            brandColor = PaystackTeal,
-            icon = Icons.Default.AccountBalance,
-            isSelected = selectedCashlessMode == CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT,
-            onSelect = { onSelectCashlessMode(CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT) },
-            modifier = Modifier.testTag("checkout_mode_a_virtual_account")
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Generates a unique Paystack-Titan / Wema virtual account with exact Naira matching and a 30:00 countdown. Transfers confirm via webhook and lock in 1-Hour Post-Delivery Escrow.",
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                checkoutOneTimeAccount?.takeIf { it.accountNumber.isNotBlank() }?.let { oneTime ->
-                    CustomerOneTimeVirtualAccountCard(
-                        bankName = oneTime.bankName,
-                        accountNumber = oneTime.accountNumber,
-                        accountName = oneTime.accountName,
-                        amountNaira = remainingDueAfterWallet,
-                        expiresAtMs = oneTime.expiresAtMs.takeIf { it > 0L }
-                            ?: (System.currentTimeMillis() + MainViewModel.ONE_TIME_VIRTUAL_ACCOUNT_MS),
-                        reference = oneTime.reference,
-                        isPaymentConfirmed = paystackUiState.isVerifiedPaid,
-                        storeName = storeProfile.storeName,
-                        onCheckStatus = {
-                            if (oneTime.reference.isNotBlank()) {
-                                viewModel.verifyPaystackPayment(oneTime.reference, activePendingOrder?.orderId) { _, msg ->
-                                    Toast.makeText(paystackContext, msg, Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        PaymentOptionCard(
-            title = if (paystackSplitPlan.hasActiveSubaccountSplit) {
-                "Paystack Card / USSD → Admin (${storeProfile.storeName}) Escrow + Partner Split"
-            } else {
-                "Paystack Card / USSD → Admin (${storeProfile.storeName}) 1-Hr Escrow"
-            },
-            subtitle = "Visa • Mastercard • Verve • Bank 2FA/OTP — Paystack processes card, holds 1-hr after delivery, releases to Admin",
-            brandColor = CyberCyan,
-            icon = Icons.Default.CreditCard,
-            isSelected = selectedCashlessMode == CashlessPaymentMode.ONLINE_CARD_USSD,
-            onSelect = { onSelectCashlessMode(CashlessPaymentMode.ONLINE_CARD_USSD) },
-            modifier = Modifier.testTag("checkout_mode_a_card_ussd")
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Card users pay via Paystack into Admin (${storeProfile.storeName}) Escrow. Paystack holds the fund safely in escrow and releases settlement 1 hour after your 4-digit Delivery OTP is verified.",
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Save card token via Paystack for 1-click checkout",
-                        fontSize = 10.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(
-                        checked = saveCardForFuture,
-                        onCheckedChange = onToggleSaveCardForFuture,
-                        modifier = Modifier.testTag("paystack_save_card_switch")
-                    )
-                }
-                if (paystackSplitPlan.hasPartnerItems) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = PaystackTeal.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth().testTag("paystack_split_breakdown_card")
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "AUTOMATED ESCROW SPLIT (${storeProfile.storeName} & Partners)",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Black,
-                                color = PaystackTeal
-                            )
-                            Text(
-                                text = "• Store Admin Share: ${nairaFormat.format(paystackSplitPlan.shoppappTotalShareNaira)}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = SuccessGreen
-                            )
-                            paystackSplitPlan.allocations.forEach { alloc ->
+                            if (selectedCurrency != StoreCurrency.NGN) {
                                 Text(
-                                    text = "• ${alloc.partnerName}: ${nairaFormat.format(alloc.partnerNetNaira)} [${alloc.subaccountCode.ifBlank { "Pending ACCT_" }}]",
+                                    text = "≈ ${viewModel.formatDisplayPrice(effectivePayableTotal)} (${selectedCurrency.code})",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = CyberCyan
@@ -3792,456 +2961,925 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // MODE B: PAY ON ARRIVAL (CASHLESS DOORSTEP INSPECTION)
-        val zoneCheckLabel = selectedDeliveryZone?.zoneName?.takeIf { it.isNotBlank() } ?: address
-        val (podEligible, podEligibilityMsg) = remember(grossPayableBeforeWallet, zoneCheckLabel) {
-            viewModel.checkPayOnArrivalEligibility(grossPayableBeforeWallet, zoneCheckLabel)
-        }
-        LaunchedEffect(podEligible, selectedCashlessMode) {
-            if (!podEligible && selectedCashlessMode.isDoorstep) {
-                onSelectCashlessMode(CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT)
+        // ============================================================
+        // 2. ORDERED ITEMS (CONCISE WITH EXPAND TOGGLE)
+        // ============================================================
+        Column(modifier = Modifier.bringIntoViewRequester(itemsSectionRequester), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Ordered Items ($effectiveItemsCount)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.testTag("checkout_ordered_items_header")
+                )
+                if (cartItems.size > 2 || pendingSlipItems.size > 2) {
+                    TextButton(
+                        onClick = { showAllOrderItems = !showAllOrderItems },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(if (showAllOrderItems) "Show fewer" else "Show all", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth().testTag("checkout_ordered_items_card")
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (cartItems.isNotEmpty()) {
+                        val visibleItems = if (showAllOrderItems) cartItems else cartItems.take(2)
+                        visibleItems.forEachIndexed { index, item ->
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.Black.copy(alpha = 0.05f))
+                                ) {
+                                    AsyncImage(
+                                        model = ProductImageHelper.buildImageRequest(
+                                            context = LocalContext.current,
+                                            imageUrl = item.product.imageUrl,
+                                            category = item.product.category,
+                                            title = item.product.title
+                                        ),
+                                        contentDescription = item.product.title,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.product.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.5.sp)
+                                    Text("${item.quantity}x • ${item.selectedBrand} • ${item.selectedSize}", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(nairaFormat.format(item.unitPrice * item.quantity), fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            }
+                            if (index < visibleItems.size - 1) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                            }
+                        }
+                        if (!showAllOrderItems && cartItems.size > 2) {
+                            Text(
+                                text = "+${cartItems.size - 2} more item(s)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CyberCyan
+                            )
+                        }
+                    } else if (activePendingOrder != null) {
+                        Text(
+                            text = "Order ${activePendingOrder.orderId} • Ready for Cashless Settlement",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            color = CyberCyan
+                        )
+                        val visibleSlip = if (showAllOrderItems) pendingSlipItems else pendingSlipItems.take(2)
+                        if (visibleSlip.isNotEmpty()) {
+                            visibleSlip.forEach { line ->
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(line.titleAndSpecs, fontWeight = FontWeight.SemiBold, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                                    if (line.lineTotalText.isNotBlank()) {
+                                        Text(line.lineTotalText, fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(activePendingOrder.itemsSummary, style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else {
+                        Text("No items in cart.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
 
-        Text(
-            text = "MODE B • PAY ON ARRIVAL (100% CASHLESS DOORSTEP)",
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Black,
-            color = if (podEligible) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .padding(bottom = 6.dp)
-                .testTag("checkout_mode_b_section")
-        )
-
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = if (podEligible) SuccessGreen.copy(alpha = 0.10f) else Color(0xFFDC2626).copy(alpha = 0.09f),
-            border = BorderStroke(1.dp, if (podEligible) SuccessGreen.copy(alpha = 0.55f) else Color(0xFFDC2626).copy(alpha = 0.55f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp)
-                .testTag("pay_on_arrival_eligibility_banner")
-        ) {
+        // ============================================================
+        // 3. OFFERS, PROMO CODE, LOYALTY & BARGAIN (COMPACT)
+        // ============================================================
+        Column(modifier = Modifier.bringIntoViewRequester(offersSectionRequester), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = podEligibilityMsg,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (podEligible) SuccessGreen else Color(0xFFDC2626),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                text = "Offers, Rewards & Bargain",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
             )
-        }
 
-        PaymentOptionCard(
-            title = "Doorstep One-Time Paystack Account Number",
-            subtitle = "Inspect sealed package on arrival, then transfer from your bank app (Zero Cash)",
-            brandColor = SuccessGreen,
-            icon = Icons.Default.LocalShipping,
-            isSelected = selectedCashlessMode == CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
-            onSelect = {
-                if (podEligible) {
-                    onSelectCashlessMode(CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT)
-                } else {
-                    Toast.makeText(paystackContext, podEligibilityMsg, Toast.LENGTH_LONG).show()
+            // Promo / Coupon Code Input Card (Compact 1-row)
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, if (appliedCouponCode.isNotBlank()) SuccessGreen else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth().testTag("checkout_coupon_card")
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = couponCodeInput,
+                            onValueChange = onCouponCodeInputChange,
+                            label = { Text("Promo / Coupon Code") },
+                            placeholder = { Text("Enter promo code") },
+                            leadingIcon = { Icon(Icons.Default.LocalOffer, contentDescription = null, tint = AccentGold, modifier = Modifier.size(18.dp)) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).testTag("checkout_coupon_input")
+                        )
+                        if (appliedCouponCode.isNotBlank()) {
+                            OutlinedButton(onClick = onClearCoupon, modifier = Modifier.heightIn(min = 50.dp)) {
+                                Text("Remove", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        } else {
+                            Button(
+                                onClick = { onApplyCoupon(couponCodeInput) },
+                                enabled = couponCodeInput.isNotBlank(),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.heightIn(min = 50.dp).testTag("checkout_apply_coupon_button")
+                            ) {
+                                Text("APPLY", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    if (appliedCouponCode.isNotBlank() && couponDiscountAmount > 0.0) {
+                        Text(
+                            text = "✓ $appliedCouponCode active — Saved ${nairaFormat.format(couponDiscountAmount)}",
+                            color = SuccessGreen,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
-            },
-            modifier = Modifier.testTag("checkout_mode_b_virtual_account")
-        ) {
-            Text(
-                text = "Order is reserved as awaiting_arrival_payment. At your doorstep, generate a single-use 10-digit Paystack NUBAN and transfer digitally; webhook settles & unlocks 4-digit OTP + 1-hour testing hold.",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+            }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        PaymentOptionCard(
-            title = "Doorstep QR Code / SMS Paystack Link",
-            subtitle = "Scan rider's order QR or tap SMS link at your doorstep (Card / Transfer / USSD)",
-            brandColor = AccentGold,
-            icon = Icons.Default.PhoneAndroid,
-            isSelected = selectedCashlessMode == CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK,
-            onSelect = {
-                if (podEligible) {
-                    onSelectCashlessMode(CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK)
-                } else {
-                    Toast.makeText(paystackContext, podEligibilityMsg, Toast.LENGTH_LONG).show()
+            if (loyaltyPointsBalance > 0) {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = AccentGold.copy(alpha = 0.08f)),
+                    border = BorderStroke(1.dp, if (redeemLoyaltyPoints) SuccessGreen else AccentGold.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth().testTag("checkout_loyalty_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.Loyalty, contentDescription = null, tint = AccentGold, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text("Redeem Loyalty Points", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = AccentGold)
+                                Text(
+                                    text = "$loyaltyPointsBalance pts (${nairaFormat.format(loyaltyPointsBalance * 50.0)})",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(checked = redeemLoyaltyPoints, onCheckedChange = onToggleRedeemLoyalty)
+                    }
                 }
-            },
-            modifier = Modifier.testTag("checkout_mode_b_qr_link")
-        ) {
-            Text(
-                text = "Rider presents your Doorstep QR / SMS Paystack link upon arrival. Once webhook fires charge.success, verify your 4-digit Delivery OTP to start the 1-Hour Product Inspection clock.",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+            }
 
-        Spacer(modifier = Modifier.height(20.dp))
+            if (specialLoyaltyStatus != null && specialLoyaltyStatus.config.isActive) {
+                val cfg = specialLoyaltyStatus.config
+                val progressFraction = if (cfg.claimableTotalReward > 0.0) {
+                    (specialLoyaltyStatus.earnedProgressAmount / cfg.claimableTotalReward).toFloat().coerceIn(0f, 1f)
+                } else 0f
+                val loyaltyCtx = LocalContext.current
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (specialLoyaltyStatus.isClaimBoxActivated) AccentGold.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (claimSpecialLoyaltyOffer && specialLoyaltyStatus.isClaimBoxActivated) SuccessGreen else AccentGold.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier.fillMaxWidth().testTag("checkout_special_loyalty_offer_card")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = cfg.title.ifBlank { "Regular Customer Loyalty Offer" },
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.5.sp,
+                                color = if (specialLoyaltyStatus.isClaimBoxActivated) AccentGold else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${nairaFormat.format(specialLoyaltyStatus.earnedProgressAmount)} / ${nairaFormat.format(cfg.claimableTotalReward)}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AccentGold
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { progressFraction },
+                            color = if (specialLoyaltyStatus.isClaimBoxActivated) SuccessGreen else AccentGold,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp))
+                        )
+                        if (specialLoyaltyStatus.isClaimBoxActivated) {
+                            Button(
+                                onClick = {
+                                    val nextClaim = !claimSpecialLoyaltyOffer
+                                    onToggleClaimSpecialLoyalty(nextClaim)
+                                    Toast.makeText(
+                                        loyaltyCtx,
+                                        if (nextClaim) "Claimed ${nairaFormat.format(specialLoyaltyStatus.claimableAmount)} reward!" else "Removed loyalty reward.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (claimSpecialLoyaltyOffer) SuccessGreen else AccentGold,
+                                    contentColor = if (claimSpecialLoyaltyOffer) Color.White else Color.Black
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("checkout_claim_special_loyalty_button")
+                            ) {
+                                Text(
+                                    text = if (claimSpecialLoyaltyOffer) "✅ CLAIMED -${nairaFormat.format(specialLoyaltyDiscountAmount)}" else "🎁 CLAIM -${nairaFormat.format(specialLoyaltyStatus.claimableAmount)}",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        } else {
+                            val visitsCountingCurrent = specialLoyaltyStatus.qualifyingPriorVisitsInWindow + if (specialLoyaltyStatus.currentCartEligibleForVisit) 1 else 0
+                            Text(
+                                text = "${specialLoyaltyStatus.statusHeadline} ($visitsCountingCurrent/${cfg.minPatronages} qualifying visits)",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
 
-        // 3. AUTOMATED WEBHOOK & ESCROW VERIFICATION SUMMARY (ZERO RECEIPT UPLOADS)
-        Text(
-            text = "3. Automated Paystack Webhook & 1-Hour Escrow Verification",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(8.dp))
+            // COMPACT CHECKOUT PRICE BARGAIN BOX
+            val bargainConfig by viewModel.adminBargainConfig.collectAsState()
+            val isEligible = bargainConfig.isActive && (bargainConfig.minCheckoutThreshold <= 0.0 || effectivePayableTotal >= bargainConfig.minCheckoutThreshold)
+            var localBargainMsg by remember { mutableStateOf("") }
+            var localIsCapped by remember { mutableStateOf(false) }
+            val bargainCtx = LocalContext.current
 
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
-            border = BorderStroke(1.2.dp, PaystackTeal.copy(alpha = 0.45f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("checkout_cashless_summary_card")
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "NO MANUAL RECEIPT UPLOAD REQUIRED",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Black,
-                    color = PaystackTeal
-                )
-                Text(
-                    text = "• Selected Mode: ${selectedCashlessMode.title}\n" +
-                        "• Webhook Security: HMAC-SHA512 signature + exact kobo & NGN verification\n" +
-                        "• Delivery Handover: Hashed 4-Digit Customer OTP + 1-Hour Inspection Window",
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isEligible) CyberCyan.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                ),
+                border = BorderStroke(1.dp, if (isEligible) CyberCyan else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth().testTag("checkout_bargain_box")
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = if (isEligible) Icons.Default.Sell else Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = if (isEligible) CyberCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column {
+                                Text(
+                                    text = "CHECKOUT PRICE BARGAIN",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (isEligible) CyberCyan else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (isEligible) "Unlocked • Propose discount or apply default offer" else "Min ${nairaFormat.format(bargainConfig.minCheckoutThreshold)} to unlock",
+                                    fontSize = 10.5.sp,
+                                    color = if (isEligible) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    if (!isEligible) {
+                        val remainingAmount = (bargainConfig.minCheckoutThreshold - total).coerceAtLeast(0.0)
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.autoUnlockBargainByBoostingQuantity()
+                                Toast.makeText(bargainCtx, "Added remaining quantity! Bargain Offer UNLOCKED!", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, CyberCyan),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("checkout_add_quantity_unlock_bargain_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, tint = CyberCyan, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Add ${nairaFormat.format(remainingAmount)} Qty to Unlock Bargain",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                color = CyberCyan
+                            )
+                        }
+                    } else {
+                        val preBargainMerchandise = (subtotal - couponDiscountAmount - loyaltyDiscountAmount).coerceAtLeast(0.0)
+                        val preBargainPayable = (preBargainMerchandise + deliveryFee + vatAmount).coerceAtLeast(0.0)
+                        val defaultDiscountedMerch = (preBargainMerchandise - bargainConfig.defaultBargainAmount).coerceAtLeast(preBargainMerchandise * 0.10)
+                        val defaultFinalAfterBargain = (defaultDiscountedMerch + deliveryFee + vatAmount).coerceAtLeast(0.0)
+
+                        Button(
+                            onClick = {
+                                onProposedBargainInputChange(defaultFinalAfterBargain.toLong().toString())
+                                val res = viewModel.evaluateBargain(preBargainMerchandise, defaultDiscountedMerch)
+                                val discountAmt = (preBargainMerchandise - res.approvedPrice).coerceAtLeast(0.0)
+                                localBargainMsg = res.message
+                                localIsCapped = res.isCappedAtMax
+                                onBargainPriceApplied(discountAmt, res.message, res.isCappedAtMax)
+                                Toast.makeText(bargainCtx, "Applied Admin Default Bargain Offer!", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = Color.Black),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("apply_default_bargain_checkout_button")
+                        ) {
+                            Text(
+                                text = "⚡ Save ${nairaFormat.format(bargainConfig.defaultBargainAmount)} (Pay ${nairaFormat.format(defaultFinalAfterBargain)})",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = proposedBargainInput,
+                                onValueChange = onProposedBargainInputChange,
+                                placeholder = { Text("Custom ₦") },
+                                label = { Text("Custom Offer (₦)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f).testTag("checkout_bargain_input")
+                            )
+                            Button(
+                                onClick = {
+                                    val proposed = proposedBargainInput.toDoubleOrNull() ?: 0.0
+                                    if (proposed <= 0.0) {
+                                        Toast.makeText(bargainCtx, "Enter a valid amount", Toast.LENGTH_SHORT).show()
+                                        return@Button
+                                    }
+                                    val res = viewModel.evaluateBargain(preBargainPayable, proposed)
+                                    val discountAmt = (preBargainPayable - res.approvedPrice).coerceAtLeast(0.0)
+                                    localBargainMsg = res.message
+                                    localIsCapped = res.isCappedAtMax
+                                    onBargainPriceApplied(discountAmt, res.message, res.isCappedAtMax)
+                                    Toast.makeText(bargainCtx, if (res.isCappedAtMax) "Bargain Capped!" else "Bargain Applied!", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.heightIn(min = 50.dp)
+                            ) {
+                                Text("APPLY", fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        if (localBargainMsg.isNotBlank()) {
+                            Text(
+                                text = localBargainMsg,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (localIsCapped) AccentGold else SuccessGreen
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // 4. CUSTOMER DELIVERY INFORMATION
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+        // ============================================================
+        // 4. CUSTOMER DELIVERY DETAILS (COMPACT WITH 1-TAP EDIT)
+        // ============================================================
+        Column(modifier = Modifier.bringIntoViewRequester(addressSectionRequester), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "4. Customer Delivery Information",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = "Delivery Details",
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = if (fullName.isNotBlank() || phone.isNotBlank() || address.isNotBlank())
-                        "✓ Permanently saved across all future orders"
-                    else
-                        "Enter details once — saved permanently for future orders",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (fullName.isNotBlank() || phone.isNotBlank() || address.isNotBlank()) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (hasSavedDelivery) {
-                    AssistChip(
-                        onClick = onAutofill,
-                        label = { Text("Refresh", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                    )
-                }
-                if (fullName.isNotBlank() || phone.isNotBlank() || address.isNotBlank()) {
-                    AssistChip(
-                        onClick = onSavePermanent,
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Lock,
-                                contentDescription = "Save permanently",
-                                modifier = Modifier.size(14.dp),
-                                tint = SuccessGreen
-                            )
-                        },
-                        label = { Text("Save Info", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SuccessGreen) },
-                        modifier = Modifier.testTag("save_customer_info_chip")
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = { showCustomerEditor = !showCustomerEditor },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("checkout_toggle_edit_customer_details")
+                    ) {
+                        Text(if (showCustomerEditor) "Done" else "Edit Details", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenChangeLocation,
+                        border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.65f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("checkout_change_delivery_pickup_button")
+                    ) {
+                        Text("Pickup Hub", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
+                    }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        if (savedAddresses.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                savedAddresses.forEach { addr ->
-                    FilterChip(
-                        selected = address.equals(addr.streetAddress, ignoreCase = true),
-                        onClick = { onQuickPickAddress(addr) },
-                        leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                        label = { Text("${addr.label} • ${addr.stateZone}", fontSize = 11.sp) }
-                    )
-                }
-            }
-        }
-
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                OutlinedTextField(
-                    value = fullName,
-                    onValueChange = onFullNameChange,
-                    label = { Text("Full Name") },
-                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("checkout_name_input")
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = onPhoneChange,
-                    label = { Text("Phone Number") },
-                    placeholder = { Text("e.g. +234 800 000 0000") },
-                    leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("checkout_phone_input")
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                OutlinedTextField(
-                    value = address,
-                    onValueChange = onAddressChange,
-                    label = { Text("Complete Delivery Address") },
-                    placeholder = { Text("Street number, Area, Landmark, City/State") },
-                    leadingIcon = { Icon(Icons.Default.Home, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    minLines = 2,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("checkout_address_input")
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Store,
-                        contentDescription = "Nearest Shoppapp Pickup Station",
-                        tint = SuccessGreen,
-                        modifier = Modifier.size(16.dp)
-                    )
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!showCustomerEditor && fullName.isNotBlank() && phone.isNotBlank() && address.isNotBlank()) {
+                        Text("$fullName • $phone", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(address, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     Text(
-                        text = "Nearest Pickup Hub: ${selectedPickupStation.stationName} (${selectedPickupStation.state})",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "Pickup Hub: ${selectedPickupStation.stationName} (${selectedPickupStation.state})",
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = SuccessGreen,
                         modifier = Modifier.testTag("checkout_customer_pickup_station_label")
                     )
+
+                    AnimatedVisibility(visible = showCustomerEditor || fullName.isBlank() || phone.isBlank() || address.isBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                            if (savedAddresses.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    savedAddresses.forEach { addr ->
+                                        FilterChip(
+                                            selected = address.equals(addr.streetAddress, ignoreCase = true),
+                                            onClick = { onQuickPickAddress(addr) },
+                                            label = { Text("${addr.label} • ${addr.stateZone}", fontSize = 11.sp) },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = fullName,
+                                onValueChange = onFullNameChange,
+                                label = { Text("Full Name") },
+                                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("checkout_name_input")
+                            )
+                            OutlinedTextField(
+                                value = phone,
+                                onValueChange = onPhoneChange,
+                                label = { Text("Phone Number") },
+                                leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("checkout_phone_input")
+                            )
+                            OutlinedTextField(
+                                value = address,
+                                onValueChange = onAddressChange,
+                                label = { Text("Complete Delivery Address") },
+                                leadingIcon = { Icon(Icons.Default.Home, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                minLines = 2,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("checkout_address_input")
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (hasSavedDelivery) {
+                                    AssistChip(
+                                        onClick = onAutofill,
+                                        label = { Text("Refresh", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    )
+                                }
+                                if (fullName.isNotBlank() || phone.isNotBlank() || address.isNotBlank()) {
+                                    AssistChip(
+                                        onClick = onSavePermanent,
+                                        label = { Text("Save Info", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SuccessGreen) },
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("save_customer_info_chip")
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+        }
 
-                Spacer(modifier = Modifier.height(8.dp))
+        // ============================================================
+        // 5. PAYMENT OPTIONS & PAY BUTTON (SINGLE CLEAN ESCROW SECTION)
+        // ============================================================
+        Column(modifier = Modifier.bringIntoViewRequester(paySectionRequester), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Payment Method",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
 
-                OutlinedButton(
-                    onClick = onOpenChangeLocation,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberCyan),
-                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.7f)),
+            val partnerCartItems = remember(cartItems) { cartItems.filter { it.product.partnerId.isNotBlank() } }
+            val partnerSplitBreakdown = remember(partnerCartItems, subtotal, effectivePayableTotal, deliveryFee, vatAmount, couponDiscountAmount, loyaltyDiscountAmount, safeBargainDiscount) {
+                if (partnerCartItems.isEmpty()) null
+                else {
+                    val effMerch = (effectivePayableTotal - deliveryFee - vatAmount).coerceAtLeast(0.0)
+                    val factor = if (subtotal > 0.0) (effMerch / subtotal).coerceIn(0.0, 1.0) else 1.0
+                    var gross = 0.0
+                    var share247 = 0.0
+                    var partnerNet = 0.0
+                    partnerCartItems.forEach { item ->
+                        val itemGross = (item.unitPrice * item.quantity) * factor
+                        val pct = item.product.partnerCommissionPercent.coerceIn(0.0, 95.0)
+                        val cut = itemGross * (pct / 100.0)
+                        gross += itemGross
+                        share247 += cut
+                        partnerNet += (itemGross - cut).coerceAtLeast(0.0)
+                    }
+                    Triple(gross, share247, partnerNet)
+                }
+            }
+            if (partnerFolder != null || partnerSplitBreakdown != null) {
+                Surface(
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("checkout_change_delivery_pickup_button")
+                    color = AccentGold.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth().testTag("checkout_partner_mou_split_card")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.EditLocationAlt,
-                        contentDescription = "Change Delivery or Pickup Station",
-                        tint = CyberCyan,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Partner MOU Split (${partnerFolder?.businessName ?: partnerCartItems.firstOrNull()?.product?.partnerName ?: "Partner"})",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            color = AccentGold
+                        )
+                        if (partnerSplitBreakdown != null) {
+                            val (_, pShare247, pNet) = partnerSplitBreakdown
+                            Text(
+                                text = "${storeProfile.storeName}: ${nairaFormat.format(pShare247)} • Partner Net: ${nairaFormat.format(pNet)}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (userWallet.balanceNaira > 0.0 || userWallet.lockedEscrowNaira > 0.0) {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (useWalletBalance) CyberCyan.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    ),
+                    border = BorderStroke(1.dp, if (useWalletBalance) CyberCyan else MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().testTag("checkout_wallet_balance_card")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Shoppapp Wallet (${nairaFormat.format(userWallet.balanceNaira)} avail)", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = CyberCyan)
+                                if (useWalletBalance) {
+                                    Text(
+                                        text = "Applied: -${nairaFormat.format(walletCreditAppliedNow)} • Due: ${nairaFormat.format(remainingDueAfterWallet)}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SuccessGreen
+                                    )
+                                }
+                            }
+                            if (userWallet.balanceNaira > 0.0) {
+                                Checkbox(
+                                    checked = useWalletBalance,
+                                    onCheckedChange = { checked ->
+                                        onToggleUseWalletBalance(checked)
+                                        if (checked && userWallet.balanceNaira >= grossPayableBeforeWallet - 0.5) {
+                                            onSelectPaymentMethod(PaymentMethod.WALLET)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("checkout_use_wallet_checkbox")
+                                )
+                            }
+                        }
+                        if (userWallet.balanceNaira >= grossPayableBeforeWallet - 0.5 && grossPayableBeforeWallet > 0.0) {
+                            Button(
+                                enabled = !isPlacingOrder,
+                                onClick = {
+                                    onToggleUseWalletBalance(true)
+                                    onSelectPaymentMethod(PaymentMethod.WALLET)
+                                    onSubmitOrder()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("checkout_pay_with_wallet_button")
+                            ) {
+                                Text("1-Click Pay ${nairaFormat.format(grossPayableBeforeWallet)} with Wallet", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (savedPaymentCards.isNotEmpty()) {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = PaystackTeal.copy(alpha = 0.08f)),
+                    border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth().testTag("checkout_saved_cards_section")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("SAVED CARDS (1-CLICK PAYSTACK)", fontSize = 11.sp, fontWeight = FontWeight.Black, color = PaystackTeal)
+                        savedPaymentCards.forEach { card ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${card.cardBrand.uppercase()} •••• ${card.last4}", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    if (card.bankName.isNotBlank()) {
+                                        Text(card.bankName, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                Button(
+                                    enabled = !isPlacingOrder,
+                                    onClick = { onPayWithSavedCard(card) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("saved_card_one_click_${card.id}")
+                                ) {
+                                    Text("Pay ${nairaFormat.format(remainingDueAfterWallet)}", fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                }
+                                IconButton(
+                                    onClick = { viewModel.deleteSavedPaymentCard(card.id) },
+                                    modifier = Modifier.testTag("delete_saved_card_${card.id}")
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Remove saved card", tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // MODE A: PAY NOW ONLINE
+            Text(
+                text = "MODE A • PAY NOW ONLINE",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                color = PaystackTeal,
+                modifier = Modifier.testTag("checkout_mode_a_section")
+            )
+
+            PaymentOptionCard(
+                title = "Paystack One-Time Virtual Account",
+                subtitle = "Any Bank App • Exact Naira Match • Instant Escrow",
+                brandColor = PaystackTeal,
+                icon = Icons.Default.AccountBalance,
+                isSelected = selectedCashlessMode == CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT,
+                onSelect = { onSelectCashlessMode(CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT) },
+                modifier = Modifier.testTag("checkout_mode_a_virtual_account")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Change Delivery / Pickup Station",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = CyberCyan
+                        text = "Generates a single-use Paystack virtual NUBAN with exact amount lock & 1-hour inspection escrow.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    checkoutOneTimeAccount?.takeIf { it.accountNumber.isNotBlank() }?.let { oneTime ->
+                        CustomerOneTimeVirtualAccountCard(
+                            bankName = oneTime.bankName,
+                            accountNumber = oneTime.accountNumber,
+                            accountName = oneTime.accountName,
+                            amountNaira = remainingDueAfterWallet,
+                            expiresAtMs = oneTime.expiresAtMs.takeIf { it > 0L }
+                                ?: (System.currentTimeMillis() + MainViewModel.ONE_TIME_VIRTUAL_ACCOUNT_MS),
+                            reference = oneTime.reference,
+                            isPaymentConfirmed = paystackUiState.isVerifiedPaid,
+                            storeName = storeProfile.storeName,
+                            onCheckStatus = {
+                                if (oneTime.reference.isNotBlank()) {
+                                    viewModel.verifyPaystackPayment(oneTime.reference, activePendingOrder?.orderId) { _, msg ->
+                                        Toast.makeText(paystackContext, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            PaymentOptionCard(
+                title = "Paystack Card / Bank / USSD",
+                subtitle = "Visa • Mastercard • Verve • Hosted 2FA Checkout",
+                brandColor = CyberCyan,
+                icon = Icons.Default.CreditCard,
+                isSelected = selectedCashlessMode == CashlessPaymentMode.ONLINE_CARD_USSD,
+                onSelect = { onSelectCashlessMode(CashlessPaymentMode.ONLINE_CARD_USSD) },
+                modifier = Modifier.testTag("checkout_mode_a_card_ussd")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Save card token via Paystack for 1-click checkout",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = saveCardForFuture,
+                            onCheckedChange = onToggleSaveCardForFuture,
+                            modifier = Modifier.testTag("paystack_save_card_switch")
+                        )
+                    }
+                    if (paystackSplitPlan.hasPartnerItems) {
+                        Text(
+                            text = "Auto-Split: Admin ${nairaFormat.format(paystackSplitPlan.shoppappTotalShareNaira)} • Partner ${nairaFormat.format(paystackSplitPlan.allocations.sumOf { it.partnerNetNaira })}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PaystackTeal,
+                            modifier = Modifier.testTag("paystack_split_breakdown_card")
+                        )
+                    }
+                }
+            }
+
+            // MODE B: PAY ON ARRIVAL CASHLESS
+            Text(
+                text = "MODE B • PAY ON ARRIVAL (CASHLESS)",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Black,
+                color = if (podEligible) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("checkout_mode_b_section")
+            )
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (podEligible) SuccessGreen.copy(alpha = 0.09f) else Color(0xFFDC2626).copy(alpha = 0.09f),
+                border = BorderStroke(1.dp, if (podEligible) SuccessGreen.copy(alpha = 0.5f) else Color(0xFFDC2626).copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth().testTag("pay_on_arrival_eligibility_banner")
+            ) {
+                Text(
+                    text = podEligibilityMsg,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (podEligible) SuccessGreen else Color(0xFFDC2626),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+
+            PaymentOptionCard(
+                title = "Doorstep One-Time Paystack Account",
+                subtitle = "Inspect on arrival, then transfer digitally (Zero Cash)",
+                brandColor = SuccessGreen,
+                icon = Icons.Default.LocalShipping,
+                isSelected = selectedCashlessMode == CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
+                onSelect = {
+                    if (podEligible) {
+                        onSelectCashlessMode(CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT)
+                    } else {
+                        Toast.makeText(paystackContext, podEligibilityMsg, Toast.LENGTH_LONG).show()
+                    }
+                },
+                modifier = Modifier.testTag("checkout_mode_b_virtual_account")
+            ) {
+                Text(
+                    text = "Reserves order until doorstep transfer via single-use 10-digit Paystack NUBAN + 4-digit Delivery OTP.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            PaymentOptionCard(
+                title = "Doorstep QR Code / SMS Paystack Link",
+                subtitle = "Scan rider's QR or tap SMS Paystack link upon arrival",
+                brandColor = AccentGold,
+                icon = Icons.Default.PhoneAndroid,
+                isSelected = selectedCashlessMode == CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK,
+                onSelect = {
+                    if (podEligible) {
+                        onSelectCashlessMode(CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK)
+                    } else {
+                        Toast.makeText(paystackContext, podEligibilityMsg, Toast.LENGTH_LONG).show()
+                    }
+                },
+                modifier = Modifier.testTag("checkout_mode_b_qr_link")
+            ) {
+                Text(
+                    text = "Rider presents your Doorstep QR / SMS link on delivery; Paystack webhook unlocks 4-digit OTP + 1-hour inspection.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // ONE CONCISE ESCROW & WEBHOOK VERIFICATION CARD
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth().testTag("checkout_cashless_summary_card")
+            ) {
+                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Security, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "NO MANUAL RECEIPT UPLOAD REQUIRED",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            color = PaystackTeal
+                        )
+                        Text(
+                            text = "${selectedCashlessMode.title} • Automated Paystack Webhook + 4-Digit OTP + 1-Hour Escrow Protection",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // PRIMARY PAY CTA BUTTON
+            val isDoorstepBlocked = selectedCashlessMode.isDoorstep && !podEligible
+            Button(
+                onClick = {
+                    if (!isPlacingOrder && !isDoorstepBlocked) {
+                        onSubmitOrder()
+                    }
+                },
+                enabled = !isPlacingOrder && !isDoorstepBlocked,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 54.dp)
+                    .testTag("send_orders_and_receipt_button"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isPlacingOrder || isDoorstepBlocked) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                )
+            ) {
+                if (isPlacingOrder) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = when {
+                            selectedCashlessMode.isDoorstep -> "RESERVING PAY-ON-ARRIVAL ORDER..."
+                            selectedCashlessMode == CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT -> "GENERATING 1-TIME VIRTUAL ACCOUNT..."
+                            else -> "REDIRECTING TO PAYSTACK..."
+                        },
+                        fontWeight = FontWeight.Black
+                    )
+                } else {
+                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    val formattedTotal = nairaFormat.format(if (isResumingSubmittedOrder) effectivePayableTotal else (appliedBargainPrice ?: effectivePayableTotal))
+                    Text(
+                        text = if (isResumingSubmittedOrder && activePendingOrder != null) {
+                            "Complete Order ${activePendingOrder.orderId} via ${selectedCashlessMode.title} ($formattedTotal)"
+                        } else {
+                            when (selectedCashlessMode) {
+                                CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT ->
+                                    "Place Pay-on-Arrival Order — Doorstep 1-Time Acct ($formattedTotal)"
+                                CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK ->
+                                    "Place Pay-on-Arrival Order — Doorstep QR / Link ($formattedTotal)"
+                                CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT ->
+                                    "Get 1-Time Paystack Account & Pay $formattedTotal"
+                                CashlessPaymentMode.ONLINE_CARD_USSD, CashlessPaymentMode.SAVED_CARD ->
+                                    "Pay Card / USSD via Paystack Portal ($formattedTotal)"
+                                CashlessPaymentMode.WALLET ->
+                                    "Pay $formattedTotal from Wallet (Escrow Locked)"
+                            }
+                        },
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
 
         Spacer(modifier = Modifier.height(20.dp))
-
-        // 5. ORDERED ITEMS SUMMARY (Preserved across OPay/Moniepoint/PalmPay/Paystack switches)
-        val pendingSlipItems = remember(cartItems, activePendingOrder) {
-            if (cartItems.isEmpty() && activePendingOrder != null) {
-                OrderSlipFormatter.parseOrderSlipDetails(activePendingOrder).items
-            } else {
-                emptyList()
-            }
-        }
-        val effectiveItemsCount = if (cartItems.isNotEmpty()) {
-            cartItems.sumOf { it.quantity }
-        } else {
-            pendingSlipItems.size
-        }
-        Text(
-            text = "5. Ordered Items ($effectiveItemsCount items)",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.testTag("checkout_ordered_items_header")
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-            modifier = Modifier.fillMaxWidth().testTag("checkout_ordered_items_card")
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                if (cartItems.isNotEmpty()) {
-                    cartItems.forEachIndexed { index, item ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.Black.copy(alpha = 0.05f))
-                            ) {
-                                AsyncImage(
-                                    model = ProductImageHelper.buildImageRequest(
-                                        context = LocalContext.current,
-                                        imageUrl = item.product.imageUrl,
-                                        category = item.product.category,
-                                        title = item.product.title
-                                    ),
-                                    contentDescription = item.product.title,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(item.product.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
-                                Text("${item.quantity}x • ${item.selectedBrand} • ${item.selectedSize} • ${item.selectedColor.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
-                            }
-                            Text(nairaFormat.format(item.unitPrice * item.quantity), fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                        if (index < cartItems.size - 1) {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                        }
-                    }
-                } else if (activePendingOrder != null) {
-                    Text(
-                        text = "Active Order ${activePendingOrder.orderId} • Ready for Cashless Paystack Settlement",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Black,
-                        color = CyberCyan
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    if (pendingSlipItems.isNotEmpty()) {
-                        pendingSlipItems.forEachIndexed { idx, line ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(line.titleAndSpecs, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                                if (line.lineTotalText.isNotBlank()) {
-                                    Text(line.lineTotalText, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                            if (idx < pendingSlipItems.size - 1) {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 3.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-                            }
-                        }
-                    } else {
-                        Text(activePendingOrder.itemsSummary, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                    }
-                } else {
-                    Text("No items in cart.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // 6. PRIMARY CASHLESS CHECKOUT CTA BUTTON (ZERO CASH & ZERO RECEIPT UPLOAD)
-        val isDoorstepBlocked = selectedCashlessMode.isDoorstep && !podEligible
-        Button(
-            onClick = {
-                if (!isPlacingOrder && !isDoorstepBlocked) {
-                    onSubmitOrder()
-                }
-            },
-            enabled = !isPlacingOrder && !isDoorstepBlocked,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .testTag("send_orders_and_receipt_button"),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (isPlacingOrder || isDoorstepBlocked) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                } else {
-                    MaterialTheme.colorScheme.primary
-                }
-            )
-        ) {
-            if (isPlacingOrder) {
-                androidx.compose.material3.CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    color = Color.White,
-                    strokeWidth = 2.dp
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = when {
-                        selectedCashlessMode.isDoorstep -> "RESERVING PAY-ON-ARRIVAL ORDER..."
-                        selectedCashlessMode == CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT -> "GENERATING 1-TIME VIRTUAL ACCOUNT..."
-                        else -> "REDIRECTING TO PAYSTACK MERCHANT PORTAL..."
-                    },
-                    fontWeight = FontWeight.Black
-                )
-            } else {
-                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                val formattedTotal = nairaFormat.format(if (isResumingSubmittedOrder) effectivePayableTotal else (appliedBargainPrice ?: effectivePayableTotal))
-                Text(
-                    text = if (isResumingSubmittedOrder && activePendingOrder != null) {
-                        "Complete Order ${activePendingOrder.orderId} via ${selectedCashlessMode.title} ($formattedTotal)"
-                    } else {
-                        when (selectedCashlessMode) {
-                            CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT ->
-                                "Place Pay-on-Arrival Order — Doorstep 1-Time Acct ($formattedTotal)"
-                            CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK ->
-                                "Place Pay-on-Arrival Order — Doorstep QR / Link ($formattedTotal)"
-                            CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT ->
-                                "Get 1-Time Paystack Account & Pay $formattedTotal"
-                            CashlessPaymentMode.ONLINE_CARD_USSD, CashlessPaymentMode.SAVED_CARD ->
-                                "Pay Card / USSD via Paystack Portal → Escrow ($formattedTotal)"
-                            CashlessPaymentMode.WALLET ->
-                                "Pay $formattedTotal from Wallet (Escrow Locked)"
-                        }
-                    },
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(36.dp))
     }
 }
 
