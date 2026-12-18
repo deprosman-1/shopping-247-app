@@ -3172,8 +3172,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             payOnArrivalMaxNaira = adminPrefs.getFloat("store_poa_max_naira", 200000.0f).toDouble().coerceAtLeast(0.0),
             payOnArrivalEligibleZones = adminPrefs.getString(
                 "store_poa_eligible_zones",
-                "Lagos,Abuja,Rivers,Ogun,Oyo,Kano,Enugu,Pickup Station"
-            ) ?: "Lagos,Abuja,Rivers,Ogun,Oyo,Kano,Enugu,Pickup Station",
+                PayOnArrivalEligibilityConfig.DEFAULT_ELIGIBLE_ZONES_CSV
+            )?.takeUnless { it.trim().equals("Lagos,Abuja,Rivers,Ogun,Oyo,Kano,Enugu,Pickup Station", ignoreCase = true) }
+                ?: PayOnArrivalEligibilityConfig.DEFAULT_ELIGIBLE_ZONES_CSV,
             vipPackagePriceNaira = adminPrefs.getFloat("store_vip_package_price", 5000.0f).toDouble().coerceAtLeast(0.0),
             vipPackageRules = adminPrefs.getString(
                 "store_vip_package_rules",
@@ -11144,6 +11145,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun syncPayOnArrivalZonesFromDeliveryZones(zonesList: List<DeliveryZoneOption>) {
+        if (_isPoaCoverageAreaLocked.value) return
         val tokens = linkedSetOf<String>()
         zonesList.filter { it.isPayOnArrivalCovered }.forEach { z ->
             if (z.zoneName.isNotBlank()) tokens.add(z.zoneName.trim())
@@ -13286,6 +13288,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun togglePickupHoldingFeeLock(): Boolean {
         val next = !_isPickupHoldingFeeLocked.value
         setPickupHoldingFeeLocked(next)
+        return next
+    }
+
+    private val _isPoaMinAmountLocked = MutableStateFlow(
+        adminPrefs.getBoolean("lock_poa_min_amount", false)
+    )
+    val isPoaMinAmountLocked: StateFlow<Boolean> = _isPoaMinAmountLocked.asStateFlow()
+
+    fun setPoaMinAmountLocked(locked: Boolean) {
+        _isPoaMinAmountLocked.value = locked
+        adminPrefs.edit().putBoolean("lock_poa_min_amount", locked).apply()
+    }
+
+    fun togglePoaMinAmountLock(): Boolean {
+        val next = !_isPoaMinAmountLocked.value
+        setPoaMinAmountLocked(next)
+        return next
+    }
+
+    private val _isPoaMaxAmountLocked = MutableStateFlow(
+        adminPrefs.getBoolean("lock_poa_max_amount", false)
+    )
+    val isPoaMaxAmountLocked: StateFlow<Boolean> = _isPoaMaxAmountLocked.asStateFlow()
+
+    fun setPoaMaxAmountLocked(locked: Boolean) {
+        _isPoaMaxAmountLocked.value = locked
+        adminPrefs.edit().putBoolean("lock_poa_max_amount", locked).apply()
+    }
+
+    fun togglePoaMaxAmountLock(): Boolean {
+        val next = !_isPoaMaxAmountLocked.value
+        setPoaMaxAmountLocked(next)
+        return next
+    }
+
+    private val _isPoaCoverageAreaLocked = MutableStateFlow(
+        adminPrefs.getBoolean("lock_poa_coverage_area", false)
+    )
+    val isPoaCoverageAreaLocked: StateFlow<Boolean> = _isPoaCoverageAreaLocked.asStateFlow()
+
+    fun setPoaCoverageAreaLocked(locked: Boolean) {
+        _isPoaCoverageAreaLocked.value = locked
+        adminPrefs.edit().putBoolean("lock_poa_coverage_area", locked).apply()
+    }
+
+    fun togglePoaCoverageAreaLock(): Boolean {
+        val next = !_isPoaCoverageAreaLocked.value
+        setPoaCoverageAreaLocked(next)
         return next
     }
 
@@ -15435,15 +15485,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkPayOnArrivalEligibility(totalNaira: Double, zoneOrAddress: String): Pair<Boolean, String> {
         val cleanLabel = zoneOrAddress.trim()
+        val config = getPayOnArrivalEligibilityConfig()
         val matchedZone = _deliveryZones.value.firstOrNull { z ->
             cleanLabel.equals(z.zoneName, ignoreCase = true) ||
                 cleanLabel.startsWith(z.zoneName, ignoreCase = true) ||
                 cleanLabel.equals(z.id, ignoreCase = true)
         }
-        if (matchedZone != null && !matchedZone.isPayOnArrivalCovered) {
-            return false to "Delivery zone '${matchedZone.zoneName}' is outside Pay-on-Arrival coverage (Admin disabled). Use Mode A: Pay Now."
+        if (matchedZone != null) {
+            if (!matchedZone.isPayOnArrivalCovered) {
+                return false to "Delivery zone '${matchedZone.zoneName}' is outside Pay-on-Arrival coverage (Admin disabled). Use Mode A: Pay Now."
+            }
+            return config.evaluateAmountOnly(totalNaira)
         }
-        return getPayOnArrivalEligibilityConfig().evaluate(totalNaira, cleanLabel)
+        return config.evaluate(totalNaira, cleanLabel)
     }
 
     private fun generateRandom4DigitOtp(): String {
@@ -16808,10 +16862,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         zonesCsv: String,
         onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
-        val safeMin = minNaira.coerceAtLeast(0.0)
-        val safeMax = maxNaira.coerceAtLeast(safeMin)
-        val cleanCsv = zonesCsv.trim()
         val current = _storeProfile.value
+        val rawSafeMin = if (_isPoaMinAmountLocked.value) current.payOnArrivalMinNaira else minNaira.coerceAtLeast(0.0)
+        val safeMax = if (_isPoaMaxAmountLocked.value) {
+            current.payOnArrivalMaxNaira.coerceAtLeast(0.0)
+        } else {
+            maxNaira.coerceAtLeast(rawSafeMin)
+        }
+        val safeMin = rawSafeMin.coerceAtMost(safeMax)
+        val cleanCsv = if (_isPoaCoverageAreaLocked.value) current.payOnArrivalEligibleZones else zonesCsv.trim()
         val updated = current.copy(
             payOnArrivalMinNaira = safeMin,
             payOnArrivalMaxNaira = safeMax,
@@ -16820,20 +16879,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         _storeProfile.value = updated
         updateStoreProfile(updated, syncToCloud = true)
-        val tokens = cleanCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
-        if (tokens.isNotEmpty()) {
-            val syncedZones = _deliveryZones.value.map { z ->
-                val matches = tokens.any { tok ->
-                    z.zoneName.contains(tok, ignoreCase = true) ||
-                        z.statesSummary.contains(tok, ignoreCase = true) ||
-                        (z.id == "zone_pickup" && tok.contains("Pickup", ignoreCase = true))
+        if (!_isPoaCoverageAreaLocked.value) {
+            val tokens = cleanCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            if (tokens.isNotEmpty()) {
+                val syncedZones = _deliveryZones.value.map { z ->
+                    if (z.id == "zone_intl") {
+                        z.copy(isPayOnArrivalCovered = false)
+                    } else {
+                        val zoneDescriptor = "${z.zoneName} ${z.statesSummary}"
+                        val matches = tokens.any { tok ->
+                            PayOnArrivalEligibilityConfig.matchesZoneOrAddress(zoneDescriptor, tok) ||
+                                (z.id == "zone_pickup" && tok.contains("Pickup", ignoreCase = true))
+                        }
+                        z.copy(isPayOnArrivalCovered = matches)
+                    }
                 }
-                z.copy(isPayOnArrivalCovered = matches)
-            }
-            _deliveryZones.value = syncedZones
-            DeliveryZoneHelper.saveDeliveryZones(getApplication(), syncedZones)
-            syncedZones.firstOrNull { it.id == _selectedDeliveryZone.value.id }?.let {
-                _selectedDeliveryZone.value = it
+                _deliveryZones.value = syncedZones
+                DeliveryZoneHelper.saveDeliveryZones(getApplication(), syncedZones)
+                syncedZones.firstOrNull { it.id == _selectedDeliveryZone.value.id }?.let {
+                    _selectedDeliveryZone.value = it
+                }
             }
         }
         onResult(true, "Pay-on-Arrival eligibility rules saved (₦${safeMin.toInt()} – ₦${safeMax.toInt()}).")

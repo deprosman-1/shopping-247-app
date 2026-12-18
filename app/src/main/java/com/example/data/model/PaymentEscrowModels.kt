@@ -168,32 +168,129 @@ data class CheckoutPaymentOutcomeState(
 data class PayOnArrivalEligibilityConfig(
     val minNaira: Double = 2000.0,
     val maxNaira: Double = 200000.0,
-    val eligibleZones: List<String> = listOf(
-        "Lagos",
-        "Abuja",
-        "Rivers",
-        "Ogun",
-        "Oyo",
-        "Kano",
-        "Enugu",
-        "Pickup Station"
-    )
+    val eligibleZones: List<String> = DEFAULT_ELIGIBLE_ZONES
 ) {
-    fun evaluate(totalNaira: Double, zoneOrAddress: String): Pair<Boolean, String> {
+    fun evaluateAmountOnly(totalNaira: Double): Pair<Boolean, String> {
         if (totalNaira < minNaira) {
             return false to "Pay on Arrival requires a minimum order of ₦${String.format(java.util.Locale.US, "%,.0f", minNaira)}."
         }
         if (totalNaira > maxNaira) {
             return false to "Orders above ₦${String.format(java.util.Locale.US, "%,.0f", maxNaira)} require Pay Now (Online Escrow) for cashless security."
         }
+        return true to "Eligible for Cashless Pay on Arrival (₦${String.format(java.util.Locale.US, "%,.0f", minNaira)} – ₦${String.format(java.util.Locale.US, "%,.0f", maxNaira)})"
+    }
+
+    fun evaluate(totalNaira: Double, zoneOrAddress: String): Pair<Boolean, String> {
+        val amountCheck = evaluateAmountOnly(totalNaira)
+        if (!amountCheck.first) return amountCheck
+
         val cleanZone = zoneOrAddress.trim()
         if (cleanZone.isNotBlank() && eligibleZones.isNotEmpty()) {
-            val matched = eligibleZones.any { cleanZone.contains(it, ignoreCase = true) }
+            val matched = eligibleZones.any { token ->
+                matchesZoneOrAddress(cleanZone, token)
+            }
             if (!matched) {
                 return false to "Delivery zone '$cleanZone' is outside Pay-on-Arrival coverage. Use Mode A: Pay Now."
             }
         }
-        return true to "Eligible for Cashless Pay on Arrival (₦${String.format(java.util.Locale.US, "%,.0f", minNaira)} – ₦${String.format(java.util.Locale.US, "%,.0f", maxNaira)})"
+        return amountCheck
+    }
+
+    companion object {
+        const val DEFAULT_ELIGIBLE_ZONES_CSV: String =
+            "All Nigerian States, Pickup Station, Lagos, Abuja, Rivers, Port Harcourt, Ogun, Oyo, Osun, Ondo, Ekiti, Kwara, Delta, Edo, Anambra, Enugu, Abia, Imo, Akwa Ibom, Cross River, Bayelsa, Ebonyi, Kano, Kaduna, Plateau, Bauchi, Borno, Niger, Benue, Sokoto, Katsina, Kogi, Adamawa, Taraba, Nasarawa, Gombe, Jigawa, Kebbi, Yobe, Zamfara"
+
+        val DEFAULT_ELIGIBLE_ZONES: List<String> =
+            DEFAULT_ELIGIBLE_ZONES_CSV.split(",").map { it.trim() }.filter { it.isNotBlank() }
+
+        private val NIGERIA_STATE_CITY_ALIASES: Map<String, List<String>> = mapOf(
+            "lagos" to listOf("ikeja", "yaba", "surulere", "festac", "oshodi", "agege", "vi", "victoria island", "ikoyi", "lekki", "ajah", "chevron", "lagos mainland", "lagos island"),
+            "abuja" to listOf("fct", "fct abuja", "wuse", "maitama", "garki", "gwarinpa", "kubwa", "lugbe", "asokoro", "utako", "jabi", "abuja fct"),
+            "rivers" to listOf("port harcourt", "portharcourt", "porthar-court", "port-harcourt", "rukpokwu", "eliozu", "gra phase", "obio akpor", "eleme", "south-south"),
+            "oyo" to listOf("ibadan", "ogbomoso", "south-west"),
+            "ogun" to listOf("abeokuta", "sagamu", "ota", "ijebu", "south-west"),
+            "osun" to listOf("osogbo", "ife", "ilesa", "south-west"),
+            "ondo" to listOf("akure", "owo", "south-west"),
+            "ekiti" to listOf("ado ekiti", "ado-ekiti", "south-west"),
+            "kwara" to listOf("ilorin", "offa", "south-west"),
+            "delta" to listOf("warri", "asaba", "sapele", "effurun", "ughelli", "south-south"),
+            "edo" to listOf("benin", "benin city", "auchi", "ekpoma", "south-south"),
+            "anambra" to listOf("awka", "onitsha", "nnewi", "south-east"),
+            "enugu" to listOf("enugu", "nsukka", "south-east"),
+            "abia" to listOf("aba", "umuahia", "south-east"),
+            "imo" to listOf("owerri", "orlu", "south-east"),
+            "akwa ibom" to listOf("uyo", "eket", "ikot ekpene", "south-south"),
+            "cross river" to listOf("calabar", "ikom", "south-south"),
+            "bayelsa" to listOf("yenagoa", "south-south"),
+            "ebonyi" to listOf("abakaliki", "south-east"),
+            "kano" to listOf("kano", "northern region"),
+            "kaduna" to listOf("kaduna", "zaria", "kafanchan", "northern region"),
+            "plateau" to listOf("jos", "bukuru", "northern region"),
+            "bauchi" to listOf("bauchi", "northern region"),
+            "borno" to listOf("maiduguri", "northern region"),
+            "niger" to listOf("minna", "suleja", "bida", "northern region"),
+            "benue" to listOf("makurdi", "gboko", "otukpo", "northern region"),
+            "sokoto" to listOf("sokoto", "northern region"),
+            "katsina" to listOf("katsina", "funtua", "northern region"),
+            "kogi" to listOf("lokoja", "okene", "northern region"),
+            "adamawa" to listOf("yola", "mubi", "northern region"),
+            "taraba" to listOf("jalingo", "northern region"),
+            "nasarawa" to listOf("lafia", "keffi", "northern region"),
+            "gombe" to listOf("gombe", "northern region"),
+            "jigawa" to listOf("dutse", "northern region"),
+            "kebbi" to listOf("birnin kebbi", "northern region"),
+            "yobe" to listOf("damaturu", "potiskum", "northern region"),
+            "zamfara" to listOf("gusau", "northern region"),
+            "pickup station" to listOf("shoppapp pickup station", "pickup hub", "all nigerian states")
+        )
+
+        private val NATIONWIDE_TOKENS = setOf(
+            "all", "all states", "all nigerian states", "nigeria", "nationwide", "all cities", "all zones"
+        )
+
+        private fun normalizeLocationText(raw: String): String {
+            return raw.lowercase(java.util.Locale.US)
+                .replace("-", " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        private fun isDomesticNigerianLocation(normalizedTarget: String): Boolean {
+            if (normalizedTarget.contains("international") ||
+                normalizedTarget.contains("dhl") ||
+                normalizedTarget.contains("fedex")
+            ) {
+                return false
+            }
+            if (normalizedTarget.contains("pickup") || normalizedTarget.contains("nigerian states")) {
+                return true
+            }
+            return NIGERIA_STATE_CITY_ALIASES.any { (state, aliases) ->
+                normalizedTarget.contains(state) || aliases.any { normalizedTarget.contains(it) }
+            }
+        }
+
+        fun matchesZoneOrAddress(targetText: String, rawToken: String): Boolean {
+            val cleanTok = normalizeLocationText(rawToken)
+            val cleanTarget = normalizeLocationText(targetText)
+            if (cleanTok.isBlank() || cleanTarget.isBlank()) return false
+
+            if (cleanTok in NATIONWIDE_TOKENS) {
+                return isDomesticNigerianLocation(cleanTarget)
+            }
+            if (cleanTarget.contains(cleanTok)) return true
+            val compactTarget = cleanTarget.replace(" ", "")
+            val compactTok = cleanTok.replace(" ", "")
+            if (compactTok.length >= 4 && compactTarget.contains(compactTok)) return true
+
+            // Resolve city <-> state aliases in both directions (e.g., "Port Harcourt" <-> "Rivers")
+            NIGERIA_STATE_CITY_ALIASES.forEach { (state, aliases) ->
+                val tokenNamesState = cleanTok == state || aliases.any { cleanTok.contains(it) || it.replace(" ", "") == compactTok }
+                val targetNamesState = cleanTarget.contains(state) || aliases.any { cleanTarget.contains(it) || compactTarget.contains(it.replace(" ", "")) }
+                if (tokenNamesState && targetNamesState) return true
+            }
+            return false
+        }
     }
 }
 

@@ -552,7 +552,7 @@ data class StoreProfileConfig(
     val paystackPreferredChannels: String = "card,bank,bank_transfer,ussd,qr",
     val payOnArrivalMinNaira: Double = 2000.0,
     val payOnArrivalMaxNaira: Double = 200000.0,
-    val payOnArrivalEligibleZones: String = "Lagos,Abuja,Rivers,Ogun,Oyo,Kano,Enugu,Pickup Station",
+    val payOnArrivalEligibleZones: String = PayOnArrivalEligibilityConfig.DEFAULT_ELIGIBLE_ZONES_CSV,
     val vipPackagePriceNaira: Double = 10000.0,
     val vipPackageRules: String = "Curated luxury gift wrapping, fragile-care handling & priority concierge delivery for estates, hotels, and corporate venues.",
     val updatedAt: Long = 0L

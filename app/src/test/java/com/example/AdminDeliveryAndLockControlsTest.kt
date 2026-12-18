@@ -80,6 +80,17 @@ class AdminDeliveryAndLockControlsTest {
             assertTrue(viewModel.toggleDeliveryZoneFeeLock("zone_lagos_mainland"))
             assertTrue(viewModel.toggleVatPercentLock())
             assertTrue(viewModel.togglePickupHoldingFeeLock())
+            assertTrue(viewModel.togglePoaMinAmountLock())
+            assertTrue(viewModel.togglePoaMaxAmountLock())
+            assertTrue(viewModel.togglePoaCoverageAreaLock())
+
+            // Locked PoA eligibility fields ignore overwrite attempts until unlocked
+            val prevMin = viewModel.storeProfile.value.payOnArrivalMinNaira
+            viewModel.updatePayOnArrivalEligibilitySettings(minNaira = 9999.0, maxNaira = 10000.0, zonesCsv = "LockedOnly")
+            assertEquals(prevMin, viewModel.storeProfile.value.payOnArrivalMinNaira, 0.5)
+            assertFalse(viewModel.togglePoaMinAmountLock())
+            assertFalse(viewModel.togglePoaMaxAmountLock())
+            assertFalse(viewModel.togglePoaCoverageAreaLock())
 
             // 2. Edit & add Delivery Speed & Service Condition
             viewModel.updateDeliveryOption(
@@ -149,6 +160,16 @@ class AdminDeliveryAndLockControlsTest {
             assertTrue(reloaded.deliveryZoneFeeLocks.value["zone_lagos_mainland"] == true)
             assertTrue(reloaded.isVatPercentLocked.value)
             assertTrue(reloaded.isPickupHoldingFeeLocked.value)
+            assertFalse(reloaded.isPoaMinAmountLocked.value)
+            assertTrue(reloaded.togglePoaMinAmountLock())
+            assertTrue(reloaded.togglePoaMaxAmountLock())
+            assertTrue(reloaded.togglePoaCoverageAreaLock())
+
+            val reloadedAfterPoaLocks = MainViewModel(app)
+            assertTrue(reloadedAfterPoaLocks.isPoaMinAmountLocked.value)
+            assertTrue(reloadedAfterPoaLocks.isPoaMaxAmountLocked.value)
+            assertTrue(reloadedAfterPoaLocks.isPoaCoverageAreaLocked.value)
+            reloadedAfterPoaLocks.viewModelScope.cancel()
 
             val editedOpt = reloaded.deliveryOptions.value.first { it.id == "cond_doorstep" }
             assertEquals("Priority Doorstep Courier", editedOpt.title)
@@ -216,12 +237,23 @@ class AdminDeliveryAndLockControlsTest {
         composeRule.waitForIdle()
         assertTrue(viewModel.isVatPercentLocked.value)
 
-        // 4. Edit Minimum Checkout Amount for Payment on Delivery
+        // 4. Edit Minimum Checkout Amount for Payment on Delivery & test lock buttons on all 3 boxes
         scrollToTag("admin_poa_min_input")
         composeRule.onNodeWithTag("admin_poa_min_input").performTextReplacement("4500")
         composeRule.onNodeWithTag("admin_poa_save_button").performClick()
         composeRule.waitForIdle()
         assertEquals(4500.0, viewModel.storeProfile.value.payOnArrivalMinNaira, 0.5)
+
+        scrollToTag("admin_poa_min_lock_button")
+        composeRule.onNodeWithTag("admin_poa_min_lock_button").performClick()
+        scrollToTag("admin_poa_max_lock_button")
+        composeRule.onNodeWithTag("admin_poa_max_lock_button").performClick()
+        scrollToTag("admin_poa_zones_lock_button")
+        composeRule.onNodeWithTag("admin_poa_zones_lock_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(viewModel.isPoaMinAmountLocked.value)
+        assertTrue(viewModel.isPoaMaxAmountLocked.value)
+        assertTrue(viewModel.isPoaCoverageAreaLocked.value)
 
         // 5. Toggle Delivery Zone Pay on Arrival Coverage & Fee Lock
         scrollToTag("admin_zone_fee_lock_zone_lagos_mainland")
@@ -262,5 +294,30 @@ class AdminDeliveryAndLockControlsTest {
         composeRule.onNodeWithTag("admin_save_inline_station_$addedStationId").performClick()
         composeRule.waitForIdle()
         assertTrue(viewModel.pickupStations.value.any { it.id == addedStationId && it.stationName == "Shoppapp Calabar Flagship Hub" })
+    }
+
+    @Test
+    fun deliveryZoneAndEtaCalculator_statesCitiesAndCityAliasesAllowPayOnArrivalEligibility() {
+        runBlocking {
+            // Default covers all domestic zones across all Nigerian states & cities
+            assertTrue(viewModel.checkPayOnArrivalEligibility(5000.0, "South-West Express • Ogun, Oyo (Ibadan), Osun, Ondo, Ekiti, Kwara").first)
+            assertTrue(viewModel.checkPayOnArrivalEligibility(5000.0, "Northern Region Express • Kano, Kaduna, Plateau, Bauchi, Borno").first)
+            assertTrue(viewModel.checkPayOnArrivalEligibility(5000.0, "South-South & South-East Hub • Rivers, Delta, Edo, Anambra, Enugu").first)
+            assertTrue(viewModel.checkPayOnArrivalEligibility(5000.0, "Shoppapp Pickup Station Delivery • All Nigerian States & FCT Hubs").first)
+            assertFalse(viewModel.checkPayOnArrivalEligibility(5000.0, "International DHL / FedEx Air • UK, US, Canada").first)
+
+            // Setting Admin CSV with city spelling like "Abuja, Lagos, Porthar-court" & amount bounds 500..5000
+            viewModel.updatePayOnArrivalEligibilitySettings(
+                minNaira = 500.0,
+                maxNaira = 5000.0,
+                zonesCsv = "Abuja, Lagos, Porthar-court"
+            )
+            val ssZone = viewModel.deliveryZones.value.first { it.id == "zone_south_east_south" }
+            assertTrue(ssZone.isPayOnArrivalCovered)
+            assertFalse(viewModel.checkPayOnArrivalEligibility(400.0, "South-South & South-East Hub").first)
+            assertTrue(viewModel.checkPayOnArrivalEligibility(500.0, "South-South & South-East Hub").first)
+            assertTrue(viewModel.checkPayOnArrivalEligibility(5000.0, "Port Harcourt, Rivers").first)
+            assertFalse(viewModel.checkPayOnArrivalEligibility(5500.0, "Abuja FCT Express").first)
+        }
     }
 }

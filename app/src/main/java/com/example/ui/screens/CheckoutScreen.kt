@@ -675,7 +675,21 @@ fun CheckoutScreen(
                             onSelectPickupState = { viewModel.selectPickupState(it) },
                             onSelectPickupStation = { viewModel.selectPickupStation(it) },
                             onOpenChangeLocation = { showRelocationDialog = true },
-                            deliveryAmountsRevealed = deliveryAmountsRevealed
+                            deliveryAmountsRevealed = deliveryAmountsRevealed,
+                            poaEligible = run {
+                                val step1ZoneLabel = listOf(selectedDeliveryZone.zoneName, selectedDeliveryZone.statesSummary)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" • ")
+                                    .ifBlank { address }
+                                viewModel.checkPayOnArrivalEligibility(total, step1ZoneLabel).first
+                            },
+                            poaEligibilityMsg = run {
+                                val step1ZoneLabel = listOf(selectedDeliveryZone.zoneName, selectedDeliveryZone.statesSummary)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" • ")
+                                    .ifBlank { address }
+                                viewModel.checkPayOnArrivalEligibility(total, step1ZoneLabel).second
+                            }
                         )
                     }
 
@@ -1188,7 +1202,9 @@ private fun SelectDeliveryConditionStep(
     onSelectPickupState: (String) -> Unit = {},
     onSelectPickupStation: (PickupStation) -> Unit = {},
     onOpenChangeLocation: () -> Unit = {},
-    deliveryAmountsRevealed: Boolean = false
+    deliveryAmountsRevealed: Boolean = false,
+    poaEligible: Boolean = true,
+    poaEligibilityMsg: String = ""
 ) {
     var zoneDropdownExpanded by remember { mutableStateOf(false) }
     val combinedDeliveryFee = if (flatShippingConfig.isActive) {
@@ -1387,6 +1403,12 @@ private fun SelectDeliveryConditionStep(
                                             fontSize = 11.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        Text(
+                                            text = if (zone.isPayOnArrivalCovered) "Pay on Arrival: Covered ✓" else "Pay on Arrival: Pay Now Only",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (zone.isPayOnArrivalCovered) SuccessGreen else AccentGold
+                                        )
                                     }
                                 },
                                 onClick = {
@@ -1404,6 +1426,28 @@ private fun SelectDeliveryConditionStep(
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (poaEligibilityMsg.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (poaEligible) SuccessGreen.copy(alpha = 0.11f) else Color(0xFFDC2626).copy(alpha = 0.09f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (poaEligible) SuccessGreen.copy(alpha = 0.45f) else Color(0xFFDC2626).copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("step1_poa_eligibility_status")
+                    ) {
+                        Text(
+                            text = if (poaEligible) "✓ $poaEligibilityMsg" else poaEligibilityMsg,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (poaEligible) SuccessGreen else Color(0xFFDC2626),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
         }
 

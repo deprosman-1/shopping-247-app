@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -28,10 +30,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -236,11 +240,50 @@ private fun EscrowDashboardMetricTile(
 }
 
 @Composable
+private fun PoaBoxLockToggleButton(
+    isLocked: Boolean,
+    contentDesc: String,
+    onToggle: () -> Unit,
+    testTag: String
+) {
+    OutlinedButton(
+        onClick = onToggle,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.2.dp, if (isLocked) AccentGold else CyberCyan.copy(alpha = 0.7f)),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (isLocked) AccentGold.copy(alpha = 0.14f) else Color.Transparent,
+            contentColor = if (isLocked) AccentGold else CyberCyan
+        ),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Icon(
+            imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+            contentDescription = contentDesc,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = if (isLocked) "Locked" else "Lock",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
 fun PayOnArrivalEligibilitySettingsCard(
     storeProfile: StoreProfileConfig,
     viewModel: MainViewModel
 ) {
     val context = LocalContext.current
+    val isMinLocked by viewModel.isPoaMinAmountLocked.collectAsState()
+    val isMaxLocked by viewModel.isPoaMaxAmountLocked.collectAsState()
+    val isZonesLocked by viewModel.isPoaCoverageAreaLocked.collectAsState()
+    val allLocked = isMinLocked && isMaxLocked && isZonesLocked
+
     var minNairaInput by remember(storeProfile.payOnArrivalMinNaira) {
         mutableStateOf(storeProfile.payOnArrivalMinNaira.toInt().toString())
     }
@@ -254,7 +297,7 @@ fun PayOnArrivalEligibilitySettingsCard(
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.55f)),
+        border = BorderStroke(1.2.dp, if (allLocked) AccentGold else SuccessGreen.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("admin_poa_eligibility_card")
@@ -271,41 +314,126 @@ fun PayOnArrivalEligibilitySettingsCard(
                 )
             }
             Text(
-                text = "Set minimum/maximum ₦ checkout amount and delivery zone coverage for Mode B (Pay on Delivery via Paystack Virtual Acct / QR). Zero cash permitted.",
+                text = "Set minimum/maximum ₦ checkout amount and delivery zone coverage for Mode B (Pay on Delivery via Paystack Virtual Acct / QR). Lock any box to prevent accidental edits.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 OutlinedTextField(
                     value = minNairaInput,
-                    onValueChange = { minNairaInput = it.filter { c -> c.isDigit() } },
-                    label = { Text("Min Checkout for Pay on Delivery (₦)") },
+                    onValueChange = { if (!isMinLocked) minNairaInput = it.filter { c -> c.isDigit() } },
+                    readOnly = isMinLocked,
+                    label = { Text(if (isMinLocked) "Min Checkout for Pay on Delivery (₦) • Locked" else "Min Checkout for Pay on Delivery (₦)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.weight(1f).testTag("admin_poa_min_input")
                 )
+                PoaBoxLockToggleButton(
+                    isLocked = isMinLocked,
+                    contentDesc = if (isMinLocked) "Unlock minimum checkout amount" else "Lock minimum checkout amount",
+                    onToggle = {
+                        val nextLocked = viewModel.togglePoaMinAmountLock()
+                        Toast.makeText(
+                            context,
+                            if (nextLocked) "🔒 Min Checkout for Pay on Delivery Locked" else "🔓 Min Checkout for Pay on Delivery Unlocked",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    testTag = "admin_poa_min_lock_button"
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 OutlinedTextField(
                     value = maxNairaInput,
-                    onValueChange = { maxNairaInput = it.filter { c -> c.isDigit() } },
-                    label = { Text("Max Order (₦)") },
+                    onValueChange = { if (!isMaxLocked) maxNairaInput = it.filter { c -> c.isDigit() } },
+                    readOnly = isMaxLocked,
+                    label = { Text(if (isMaxLocked) "Max Order (₦) • Locked" else "Max Order (₦)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.weight(1f).testTag("admin_poa_max_input")
                 )
+                PoaBoxLockToggleButton(
+                    isLocked = isMaxLocked,
+                    contentDesc = if (isMaxLocked) "Unlock maximum order amount" else "Lock maximum order amount",
+                    onToggle = {
+                        val nextLocked = viewModel.togglePoaMaxAmountLock()
+                        Toast.makeText(
+                            context,
+                            if (nextLocked) "🔒 Max Order Amount Locked" else "🔓 Max Order Amount Unlocked",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    testTag = "admin_poa_max_lock_button"
+                )
             }
-            OutlinedTextField(
-                value = zonesCsvInput,
-                onValueChange = { zonesCsvInput = it },
-                label = { Text("Delivery Zone Pay on Arrival Coverage Area (Comma-separated)") },
-                placeholder = { Text("Lagos, Abuja, Rivers, Pickup Station") },
-                minLines = 2,
-                modifier = Modifier.fillMaxWidth().testTag("admin_poa_zones_input")
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = zonesCsvInput,
+                    onValueChange = { if (!isZonesLocked) zonesCsvInput = it },
+                    readOnly = isZonesLocked,
+                    label = {
+                        Text(
+                            if (isZonesLocked) "Delivery Zone Pay on Arrival Coverage Area • Locked"
+                            else "Delivery Zone Pay on Arrival Coverage Area (Comma-separated)"
+                        )
+                    },
+                    placeholder = { Text("All Nigerian States, Pickup Station, Lagos, Abuja, Port Harcourt, Rivers...") },
+                    minLines = 2,
+                    modifier = Modifier.weight(1f).testTag("admin_poa_zones_input")
+                )
+                PoaBoxLockToggleButton(
+                    isLocked = isZonesLocked,
+                    contentDesc = if (isZonesLocked) "Unlock Pay on Arrival coverage area" else "Lock Pay on Arrival coverage area",
+                    onToggle = {
+                        val nextLocked = viewModel.togglePoaCoverageAreaLock()
+                        Toast.makeText(
+                            context,
+                            if (nextLocked) "🔒 Pay on Arrival Coverage Area Locked" else "🔓 Pay on Arrival Coverage Area Unlocked",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    testTag = "admin_poa_zones_lock_button"
+                )
+            }
+            if (!isZonesLocked) {
+                OutlinedButton(
+                    onClick = {
+                        zonesCsvInput = com.example.data.model.PayOnArrivalEligibilityConfig.DEFAULT_ELIGIBLE_ZONES_CSV
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_poa_cover_all_nigeria_button")
+                ) {
+                    Text(
+                        text = "Fill All 36 Nigerian States, FCT Abuja, Cities & Pickup Stations",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SuccessGreen
+                    )
+                }
+            }
             Button(
+                enabled = !allLocked,
                 onClick = {
-                    val minVal = minNairaInput.toDoubleOrNull() ?: 2000.0
-                    val maxVal = maxNairaInput.toDoubleOrNull() ?: 200000.0
-                    viewModel.updatePayOnArrivalEligibilitySettings(minVal, maxVal, zonesCsvInput) { _, msg ->
+                    val minVal = if (isMinLocked) storeProfile.payOnArrivalMinNaira else (minNairaInput.toDoubleOrNull() ?: 2000.0)
+                    val maxVal = if (isMaxLocked) storeProfile.payOnArrivalMaxNaira else (maxNairaInput.toDoubleOrNull() ?: 200000.0)
+                    val csvVal = if (isZonesLocked) storeProfile.payOnArrivalEligibleZones else zonesCsvInput
+                    viewModel.updatePayOnArrivalEligibilitySettings(minVal, maxVal, csvVal) { _, msg ->
                         Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     }
                 },
@@ -316,7 +444,11 @@ fun PayOnArrivalEligibilitySettingsCard(
                     .heightIn(min = 48.dp)
                     .testTag("admin_poa_save_button")
             ) {
-                Text("Save Pay-on-Delivery Eligibility & Coverage", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                Text(
+                    text = if (allLocked) "All Eligibility Boxes Locked" else "Save Pay-on-Delivery Eligibility & Coverage",
+                    fontWeight = FontWeight.Black,
+                    fontSize = 12.sp
+                )
             }
         }
     }
