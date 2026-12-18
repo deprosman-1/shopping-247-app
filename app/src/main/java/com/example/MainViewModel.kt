@@ -2348,7 +2348,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 persistDeliveryOptions(defaults)
                 defaults
             } else {
-                defaults.map { def -> parsed.find { it.id == def.id } ?: def }
+                val mergedDefaults = defaults.map { def -> parsed.find { it.id == def.id } ?: def }
+                val defaultIds = defaults.map { it.id }.toSet()
+                val customAdded = parsed.filter { it.id !in defaultIds }
+                mergedDefaults + customAdded
             }
         } catch (_: Exception) {
             defaults
@@ -2369,9 +2372,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         adminPrefs.edit().putString("delivery_options_json", arr.toString()).apply()
     }
 
-    // Delivery Options / Conditions (4 Nigerian Delivery Conditions + Admin-Configurable VIP)
+    // Delivery Options / Conditions (4 Nigerian Delivery Conditions + Admin-Configurable VIP + Custom)
     private val _deliveryOptions = MutableStateFlow(loadPersistedDeliveryOptions())
     val deliveryOptions: StateFlow<List<DeliveryOption>> = _deliveryOptions.asStateFlow()
+
+    private fun loadBooleanMapPrefs(key: String): Map<String, Boolean> {
+        val raw = adminPrefs.getString(key, null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { k -> put(k, obj.optBoolean(k, false)) }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun persistBooleanMapPrefs(key: String, map: Map<String, Boolean>) {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        adminPrefs.edit().putString(key, obj.toString()).apply()
+    }
+
+    private val _deliveryOptionFeeLocks = MutableStateFlow(loadBooleanMapPrefs("delivery_option_fee_locks_json"))
+    val deliveryOptionFeeLocks: StateFlow<Map<String, Boolean>> = _deliveryOptionFeeLocks.asStateFlow()
+
+    fun setDeliveryOptionFeeLocked(optionId: String, locked: Boolean) {
+        val next = _deliveryOptionFeeLocks.value.toMutableMap().apply { put(optionId, locked) }
+        _deliveryOptionFeeLocks.value = next
+        persistBooleanMapPrefs("delivery_option_fee_locks_json", next)
+    }
+
+    fun toggleDeliveryOptionFeeLock(optionId: String): Boolean {
+        val nextState = !(_deliveryOptionFeeLocks.value[optionId] ?: false)
+        setDeliveryOptionFeeLocked(optionId, nextState)
+        return nextState
+    }
 
     private val _selectedDeliveryConditionId = MutableStateFlow(
         adminPrefs.getString("selected_delivery_condition_id", "cond_pickup") ?: "cond_pickup"
@@ -2382,22 +2418,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val match = _deliveryOptions.value.firstOrNull { it.id == conditionId } ?: _deliveryOptions.value.first()
         _selectedDeliveryConditionId.value = match.id
         adminPrefs.edit().putString("selected_delivery_condition_id", match.id).apply()
+        val zonePool = _deliveryZones.value
         val correspondingZone = if (match.id == "cond_pickup") {
-            DeliveryZoneHelper.zones.first()
+            zonePool.firstOrNull { it.id == "zone_pickup" } ?: DeliveryZoneHelper.zones.first()
         } else {
-            DeliveryZoneHelper.findZoneForStation(selectedPickupStation.value)
+            DeliveryZoneHelper.findZoneForStation(selectedPickupStation.value, zonePool)
         }
         selectDeliveryZone(correspondingZone)
     }
 
-    fun updateDeliveryOption(id: String, newTitle: String, newPrice: Double, newRules: String? = null) {
+    fun updateDeliveryOption(
+        id: String,
+        newTitle: String,
+        newPrice: Double,
+        newRules: String? = null,
+        newDescription: String? = null
+    ) {
         val safePrice = newPrice.coerceAtLeast(0.0)
         val cleanRules = newRules?.trim()
+        val cleanDesc = newDescription?.trim()
         val updated = _deliveryOptions.value.map { opt ->
             if (opt.id == id) {
                 opt.copy(
                     title = newTitle.trim().ifBlank { opt.title },
                     price = safePrice,
+                    description = cleanDesc ?: opt.description,
                     rules = cleanRules ?: opt.rules
                 )
             } else opt
@@ -2416,6 +2461,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ),
                 syncToCloud = true
             )
+        }
+    }
+
+    fun addDeliveryOption(
+        title: String,
+        price: Double,
+        description: String = "",
+        rules: String = ""
+    ): DeliveryOption? {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) return null
+        val created = DeliveryOption(
+            id = "cond_custom_${UUID.randomUUID().toString().take(6).lowercase()}",
+            title = cleanTitle,
+            price = price.coerceAtLeast(0.0),
+            description = description.trim(),
+            rules = rules.trim()
+        )
+        val updated = _deliveryOptions.value + created
+        _deliveryOptions.value = updated
+        persistDeliveryOptions(updated)
+        return created
+    }
+
+    fun deleteDeliveryOption(id: String) {
+        if (id == "cond_pickup") return
+        val updated = _deliveryOptions.value.filterNot { it.id == id }
+        if (updated.isNotEmpty()) {
+            _deliveryOptions.value = updated
+            persistDeliveryOptions(updated)
+            if (_selectedDeliveryConditionId.value == id) {
+                selectDeliveryCondition(updated.first().id)
+            }
         }
     }
 
@@ -2450,6 +2528,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     )
     val flatShippingFeeConfig: StateFlow<FlatShippingFeeConfig> = _flatShippingFeeConfig.asStateFlow()
+
+    private val _isFlatShippingFeeLocked = MutableStateFlow(
+        adminPrefs.getBoolean("lock_flat_shipping_fee", false)
+    )
+    val isFlatShippingFeeLocked: StateFlow<Boolean> = _isFlatShippingFeeLocked.asStateFlow()
+
+    fun setFlatShippingFeeLocked(locked: Boolean) {
+        _isFlatShippingFeeLocked.value = locked
+        adminPrefs.edit().putBoolean("lock_flat_shipping_fee", locked).apply()
+    }
+
+    fun toggleFlatShippingFeeLock(): Boolean {
+        val next = !_isFlatShippingFeeLocked.value
+        setFlatShippingFeeLocked(next)
+        return next
+    }
 
     fun updateFlatShippingFee(amount: Double, isActive: Boolean) {
         val cleanAmount = amount.coerceAtLeast(0.0)
@@ -3074,6 +3168,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ?.ifBlank { "Mastercard, Verve, Visa" } ?: "Mastercard, Verve, Visa",
             paystackPreferredChannels = adminPrefs.getString("store_paystack_preferred_channels", "card,bank,bank_transfer,ussd,qr,payattitude")
                 ?.ifBlank { "card,bank,bank_transfer,ussd,qr,payattitude" } ?: "card,bank,bank_transfer,ussd,qr,payattitude",
+            payOnArrivalMinNaira = adminPrefs.getFloat("store_poa_min_naira", 2000.0f).toDouble().coerceAtLeast(0.0),
+            payOnArrivalMaxNaira = adminPrefs.getFloat("store_poa_max_naira", 200000.0f).toDouble().coerceAtLeast(0.0),
+            payOnArrivalEligibleZones = adminPrefs.getString(
+                "store_poa_eligible_zones",
+                "Lagos,Abuja,Rivers,Ogun,Oyo,Kano,Enugu,Pickup Station"
+            ) ?: "Lagos,Abuja,Rivers,Ogun,Oyo,Kano,Enugu,Pickup Station",
             vipPackagePriceNaira = adminPrefs.getFloat("store_vip_package_price", 5000.0f).toDouble().coerceAtLeast(0.0),
             vipPackageRules = adminPrefs.getString(
                 "store_vip_package_rules",
@@ -3125,6 +3225,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putBoolean("store_paystack_card_enabled", clean.paystackCardPaymentEnabled)
             .putString("store_paystack_accepted_card_brands", clean.paystackAcceptedCardBrands)
             .putString("store_paystack_preferred_channels", clean.paystackPreferredChannels)
+            .putFloat("store_poa_min_naira", clean.payOnArrivalMinNaira.toFloat())
+            .putFloat("store_poa_max_naira", clean.payOnArrivalMaxNaira.toFloat())
+            .putString("store_poa_eligible_zones", clean.payOnArrivalEligibleZones)
             .putFloat("store_vip_package_price", clean.vipPackagePriceNaira.toFloat())
             .putString("store_vip_package_rules", clean.vipPackageRules)
             .putLong("store_profile_updated_at", clean.updatedAt)
@@ -10940,15 +11043,126 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // #6 Delivery Zone Selector
+    // #6 Delivery Zone Selector & Admin-Editable Zone Coverage
+    private val _deliveryZones = MutableStateFlow(DeliveryZoneHelper.loadDeliveryZones(application))
+    val deliveryZones: StateFlow<List<DeliveryZoneOption>> = _deliveryZones.asStateFlow()
+
+    private val _deliveryZoneFeeLocks = MutableStateFlow(loadBooleanMapPrefs("delivery_zone_fee_locks_json"))
+    val deliveryZoneFeeLocks: StateFlow<Map<String, Boolean>> = _deliveryZoneFeeLocks.asStateFlow()
+
+    fun setDeliveryZoneFeeLocked(zoneId: String, locked: Boolean) {
+        val next = _deliveryZoneFeeLocks.value.toMutableMap().apply { put(zoneId, locked) }
+        _deliveryZoneFeeLocks.value = next
+        persistBooleanMapPrefs("delivery_zone_fee_locks_json", next)
+    }
+
+    fun toggleDeliveryZoneFeeLock(zoneId: String): Boolean {
+        val nextState = !(_deliveryZoneFeeLocks.value[zoneId] ?: false)
+        setDeliveryZoneFeeLocked(zoneId, nextState)
+        return nextState
+    }
+
     private val _selectedDeliveryZone = MutableStateFlow(
-        DeliveryZoneHelper.findByName(adminPrefs.getString("selected_delivery_zone_id", "zone_lagos_mainland"))
+        DeliveryZoneHelper.findByName(
+            adminPrefs.getString("selected_delivery_zone_id", "zone_lagos_mainland"),
+            _deliveryZones.value
+        )
     )
     val selectedDeliveryZone: StateFlow<DeliveryZoneOption> = _selectedDeliveryZone.asStateFlow()
 
     fun selectDeliveryZone(zone: DeliveryZoneOption) {
-        _selectedDeliveryZone.value = zone
-        adminPrefs.edit().putString("selected_delivery_zone_id", zone.id).apply()
+        val latest = _deliveryZones.value.firstOrNull { it.id == zone.id } ?: zone
+        _selectedDeliveryZone.value = latest
+        adminPrefs.edit().putString("selected_delivery_zone_id", latest.id).apply()
+    }
+
+    fun updateDeliveryZoneConfig(
+        id: String,
+        zoneName: String,
+        statesSummary: String,
+        fee: Double,
+        etaLabel: String,
+        isPayOnArrivalCovered: Boolean
+    ) {
+        val cleanName = zoneName.trim()
+        val cleanSummary = statesSummary.trim()
+        val cleanFee = fee.coerceAtLeast(0.0)
+        val cleanEta = etaLabel.trim().ifBlank { "24–48 Hours" }
+        val updated = _deliveryZones.value.map { z ->
+            if (z.id == id) {
+                z.copy(
+                    zoneName = cleanName.ifBlank { z.zoneName },
+                    statesSummary = cleanSummary,
+                    fee = cleanFee,
+                    etaLabel = cleanEta,
+                    isPayOnArrivalCovered = isPayOnArrivalCovered
+                )
+            } else z
+        }
+        _deliveryZones.value = updated
+        DeliveryZoneHelper.saveDeliveryZones(getApplication(), updated)
+        updated.firstOrNull { it.id == _selectedDeliveryZone.value.id }?.let {
+            _selectedDeliveryZone.value = it
+        }
+        syncPayOnArrivalZonesFromDeliveryZones(updated)
+    }
+
+    fun toggleDeliveryZonePayOnArrivalCoverage(zoneId: String, isCovered: Boolean) {
+        val updated = _deliveryZones.value.map { z ->
+            if (z.id == zoneId) z.copy(isPayOnArrivalCovered = isCovered) else z
+        }
+        _deliveryZones.value = updated
+        DeliveryZoneHelper.saveDeliveryZones(getApplication(), updated)
+        updated.firstOrNull { it.id == _selectedDeliveryZone.value.id }?.let {
+            _selectedDeliveryZone.value = it
+        }
+        syncPayOnArrivalZonesFromDeliveryZones(updated)
+    }
+
+    fun addDeliveryZone(
+        zoneName: String,
+        statesSummary: String,
+        fee: Double,
+        etaLabel: String,
+        isPayOnArrivalCovered: Boolean = true
+    ): DeliveryZoneOption? {
+        val cleanName = zoneName.trim()
+        if (cleanName.isBlank()) return null
+        val created = DeliveryZoneOption(
+            id = "zone_custom_${UUID.randomUUID().toString().take(6).lowercase()}",
+            zoneName = cleanName,
+            statesSummary = statesSummary.trim(),
+            fee = fee.coerceAtLeast(0.0),
+            etaLabel = etaLabel.trim().ifBlank { "24–48 Hours" },
+            isPayOnArrivalCovered = isPayOnArrivalCovered
+        )
+        val updated = _deliveryZones.value + created
+        _deliveryZones.value = updated
+        DeliveryZoneHelper.saveDeliveryZones(getApplication(), updated)
+        syncPayOnArrivalZonesFromDeliveryZones(updated)
+        return created
+    }
+
+    private fun syncPayOnArrivalZonesFromDeliveryZones(zonesList: List<DeliveryZoneOption>) {
+        val tokens = linkedSetOf<String>()
+        zonesList.filter { it.isPayOnArrivalCovered }.forEach { z ->
+            if (z.zoneName.isNotBlank()) tokens.add(z.zoneName.trim())
+            if (z.id == "zone_pickup") tokens.add("Pickup Station")
+            z.statesSummary.split(",", "•", "&", "(", ")")
+                .map { it.trim() }
+                .filter { it.length >= 3 && !it.contains("Working Days", ignoreCase = true) && !it.contains("Paystack", ignoreCase = true) }
+                .forEach { tokens.add(it) }
+        }
+        val mergedCsv = tokens.joinToString(", ")
+        if (mergedCsv.isNotBlank()) {
+            val current = _storeProfile.value
+            val updatedProfile = current.copy(
+                payOnArrivalEligibleZones = mergedCsv,
+                updatedAt = System.currentTimeMillis()
+            )
+            _storeProfile.value = updatedProfile
+            updateStoreProfile(updatedProfile, syncToCloud = true)
+        }
     }
 
     // #9 Loyalty Points & Referral Program
@@ -13043,6 +13257,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val vatPercent: StateFlow<Double> = _vatPercent.asStateFlow()
 
+    private val _isVatPercentLocked = MutableStateFlow(
+        adminPrefs.getBoolean("lock_vat_percent", false)
+    )
+    val isVatPercentLocked: StateFlow<Boolean> = _isVatPercentLocked.asStateFlow()
+
+    fun setVatPercentLocked(locked: Boolean) {
+        _isVatPercentLocked.value = locked
+        adminPrefs.edit().putBoolean("lock_vat_percent", locked).apply()
+    }
+
+    fun toggleVatPercentLock(): Boolean {
+        val next = !_isVatPercentLocked.value
+        setVatPercentLocked(next)
+        return next
+    }
+
+    private val _isPickupHoldingFeeLocked = MutableStateFlow(
+        adminPrefs.getBoolean("lock_pickup_holding_fee", false)
+    )
+    val isPickupHoldingFeeLocked: StateFlow<Boolean> = _isPickupHoldingFeeLocked.asStateFlow()
+
+    fun setPickupHoldingFeeLocked(locked: Boolean) {
+        _isPickupHoldingFeeLocked.value = locked
+        adminPrefs.edit().putBoolean("lock_pickup_holding_fee", locked).apply()
+    }
+
+    fun togglePickupHoldingFeeLock(): Boolean {
+        val next = !_isPickupHoldingFeeLocked.value
+        setPickupHoldingFeeLocked(next)
+        return next
+    }
+
     fun updateVatPercent(percent: Double) {
         val clean = percent.coerceIn(0.0, 25.0)
         _vatPercent.value = clean
@@ -13053,6 +13299,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _pickupStations.value = DeliveryZoneHelper.loadPickupStations(getApplication())
         _pickupLateFeeNaira.value = DeliveryZoneHelper.loadLatePickupFeeNaira(getApplication())
         _orderPickupBatches.value = DeliveryZoneHelper.loadOrderPickupBatches(getApplication())
+        _deliveryZones.value = DeliveryZoneHelper.loadDeliveryZones(getApplication())
     }
 
     fun selectPickupState(stateName: String) {
@@ -13103,10 +13350,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         saveCustomerDeliveryInfo(resolvedName, resolvedPhone, cleanAddress)
         selectPickupStation(newPickupStation)
 
+        val zonePool = _deliveryZones.value
         val nextZone = if (keepPickupDeliveryZone || _selectedDeliveryZone.value.id == "zone_pickup") {
-            DeliveryZoneHelper.zones.first()
+            zonePool.firstOrNull { it.id == "zone_pickup" } ?: DeliveryZoneHelper.zones.first()
         } else {
-            DeliveryZoneHelper.findZoneForStation(newPickupStation)
+            DeliveryZoneHelper.findZoneForStation(newPickupStation, zonePool)
         }
         selectDeliveryZone(nextZone)
 
@@ -15179,14 +15427,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val p = _storeProfile.value
         val zones = p.payOnArrivalEligibleZones.split(",").map { it.trim() }.filter { it.isNotBlank() }
         return PayOnArrivalEligibilityConfig(
-            minNaira = p.payOnArrivalMinNaira.coerceAtLeast(100.0),
+            minNaira = p.payOnArrivalMinNaira.coerceAtLeast(0.0),
             maxNaira = p.payOnArrivalMaxNaira.coerceAtLeast(p.payOnArrivalMinNaira),
             eligibleZones = zones.ifEmpty { PayOnArrivalEligibilityConfig().eligibleZones }
         )
     }
 
-    fun checkPayOnArrivalEligibility(totalNaira: Double, zoneOrAddress: String): Pair<Boolean, String> =
-        getPayOnArrivalEligibilityConfig().evaluate(totalNaira, zoneOrAddress)
+    fun checkPayOnArrivalEligibility(totalNaira: Double, zoneOrAddress: String): Pair<Boolean, String> {
+        val cleanLabel = zoneOrAddress.trim()
+        val matchedZone = _deliveryZones.value.firstOrNull { z ->
+            cleanLabel.equals(z.zoneName, ignoreCase = true) ||
+                cleanLabel.startsWith(z.zoneName, ignoreCase = true) ||
+                cleanLabel.equals(z.id, ignoreCase = true)
+        }
+        if (matchedZone != null && !matchedZone.isPayOnArrivalCovered) {
+            return false to "Delivery zone '${matchedZone.zoneName}' is outside Pay-on-Arrival coverage (Admin disabled). Use Mode A: Pay Now."
+        }
+        return getPayOnArrivalEligibilityConfig().evaluate(totalNaira, cleanLabel)
+    }
 
     private fun generateRandom4DigitOtp(): String {
         val code = 1000 + java.security.SecureRandom().nextInt(9000)
@@ -16550,16 +16808,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         zonesCsv: String,
         onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
+        val safeMin = minNaira.coerceAtLeast(0.0)
+        val safeMax = maxNaira.coerceAtLeast(safeMin)
+        val cleanCsv = zonesCsv.trim()
         val current = _storeProfile.value
         val updated = current.copy(
-            payOnArrivalMinNaira = minNaira.coerceAtLeast(100.0),
-            payOnArrivalMaxNaira = maxNaira.coerceAtLeast(minNaira),
-            payOnArrivalEligibleZones = zonesCsv.trim(),
+            payOnArrivalMinNaira = safeMin,
+            payOnArrivalMaxNaira = safeMax,
+            payOnArrivalEligibleZones = cleanCsv,
             updatedAt = System.currentTimeMillis()
         )
         _storeProfile.value = updated
         updateStoreProfile(updated, syncToCloud = true)
-        onResult(true, "Pay-on-Arrival eligibility rules saved (₦${minNaira.toInt()} – ₦${maxNaira.toInt()}).")
+        val tokens = cleanCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
+        if (tokens.isNotEmpty()) {
+            val syncedZones = _deliveryZones.value.map { z ->
+                val matches = tokens.any { tok ->
+                    z.zoneName.contains(tok, ignoreCase = true) ||
+                        z.statesSummary.contains(tok, ignoreCase = true) ||
+                        (z.id == "zone_pickup" && tok.contains("Pickup", ignoreCase = true))
+                }
+                z.copy(isPayOnArrivalCovered = matches)
+            }
+            _deliveryZones.value = syncedZones
+            DeliveryZoneHelper.saveDeliveryZones(getApplication(), syncedZones)
+            syncedZones.firstOrNull { it.id == _selectedDeliveryZone.value.id }?.let {
+                _selectedDeliveryZone.value = it
+            }
+        }
+        onResult(true, "Pay-on-Arrival eligibility rules saved (₦${safeMin.toInt()} – ₦${safeMax.toInt()}).")
     }
 
     fun syncCashlessEscrowDashboardFromCloud(onResult: ((Boolean, String) -> Unit)? = null) {

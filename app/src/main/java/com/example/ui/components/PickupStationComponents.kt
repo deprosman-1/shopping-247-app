@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Policy
@@ -70,6 +72,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -500,16 +503,22 @@ fun AdminPickupStationsManagementSection(
     lateFeeNaira: Double
 ) {
     val context = LocalContext.current
+    val isHoldingFeeLocked by viewModel.isPickupHoldingFeeLocked.collectAsState()
     var feeInput by remember(lateFeeNaira) { mutableStateOf(lateFeeNaira.toInt().toString()) }
-    var editingStationId by remember { mutableStateOf<String?>(null) }
+    var showAddStationForm by remember { mutableStateOf(false) }
     var selectedState by remember { mutableStateOf("Lagos") }
     var stateExpanded by remember { mutableStateOf(false) }
+    var selectedTier by remember { mutableStateOf(DeliveryZoneHelper.areaTiers.first()) }
+    var tierExpanded by remember { mutableStateOf(false) }
     var stationNameInput by remember { mutableStateOf("") }
     var stationAddressInput by remember { mutableStateOf("") }
     var stationPhoneInput by remember { mutableStateOf("") }
+    var stationHoursInput by remember { mutableStateOf("Mon–Sat: 8:00 AM – 6:00 PM") }
+    var stationHolidayInput by remember { mutableStateOf("Open 10:00 AM – 3:00 PM on Public Holidays") }
+    var inlineEditingStationId by remember { mutableStateOf<String?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Admin Editable 3-Day Late Holding Fee
+        // Admin Editable 3-Day Late Holding Fee WITH LOCKABLE BUTTON
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = AccentGold.copy(alpha = 0.10f)),
@@ -517,12 +526,47 @@ fun AdminPickupStationsManagementSection(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "SHOPPAPP PICKUP STATION HOLDING FEE (AFTER 5 WORKING DAYS)",
-                    fontWeight = FontWeight.Black,
-                    fontSize = 12.sp,
-                    color = AccentGold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "SHOPPAPP PICKUP STATION HOLDING FEE (AFTER 5 WORKING DAYS)",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp,
+                        color = AccentGold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val nextLocked = viewModel.togglePickupHoldingFeeLock()
+                            Toast.makeText(
+                                context,
+                                if (nextLocked) "🔒 Holding Fee Locked" else "🔓 Holding Fee Unlocked",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.2.dp, if (isHoldingFeeLocked) AccentGold else CyberCyan.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (isHoldingFeeLocked) AccentGold.copy(alpha = 0.16f) else Color.Transparent,
+                            contentColor = if (isHoldingFeeLocked) AccentGold else CyberCyan
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_pickup_late_fee_lock_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isHoldingFeeLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                            contentDescription = if (isHoldingFeeLocked) "Unlock holding fee" else "Lock holding fee",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isHoldingFeeLocked) "Locked" else "Lock", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
                 Text(
                     text = "Applied automatically when customer enters the additional 3-day grace window after 5 free working days.",
                     fontSize = 11.sp,
@@ -534,8 +578,9 @@ fun AdminPickupStationsManagementSection(
                 ) {
                     OutlinedTextField(
                         value = feeInput,
-                        onValueChange = { feeInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                        label = { Text("3-Day Extended Fee (₦)") },
+                        onValueChange = { if (!isHoldingFeeLocked) feeInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        readOnly = isHoldingFeeLocked,
+                        label = { Text(if (isHoldingFeeLocked) "3-Day Extended Fee (₦) • Locked" else "3-Day Extended Fee (₦)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier
@@ -543,13 +588,14 @@ fun AdminPickupStationsManagementSection(
                             .testTag("admin_pickup_late_fee_input")
                     )
                     Button(
+                        enabled = !isHoldingFeeLocked,
                         onClick = {
                             val amt = feeInput.toDoubleOrNull() ?: PickupStationPolicy.DEFAULT_LATE_PICKUP_FEE_NAIRA
                             viewModel.updatePickupLateFeeNaira(amt)
                             Toast.makeText(context, "Extended Holding Fee updated to ₦${amt.toInt()}", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier
-                            .height(52.dp)
+                            .heightIn(min = 52.dp)
                             .testTag("admin_save_pickup_late_fee_button")
                     ) {
                         Text("Save Fee", fontWeight = FontWeight.Bold)
@@ -558,122 +604,198 @@ fun AdminPickupStationsManagementSection(
             }
         }
 
-        // Add or Edit Nigerian State Pickup Station
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
-            border = BorderStroke(1.2.dp, CyberCyan.copy(alpha = 0.55f)),
-            modifier = Modifier.fillMaxWidth()
+        // CONFIGURED NIGERIAN PICKUP STATIONS HEADER + "ADD MORE" BUTTON
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("admin_configured_pickup_stations_header"),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (editingStationId == null) "ADD PICKUP STATION (NIGERIAN STATES)" else "EDIT PICKUP STATION",
+                    text = "CONFIGURED NIGERIAN PICKUP STATIONS (${pickupStations.size})",
                     fontWeight = FontWeight.Black,
-                    fontSize = 12.sp,
-                    color = CyberCyan
+                    fontSize = 12.5.sp,
+                    color = SuccessGreen
                 )
-                ExposedDropdownMenuBox(
-                    expanded = stateExpanded,
-                    onExpandedChange = { stateExpanded = !stateExpanded }
-                ) {
-                    OutlinedTextField(
-                        value = "$selectedState (${DeliveryZoneHelper.regionForState(selectedState)})",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Select Nigerian State / Region") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = stateExpanded) },
-                        modifier = Modifier
-                            .menuAnchor()
-                            .fillMaxWidth()
-                            .testTag("admin_pickup_state_selector")
+                Text(
+                    text = "Edit any station directly or tap Add More to register new hubs.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Button(
+                onClick = { showAddStationForm = !showAddStationForm },
+                colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("admin_pickup_stations_add_more_button")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (showAddStationForm) "Close Form" else "Add More", fontWeight = FontWeight.Black, fontSize = 12.sp)
+            }
+        }
+
+        // Add Nigerian State Pickup Station Composer (Triggered by "Add More" or visible on expand)
+        if (showAddStationForm) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                border = BorderStroke(1.2.dp, CyberCyan.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_add_pickup_station_form_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "ADD MORE PICKUP STATION (NIGERIAN STATES)",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp,
+                        color = CyberCyan
                     )
-                    ExposedDropdownMenu(
+                    ExposedDropdownMenuBox(
                         expanded = stateExpanded,
-                        onDismissRequest = { stateExpanded = false }
+                        onExpandedChange = { stateExpanded = !stateExpanded }
                     ) {
-                        DeliveryZoneHelper.allNigeriaStates.forEach { st ->
-                            DropdownMenuItem(
-                                text = { Text("$st • ${DeliveryZoneHelper.regionForState(st)}") },
-                                onClick = {
-                                    selectedState = st
-                                    stateExpanded = false
-                                }
-                            )
+                        OutlinedTextField(
+                            value = "$selectedState (${DeliveryZoneHelper.regionForState(selectedState)})",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Select Nigerian State / Region") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = stateExpanded) },
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                                .fillMaxWidth()
+                                .testTag("admin_pickup_state_selector")
+                        )
+                        ExposedDropdownMenu(
+                            expanded = stateExpanded,
+                            onDismissRequest = { stateExpanded = false }
+                        ) {
+                            DeliveryZoneHelper.allNigeriaStates.forEach { st ->
+                                DropdownMenuItem(
+                                    text = { Text("$st • ${DeliveryZoneHelper.regionForState(st)}") },
+                                    onClick = {
+                                        selectedState = st
+                                        stateExpanded = false
+                                    }
+                                )
+                            }
                         }
                     }
-                }
 
-                OutlinedTextField(
-                    value = stationNameInput,
-                    onValueChange = { stationNameInput = it },
-                    label = { Text("Station Name *") },
-                    placeholder = { Text("e.g. Shoppapp Festac Express Hub") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_pickup_station_name_input")
-                )
-                OutlinedTextField(
-                    value = stationAddressInput,
-                    onValueChange = { stationAddressInput = it },
-                    label = { Text("Station Street Address *") },
-                    placeholder = { Text("e.g. 23 Road, Festac Town, Lagos") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_pickup_station_address_input")
-                )
-                OutlinedTextField(
-                    value = stationPhoneInput,
-                    onValueChange = { stationPhoneInput = it },
-                    label = { Text("Agent Phone Number") },
-                    placeholder = { Text("+234...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            if (stationNameInput.isBlank() || stationAddressInput.isBlank()) {
-                                Toast.makeText(context, "Enter station name and address", Toast.LENGTH_SHORT).show()
-                                return@Button
-                            }
-                            viewModel.addOrUpdatePickupStation(
-                                id = editingStationId,
-                                state = selectedState,
-                                stationName = stationNameInput,
-                                address = stationAddressInput,
-                                contactPhone = stationPhoneInput
-                            )
-                            Toast.makeText(
-                                context,
-                                if (editingStationId == null) "Pickup station added in $selectedState!" else "Pickup station updated!",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            editingStationId = null
-                            stationNameInput = ""
-                            stationAddressInput = ""
-                            stationPhoneInput = ""
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("admin_add_pickup_station_button")
+                    ExposedDropdownMenuBox(
+                        expanded = tierExpanded,
+                        onExpandedChange = { tierExpanded = !tierExpanded }
                     ) {
-                        Icon(if (editingStationId == null) Icons.Default.Add else Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (editingStationId == null) "Add Pickup Station" else "Update Station", fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = selectedTier,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Area Zone Tier") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = tierExpanded) },
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                                .fillMaxWidth()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = tierExpanded,
+                            onDismissRequest = { tierExpanded = false }
+                        ) {
+                            DeliveryZoneHelper.areaTiers.forEach { tier ->
+                                DropdownMenuItem(
+                                    text = { Text(tier) },
+                                    onClick = {
+                                        selectedTier = tier
+                                        tierExpanded = false
+                                    }
+                                )
+                            }
+                        }
                     }
-                    if (editingStationId != null) {
-                        OutlinedButton(
+
+                    OutlinedTextField(
+                        value = stationNameInput,
+                        onValueChange = { stationNameInput = it },
+                        label = { Text("Station Name *") },
+                        placeholder = { Text("e.g. Shoppapp Festac Express Hub") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_pickup_station_name_input")
+                    )
+                    OutlinedTextField(
+                        value = stationAddressInput,
+                        onValueChange = { stationAddressInput = it },
+                        label = { Text("Station Street Address *") },
+                        placeholder = { Text("e.g. 23 Road, Festac Town, Lagos") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_pickup_station_address_input")
+                    )
+                    OutlinedTextField(
+                        value = stationPhoneInput,
+                        onValueChange = { stationPhoneInput = it },
+                        label = { Text("Agent Phone Number") },
+                        placeholder = { Text("+234...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_pickup_station_phone_input")
+                    )
+                    OutlinedTextField(
+                        value = stationHoursInput,
+                        onValueChange = { stationHoursInput = it },
+                        label = { Text("Working Days & Hours") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = stationHolidayInput,
+                        onValueChange = { stationHolidayInput = it },
+                        label = { Text("Public Holiday Status") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
                             onClick = {
-                                editingStationId = null
+                                if (stationNameInput.isBlank() || stationAddressInput.isBlank()) {
+                                    Toast.makeText(context, "Enter station name and address", Toast.LENGTH_SHORT).show()
+                                    return@Button
+                                }
+                                viewModel.addOrUpdatePickupStation(
+                                    id = null,
+                                    state = selectedState,
+                                    stationName = stationNameInput,
+                                    address = stationAddressInput,
+                                    contactPhone = stationPhoneInput,
+                                    zoneTier = selectedTier,
+                                    workingDaysHours = stationHoursInput,
+                                    publicHolidayStatus = stationHolidayInput
+                                )
+                                Toast.makeText(context, "Pickup station added in $selectedState!", Toast.LENGTH_SHORT).show()
                                 stationNameInput = ""
                                 stationAddressInput = ""
                                 stationPhoneInput = ""
+                                showAddStationForm = false
                             },
-                            modifier = Modifier.height(48.dp)
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_add_pickup_station_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save New Station", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = { showAddStationForm = false },
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text("Cancel")
                         }
@@ -682,50 +804,208 @@ fun AdminPickupStationsManagementSection(
             }
         }
 
-        Text(
-            text = "CONFIGURED NIGERIA PICKUP STATIONS (${pickupStations.size})",
-            fontWeight = FontWeight.Black,
-            fontSize = 12.sp,
-            color = SuccessGreen
-        )
-
         pickupStations.forEach { stn ->
+            val isEditingThis = inlineEditingStationId == stn.id
+            var editName by remember(stn.id, isEditingThis) { mutableStateOf(stn.stationName) }
+            var editState by remember(stn.id, isEditingThis) { mutableStateOf(stn.state) }
+            var editStateExpanded by remember(stn.id, isEditingThis) { mutableStateOf(false) }
+            var editAddress by remember(stn.id, isEditingThis) { mutableStateOf(stn.address) }
+            var editPhone by remember(stn.id, isEditingThis) { mutableStateOf(stn.contactPhone) }
+            var editTier by remember(stn.id, isEditingThis) { mutableStateOf(stn.zoneTier) }
+            var editTierExpanded by remember(stn.id, isEditingThis) { mutableStateOf(false) }
+            var editHours by remember(stn.id, isEditingThis) { mutableStateOf(stn.workingDaysHours) }
+            var editHoliday by remember(stn.id, isEditingThis) { mutableStateOf(stn.publicHolidayStatus) }
+
             Card(
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, if (stn.isActive) SuccessGreen.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant),
+                border = BorderStroke(
+                    width = if (isEditingThis) 1.5.dp else 1.dp,
+                    color = when {
+                        isEditingThis -> CyberCyan
+                        stn.isActive -> SuccessGreen.copy(alpha = 0.5f)
+                        else -> MaterialTheme.colorScheme.outlineVariant
+                    }
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("admin_pickup_station_card_${stn.id}")
             ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("${stn.stationName} (${stn.state})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                        Text("${stn.regionName} • ${stn.address}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (stn.contactPhone.isNotBlank()) {
-                            Text("Agent: ${stn.contactPhone}", fontSize = 10.sp, color = CyberCyan)
-                        }
-                    }
-                    Switch(
-                        checked = stn.isActive,
-                        onCheckedChange = { viewModel.togglePickupStationActive(stn.id) }
-                    )
-                    IconButton(
-                        onClick = {
-                            editingStationId = stn.id
-                            selectedState = stn.state
-                            stationNameInput = stn.stationName
-                            stationAddressInput = stn.address
-                            stationPhoneInput = stn.contactPhone
-                        }
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit station", tint = CyberCyan)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("${stn.stationName} (${stn.state})", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            Text("${stn.regionName} • ${stn.zoneTier}", fontSize = 10.5.sp, color = PaystackTeal, fontWeight = FontWeight.SemiBold)
+                            Text(stn.address, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (stn.contactPhone.isNotBlank()) {
+                                Text("Agent: ${stn.contactPhone} • ${stn.workingDaysHours}", fontSize = 10.sp, color = CyberCyan)
+                            }
+                        }
+                        Switch(
+                            checked = stn.isActive,
+                            onCheckedChange = { viewModel.togglePickupStationActive(stn.id) },
+                            modifier = Modifier.testTag("admin_toggle_pickup_station_${stn.id}")
+                        )
+                        IconButton(
+                            onClick = {
+                                inlineEditingStationId = if (isEditingThis) null else stn.id
+                            },
+                            modifier = Modifier.testTag("admin_edit_pickup_station_${stn.id}")
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit station", tint = CyberCyan)
+                        }
+                        IconButton(
+                            onClick = { viewModel.deletePickupStation(stn.id) },
+                            modifier = Modifier.testTag("admin_delete_pickup_station_${stn.id}")
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete station", tint = Color(0xFFEF4444))
+                        }
                     }
-                    IconButton(onClick = { viewModel.deletePickupStation(stn.id) }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete station", tint = Color(0xFFEF4444))
+
+                    if (isEditingThis) {
+                        HorizontalDivider(color = CyberCyan.copy(alpha = 0.25f))
+                        Text(
+                            text = "EDIT STATION DETAILS",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            color = CyberCyan
+                        )
+                        ExposedDropdownMenuBox(
+                            expanded = editStateExpanded,
+                            onExpandedChange = { editStateExpanded = !editStateExpanded }
+                        ) {
+                            OutlinedTextField(
+                                value = "$editState (${DeliveryZoneHelper.regionForState(editState)})",
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Nigerian State / Region") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = editStateExpanded) },
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                                    .fillMaxWidth()
+                                    .testTag("admin_edit_station_state_${stn.id}")
+                            )
+                            ExposedDropdownMenu(
+                                expanded = editStateExpanded,
+                                onDismissRequest = { editStateExpanded = false }
+                            ) {
+                                DeliveryZoneHelper.allNigeriaStates.forEach { st ->
+                                    DropdownMenuItem(
+                                        text = { Text("$st • ${DeliveryZoneHelper.regionForState(st)}") },
+                                        onClick = {
+                                            editState = st
+                                            editStateExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        ExposedDropdownMenuBox(
+                            expanded = editTierExpanded,
+                            onExpandedChange = { editTierExpanded = !editTierExpanded }
+                        ) {
+                            OutlinedTextField(
+                                value = editTier,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Zone Tier") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = editTierExpanded) },
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                                    .fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = editTierExpanded,
+                                onDismissRequest = { editTierExpanded = false }
+                            ) {
+                                DeliveryZoneHelper.areaTiers.forEach { tier ->
+                                    DropdownMenuItem(
+                                        text = { Text(tier) },
+                                        onClick = {
+                                            editTier = tier
+                                            editTierExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = editName,
+                            onValueChange = { editName = it },
+                            label = { Text("Station Name *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_edit_station_name_${stn.id}")
+                        )
+                        OutlinedTextField(
+                            value = editAddress,
+                            onValueChange = { editAddress = it },
+                            label = { Text("Station Street Address *") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_edit_station_address_${stn.id}")
+                        )
+                        OutlinedTextField(
+                            value = editPhone,
+                            onValueChange = { editPhone = it },
+                            label = { Text("Agent Phone Number") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_edit_station_phone_${stn.id}")
+                        )
+                        OutlinedTextField(
+                            value = editHours,
+                            onValueChange = { editHours = it },
+                            label = { Text("Working Days & Hours") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_edit_station_hours_${stn.id}")
+                        )
+                        OutlinedTextField(
+                            value = editHoliday,
+                            onValueChange = { editHoliday = it },
+                            label = { Text("Public Holiday Status") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    if (editName.isBlank() || editAddress.isBlank()) {
+                                        Toast.makeText(context, "Enter station name and address", Toast.LENGTH_SHORT).show()
+                                        return@Button
+                                    }
+                                    viewModel.addOrUpdatePickupStation(
+                                        id = stn.id,
+                                        state = editState,
+                                        stationName = editName,
+                                        address = editAddress,
+                                        contactPhone = editPhone,
+                                        zoneTier = editTier,
+                                        workingDaysHours = editHours,
+                                        publicHolidayStatus = editHoliday
+                                    )
+                                    Toast.makeText(context, "Updated ${editName.trim()}!", Toast.LENGTH_SHORT).show()
+                                    inlineEditingStationId = null
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("admin_save_inline_station_${stn.id}")
+                            ) {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Save Station", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { inlineEditingStationId = null },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Cancel")
+                            }
+                        }
                     }
                 }
             }

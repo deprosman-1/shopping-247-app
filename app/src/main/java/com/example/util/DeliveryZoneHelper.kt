@@ -5,12 +5,15 @@ import com.example.data.model.DeliveryZoneOption
 import com.example.data.model.OrderPickupBatch
 import com.example.data.model.PickupStation
 import com.example.data.model.PickupStationPolicy
+import org.json.JSONArray
+import org.json.JSONObject
 
 object DeliveryZoneHelper {
     private const val PREFS_NAME = "depros_admin_settings"
     private const val KEY_PICKUP_STATIONS_JSON = "odiya_pickup_stations_json"
     private const val KEY_LATE_PICKUP_FEE_NAIRA = "odiya_late_pickup_fee_naira"
     private const val KEY_ORDER_PICKUP_BATCHES_JSON = "odiya_order_pickup_batches_json"
+    private const val KEY_DELIVERY_ZONES_JSON = "odiya_delivery_zones_json"
 
     val zones: List<DeliveryZoneOption> = listOf(
         DeliveryZoneOption(
@@ -67,7 +70,8 @@ object DeliveryZoneHelper {
             zoneName = "International DHL / FedEx Air",
             statesSummary = "UK, US, Canada, Europe & Global Dispatch",
             fee = 25000.0,
-            etaLabel = "3–5 Business Days"
+            etaLabel = "3–5 Business Days",
+            isPayOnArrivalCovered = false
         )
     )
 
@@ -347,32 +351,85 @@ object DeliveryZoneHelper {
             .apply()
     }
 
-    fun findByName(name: String?): DeliveryZoneOption {
-        if (name.isNullOrBlank()) return zones[1]
-        return zones.find {
+    fun loadDeliveryZones(context: Context): List<DeliveryZoneOption> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_DELIVERY_ZONES_JSON, null)
+            ?.trim()
+            .orEmpty()
+        if (raw.isBlank() || raw == "null" || raw == "[]") return zones
+        return try {
+            val arr = JSONArray(raw)
+            val parsed = (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val id = obj.optString("id", "").trim()
+                val zoneName = obj.optString("zoneName", "").trim()
+                if (id.isBlank() || zoneName.isBlank()) return@mapNotNull null
+                val def = zones.find { it.id == id }
+                DeliveryZoneOption(
+                    id = id,
+                    zoneName = zoneName,
+                    statesSummary = obj.optString("statesSummary", def?.statesSummary.orEmpty()).trim(),
+                    fee = obj.optDouble("fee", def?.fee ?: 0.0).takeIf { !it.isNaN() }?.coerceAtLeast(0.0) ?: (def?.fee ?: 0.0),
+                    etaLabel = obj.optString("etaLabel", def?.etaLabel.orEmpty()).trim().ifBlank { def?.etaLabel ?: "24–48 Hours" },
+                    isPayOnArrivalCovered = obj.optBoolean("isPayOnArrivalCovered", def?.isPayOnArrivalCovered ?: true)
+                )
+            }
+            if (parsed.isEmpty()) return zones
+            val byId = linkedMapOf<String, DeliveryZoneOption>()
+            zones.forEach { byId[it.id] = it }
+            parsed.forEach { byId[it.id] = it }
+            byId.values.toList()
+        } catch (_: Exception) {
+            zones
+        }
+    }
+
+    fun saveDeliveryZones(context: Context, list: List<DeliveryZoneOption>) {
+        val arr = JSONArray()
+        list.forEach { z ->
+            arr.put(JSONObject().apply {
+                put("id", z.id)
+                put("zoneName", z.zoneName)
+                put("statesSummary", z.statesSummary)
+                put("fee", z.fee)
+                put("etaLabel", z.etaLabel)
+                put("isPayOnArrivalCovered", z.isPayOnArrivalCovered)
+            })
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_DELIVERY_ZONES_JSON, arr.toString())
+            .apply()
+    }
+
+    fun findByName(name: String?, zonesList: List<DeliveryZoneOption> = zones): DeliveryZoneOption {
+        val pool = zonesList.ifEmpty { zones }
+        if (name.isNullOrBlank()) return pool.getOrElse(1) { pool.first() }
+        return pool.find {
             it.zoneName.equals(name, ignoreCase = true) ||
                 it.id.equals(name, ignoreCase = true) ||
                 it.statesSummary.contains(name, ignoreCase = true)
-        } ?: zones[1]
+        } ?: pool.getOrElse(1) { pool.first() }
     }
 
-    fun findZoneForStation(station: PickupStation): DeliveryZoneOption {
+    fun findZoneForStation(station: PickupStation, zonesList: List<DeliveryZoneOption> = zones): DeliveryZoneOption {
+        val pool = zonesList.ifEmpty { zones }
         val state = station.state.trim()
         val region = station.regionName.trim()
         return when {
             state.equals("Lagos", ignoreCase = true) && region.contains("Island", ignoreCase = true) ->
-                zones.firstOrNull { it.id == "zone_lagos_island" } ?: zones[2]
+                pool.firstOrNull { it.id == "zone_lagos_island" } ?: pool.getOrElse(2) { pool.first() }
             state.equals("Lagos", ignoreCase = true) ->
-                zones.firstOrNull { it.id == "zone_lagos_mainland" } ?: zones[1]
+                pool.firstOrNull { it.id == "zone_lagos_mainland" } ?: pool.getOrElse(1) { pool.first() }
             state.contains("Abuja", ignoreCase = true) ->
-                zones.firstOrNull { it.id == "zone_abuja" } ?: findByName(state)
+                pool.firstOrNull { it.id == "zone_abuja" } ?: findByName(state, pool)
             region.equals("South-West", ignoreCase = true) ->
-                zones.firstOrNull { it.id == "zone_southwest" } ?: findByName(state)
+                pool.firstOrNull { it.id == "zone_southwest" } ?: findByName(state, pool)
             region.equals("South-South", ignoreCase = true) || region.equals("South-East", ignoreCase = true) ->
-                zones.firstOrNull { it.id == "zone_south_east_south" } ?: findByName(state)
+                pool.firstOrNull { it.id == "zone_south_east_south" } ?: findByName(state, pool)
             region.startsWith("North", ignoreCase = true) ->
-                zones.firstOrNull { it.id == "zone_north" } ?: findByName(state)
-            else -> findByName(state)
+                pool.firstOrNull { it.id == "zone_north" } ?: findByName(state, pool)
+            else -> findByName(state, pool)
         }
     }
 }

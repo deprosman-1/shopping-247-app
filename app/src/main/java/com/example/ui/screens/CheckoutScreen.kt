@@ -237,6 +237,7 @@ fun CheckoutScreen(
     val subtotal by viewModel.cartSubtotal.collectAsState()
     
     val deliveryOptions by viewModel.deliveryOptions.collectAsState()
+    val deliveryZones by viewModel.deliveryZones.collectAsState()
     val storeProfile by viewModel.storeProfile.collectAsState()
     val partnerOrganizations by viewModel.partnerOrganizations.collectAsState()
     val activePartnerFolder = remember(cartItems, partnerOrganizations) {
@@ -622,7 +623,7 @@ fun CheckoutScreen(
                                 selectedDeliveryOption = it
                                 viewModel.selectDeliveryCondition(it.id)
                             },
-                            deliveryZones = DeliveryZoneHelper.zones,
+                            deliveryZones = deliveryZones,
                             selectedZone = selectedDeliveryZone,
                             onSelectZone = { viewModel.selectDeliveryZone(it) },
                             savedAddresses = savedAddresses,
@@ -631,7 +632,7 @@ fun CheckoutScreen(
                                 fullName = addr.recipientName
                                 phone = addr.phoneNumber
                                 address = addr.streetAddress
-                                viewModel.selectDeliveryZone(DeliveryZoneHelper.findByName(addr.stateZone))
+                                viewModel.selectDeliveryZone(DeliveryZoneHelper.findByName(addr.stateZone, deliveryZones))
                                 if (addr.pickupStationId.isNotBlank()) {
                                     pickupStations.firstOrNull { it.id == addr.pickupStationId && it.isActive }?.let {
                                         viewModel.selectPickupStation(it)
@@ -892,7 +893,7 @@ fun CheckoutScreen(
                                 fullName = addr.recipientName
                                 phone = addr.phoneNumber
                                 address = addr.streetAddress
-                                viewModel.selectDeliveryZone(DeliveryZoneHelper.findByName(addr.stateZone))
+                                viewModel.selectDeliveryZone(DeliveryZoneHelper.findByName(addr.stateZone, deliveryZones))
                                 if (addr.pickupStationId.isNotBlank()) {
                                     pickupStations.firstOrNull { it.id == addr.pickupStationId && it.isActive }?.let {
                                         viewModel.selectPickupStation(it)
@@ -2696,8 +2697,10 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
     } else 0.0
     val remainingDueAfterWallet = (grossPayableBeforeWallet - walletCreditAppliedNow).coerceAtLeast(0.0)
 
-    val zoneCheckLabel = selectedDeliveryZone?.zoneName?.takeIf { it.isNotBlank() } ?: address
-    val (podEligible, podEligibilityMsg) = remember(grossPayableBeforeWallet, zoneCheckLabel) {
+    val zoneCheckLabel = selectedDeliveryZone?.let {
+        listOf(it.zoneName, it.statesSummary).filter { s -> s.isNotBlank() }.joinToString(" • ")
+    }?.takeIf { it.isNotBlank() } ?: address
+    val (podEligible, podEligibilityMsg) = remember(grossPayableBeforeWallet, zoneCheckLabel, storeProfile, selectedDeliveryZone) {
         viewModel.checkPayOnArrivalEligibility(grossPayableBeforeWallet, zoneCheckLabel)
     }
     LaunchedEffect(podEligible, selectedCashlessMode) {

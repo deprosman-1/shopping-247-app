@@ -10270,13 +10270,66 @@ private fun AnalyticsRow(label: String, value: String) {
 }
 
 @Composable
+private fun FeeAmountLockToggleButton(
+    isLocked: Boolean,
+    onToggle: () -> Unit,
+    testTag: String
+) {
+    OutlinedButton(
+        onClick = onToggle,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.2.dp, if (isLocked) AccentGold else CyberCyan.copy(alpha = 0.7f)),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (isLocked) AccentGold.copy(alpha = 0.14f) else Color.Transparent,
+            contentColor = if (isLocked) AccentGold else CyberCyan
+        ),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Icon(
+            imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+            contentDescription = if (isLocked) "Unlock amount" else "Lock amount",
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = if (isLocked) "Locked" else "Lock",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
 private fun DeliveryOptionsTab(viewModel: MainViewModel) {
     val context = LocalContext.current
     val deliveryOptions by viewModel.deliveryOptions.collectAsState()
+    val deliveryOptionFeeLocks by viewModel.deliveryOptionFeeLocks.collectAsState()
     val flatShippingConfig by viewModel.flatShippingFeeConfig.collectAsState()
+    val isFlatFeeLocked by viewModel.isFlatShippingFeeLocked.collectAsState()
+    val deliveryZones by viewModel.deliveryZones.collectAsState()
+    val deliveryZoneFeeLocks by viewModel.deliveryZoneFeeLocks.collectAsState()
     val pickupStations by viewModel.pickupStations.collectAsState()
     val pickupLateFeeNaira by viewModel.pickupLateFeeNaira.collectAsState()
     val vatPercent by viewModel.vatPercent.collectAsState()
+    val isVatLocked by viewModel.isVatPercentLocked.collectAsState()
+    val storeProfile by viewModel.storeProfile.collectAsState()
+
+    var showAddConditionCard by remember { mutableStateOf(false) }
+    var newConditionTitle by remember { mutableStateOf("") }
+    var newConditionFee by remember { mutableStateOf("2000") }
+    var newConditionDesc by remember { mutableStateOf("") }
+    var newConditionRules by remember { mutableStateOf("") }
+
+    var showAddZoneCard by remember { mutableStateOf(false) }
+    var newZoneName by remember { mutableStateOf("") }
+    var newZoneCoverage by remember { mutableStateOf("") }
+    var newZoneFee by remember { mutableStateOf("3500") }
+    var newZoneEta by remember { mutableStateOf("24–48 Hours") }
+    var newZonePoaCovered by remember { mutableStateOf(true) }
+
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
             maximumFractionDigits = 0
@@ -10284,9 +10337,13 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .testTag("admin_delivery_options_lazy_column"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 1. FLAT SHIPPING FEE (WITH LOCKABLE BUTTON)
         item {
             var flatAmountInput by remember(flatShippingConfig.amount) {
                 mutableStateOf(flatShippingConfig.amount.toInt().toString())
@@ -10338,16 +10395,35 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
                         }
                     }
 
-                    OutlinedTextField(
-                        value = flatAmountInput,
-                        onValueChange = { flatAmountInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                        label = { Text("Flat Shipping Fee Amount (₦)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_flat_shipping_amount_input")
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = flatAmountInput,
+                            onValueChange = { if (!isFlatFeeLocked) flatAmountInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            readOnly = isFlatFeeLocked,
+                            label = { Text(if (isFlatFeeLocked) "Flat Shipping Fee (₦) • Locked" else "Flat Shipping Fee Amount (₦)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("admin_flat_shipping_amount_input")
+                        )
+                        FeeAmountLockToggleButton(
+                            isLocked = isFlatFeeLocked,
+                            onToggle = {
+                                val nextLocked = viewModel.toggleFlatShippingFeeLock()
+                                Toast.makeText(
+                                    context,
+                                    if (nextLocked) "🔒 Flat Shipping Fee Locked" else "🔓 Flat Shipping Fee Unlocked",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            testTag = "admin_flat_shipping_lock_button"
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -10378,7 +10454,7 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
 
                     Button(
                         onClick = {
-                            val amt = flatAmountInput.toDoubleOrNull() ?: 0.0
+                            val amt = if (isFlatFeeLocked) flatShippingConfig.amount else (flatAmountInput.toDoubleOrNull() ?: 0.0)
                             viewModel.updateFlatShippingFee(amt, flatActiveInput)
                             Toast.makeText(
                                 context,
@@ -10391,7 +10467,7 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("admin_flat_shipping_save_button")
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -10402,75 +10478,223 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
             }
         }
 
+        // 2. MANAGE DELIVERY SPEED AND SERVICE CONDITION (WITH LOCKABLE FEE BOX + ADD MORE)
         item {
-            Text(
-                text = "Manage Delivery Conditions & Fees",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "Edit delivery titles and fee amounts in real-time. Changes apply instantly at checkout.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_delivery_speed_conditions_header"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Delivery Speed & Service Condition",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Edit titles, descriptions, fee amounts (lockable), and service rules. Changes apply live at Checkout.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    onClick = { showAddConditionCard = !showAddConditionCard },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_add_delivery_condition_toggle")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (showAddConditionCard) "Close" else "Add More", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (showAddConditionCard) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = CyberCyan.copy(alpha = 0.08f)),
+                    border = BorderStroke(1.2.dp, CyberCyan),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_add_delivery_condition_card")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("ADD DELIVERY SPEED & SERVICE CONDITION", fontWeight = FontWeight.Black, fontSize = 12.sp, color = CyberCyan)
+                        OutlinedTextField(
+                            value = newConditionTitle,
+                            onValueChange = { newConditionTitle = it },
+                            label = { Text("Delivery Speed / Condition Title *") },
+                            placeholder = { Text("e.g. Same-Day Priority Dispatch") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_new_condition_title_input")
+                        )
+                        OutlinedTextField(
+                            value = newConditionFee,
+                            onValueChange = { newConditionFee = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("Fee Amount (₦)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth().testTag("admin_new_condition_fee_input")
+                        )
+                        OutlinedTextField(
+                            value = newConditionDesc,
+                            onValueChange = { newConditionDesc = it },
+                            label = { Text("Speed / Timing Description") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_new_condition_desc_input")
+                        )
+                        OutlinedTextField(
+                            value = newConditionRules,
+                            onValueChange = { newConditionRules = it },
+                            label = { Text("Service Condition & Rules") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_new_condition_rules_input")
+                        )
+                        Button(
+                            onClick = {
+                                val feeVal = newConditionFee.toDoubleOrNull() ?: 0.0
+                                val added = viewModel.addDeliveryOption(
+                                    title = newConditionTitle,
+                                    price = feeVal,
+                                    description = newConditionDesc,
+                                    rules = newConditionRules
+                                )
+                                if (added != null) {
+                                    Toast.makeText(context, "Added Delivery Condition: ${added.title}", Toast.LENGTH_SHORT).show()
+                                    newConditionTitle = ""
+                                    newConditionFee = "2000"
+                                    newConditionDesc = ""
+                                    newConditionRules = ""
+                                    showAddConditionCard = false
+                                } else {
+                                    Toast.makeText(context, "Enter a Delivery Condition Title", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_save_new_delivery_condition_button")
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Save New Delivery Condition", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
         }
 
         items(deliveryOptions, key = { it.id }) { option ->
-            var titleInput by remember(option.title) { mutableStateOf(option.title) }
-            var priceInput by remember(option.price) { mutableStateOf(option.price.toInt().toString()) }
-            var rulesInput by remember(option.rules, option.description) {
-                mutableStateOf(option.rules.ifBlank { option.description })
-            }
+            var titleInput by remember(option.id, option.title) { mutableStateOf(option.title) }
+            var priceInput by remember(option.id, option.price) { mutableStateOf(option.price.toInt().toString()) }
+            var descInput by remember(option.id, option.description) { mutableStateOf(option.description) }
+            var rulesInput by remember(option.id, option.rules) { mutableStateOf(option.rules) }
+            val isFeeLocked = deliveryOptionFeeLocks[option.id] ?: false
             val isVipPackage = option.id == "cond_vip"
 
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth()
+                border = if (isFeeLocked) BorderStroke(1.dp, AccentGold.copy(alpha = 0.6f)) else null,
+                modifier = Modifier.fillMaxWidth().testTag("delivery_option_card_${option.id}")
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text(
-                        text = if (isVipPackage) "Condition ID: ${option.id} • VIP SPECIAL PACKAGE" else "Condition ID: ${option.id}",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isVipPackage) AccentGold else CyberCyan
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isVipPackage) "Condition ID: ${option.id} • VIP SPECIAL PACKAGE" else "Condition ID: ${option.id}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isVipPackage) AccentGold else CyberCyan
+                        )
+                        if (option.id.startsWith("cond_custom_")) {
+                            IconButton(
+                                onClick = {
+                                    viewModel.deleteDeliveryOption(option.id)
+                                    Toast.makeText(context, "Removed ${option.title}", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.testTag("delivery_option_delete_${option.id}")
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete Condition", tint = Color(0xFFEF4444))
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = titleInput,
                         onValueChange = { titleInput = it },
-                        label = { Text("Delivery Condition Title") },
-                        modifier = Modifier.fillMaxWidth()
+                        label = { Text("Delivery Speed / Condition Title") },
+                        modifier = Modifier.fillMaxWidth().testTag("delivery_option_title_${option.id}")
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = priceInput,
+                            onValueChange = { if (!isFeeLocked) priceInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            readOnly = isFeeLocked,
+                            label = { Text(if (isFeeLocked) "Fee Amount (₦) • Locked" else "Fee Amount (₦)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f).testTag("delivery_option_price_${option.id}")
+                        )
+                        FeeAmountLockToggleButton(
+                            isLocked = isFeeLocked,
+                            onToggle = {
+                                val nextLocked = viewModel.toggleDeliveryOptionFeeLock(option.id)
+                                Toast.makeText(
+                                    context,
+                                    if (nextLocked) "🔒 ${option.title} fee amount locked" else "🔓 ${option.title} fee amount unlocked",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            testTag = "delivery_option_price_lock_${option.id}"
+                        )
+                    }
                     OutlinedTextField(
-                        value = priceInput,
-                        onValueChange = { priceInput = it },
-                        label = { Text("Fee Amount (₦)") },
+                        value = descInput,
+                        onValueChange = { descInput = it },
+                        label = { Text("Speed / Timing Description") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("delivery_option_price_${option.id}")
+                        modifier = Modifier.fillMaxWidth().testTag("delivery_option_desc_${option.id}")
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = rulesInput,
                         onValueChange = { rulesInput = it },
-                        label = { Text(if (isVipPackage) "VIP Package Rules & Special Locations" else "Delivery Rules / Description") },
+                        label = { Text(if (isVipPackage) "VIP Package Rules & Special Locations" else "Service Condition / Rules") },
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth().testTag("delivery_option_rules_${option.id}")
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = {
-                            val priceVal = priceInput.toDoubleOrNull() ?: 0.0
+                            val priceVal = if (isFeeLocked) option.price else (priceInput.toDoubleOrNull() ?: 0.0)
                             if (isVipPackage) {
                                 viewModel.updateVipPackageConfig(priceVal, rulesInput.trim())
                             }
-                            viewModel.updateDeliveryOption(option.id, titleInput, priceVal, rulesInput.trim())
-                            Toast.makeText(context, "Delivery Condition Updated Successfully!", Toast.LENGTH_SHORT).show()
+                            viewModel.updateDeliveryOption(
+                                id = option.id,
+                                newTitle = titleInput,
+                                newPrice = priceVal,
+                                newRules = rulesInput.trim(),
+                                newDescription = descInput.trim()
+                            )
+                            Toast.makeText(context, "Delivery Speed & Condition Updated!", Toast.LENGTH_SHORT).show()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.align(Alignment.End).testTag("delivery_option_save_${option.id}")
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .heightIn(min = 48.dp)
+                            .testTag("delivery_option_save_${option.id}")
                     ) {
                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -10480,37 +10704,59 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
             }
         }
 
+        // 3. INTERNATIONAL CHECKOUT VAT / TAX (%) WITH LOCKABLE BUTTON
         item {
             var vatInput by remember(vatPercent) { mutableStateOf(vatPercent.toString()) }
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
-                border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, if (isVatLocked) AccentGold else CyberCyan.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "INTERNATIONAL CHECKOUT VAT / TAX (%)",
-                        fontWeight = FontWeight.Black,
-                        fontSize = 12.sp,
-                        color = CyberCyan
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "INTERNATIONAL CHECKOUT VAT / TAX (%)",
+                            fontWeight = FontWeight.Black,
+                            fontSize = 12.sp,
+                            color = CyberCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FeeAmountLockToggleButton(
+                            isLocked = isVatLocked,
+                            onToggle = {
+                                val nextLocked = viewModel.toggleVatPercentLock()
+                                Toast.makeText(
+                                    context,
+                                    if (nextLocked) "🔒 VAT / Tax % Locked" else "🔓 VAT / Tax % Unlocked",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            testTag = "admin_vat_lock_button"
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = vatInput,
-                            onValueChange = { vatInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                            label = { Text("VAT % (0 for Tax-Exempt)") },
+                            onValueChange = { if (!isVatLocked) vatInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            readOnly = isVatLocked,
+                            label = { Text(if (isVatLocked) "VAT % • Locked" else "VAT % (0 for Tax-Exempt)") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.weight(1f).testTag("admin_vat_percent_input")
                         )
                         Button(
+                            enabled = !isVatLocked,
                             onClick = {
                                 val pct = vatInput.toDoubleOrNull() ?: 0.0
                                 viewModel.updateVatPercent(pct)
                                 Toast.makeText(context, "VAT updated to ${String.format(Locale.US, "%.1f", pct)}%", Toast.LENGTH_SHORT).show()
                             },
-                            modifier = Modifier.height(52.dp).testTag("admin_save_vat_button")
+                            modifier = Modifier.heightIn(min = 52.dp).testTag("admin_save_vat_button")
                         ) {
                             Text("Save VAT", fontWeight = FontWeight.Bold)
                         }
@@ -10519,6 +10765,279 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
             }
         }
 
+        // 4. MINIMUM CHECKOUT AMOUNT FOR PAYMENT ON DELIVERY & ELIGIBILITY RULES
+        item {
+            PayOnArrivalEligibilitySettingsCard(
+                storeProfile = storeProfile,
+                viewModel = viewModel
+            )
+        }
+
+        // 5. DELIVERY ZONE & PAY ON ARRIVAL COVERAGE EDITOR
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_delivery_zone_coverage_section"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Delivery Zone & Pay on Arrival Coverage",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Edit zone fees (lockable), ETA, coverage areas, and Pay-on-Arrival eligibility per delivery zone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                OutlinedButton(
+                    onClick = { showAddZoneCard = !showAddZoneCard },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_add_zone_toggle")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (showAddZoneCard) "Close" else "Add Zone", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (showAddZoneCard) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = SuccessGreen.copy(alpha = 0.08f)),
+                    border = BorderStroke(1.2.dp, SuccessGreen),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("ADD NEW DELIVERY ZONE & COVERAGE", fontWeight = FontWeight.Black, fontSize = 12.sp, color = SuccessGreen)
+                        OutlinedTextField(
+                            value = newZoneName,
+                            onValueChange = { newZoneName = it },
+                            label = { Text("Zone Name *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_new_zone_name_input")
+                        )
+                        OutlinedTextField(
+                            value = newZoneCoverage,
+                            onValueChange = { newZoneCoverage = it },
+                            label = { Text("Coverage Area / States") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_new_zone_coverage_input")
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = newZoneFee,
+                                onValueChange = { newZoneFee = it.filter { c -> c.isDigit() || c == '.' } },
+                                label = { Text("Zone Fee (₦)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f).testTag("admin_new_zone_fee_input")
+                            )
+                            OutlinedTextField(
+                                value = newZoneEta,
+                                onValueChange = { newZoneEta = it },
+                                label = { Text("ETA") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("admin_new_zone_eta_input")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Pay on Arrival Coverage Enabled", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            Switch(checked = newZonePoaCovered, onCheckedChange = { newZonePoaCovered = it })
+                        }
+                        Button(
+                            onClick = {
+                                val feeVal = newZoneFee.toDoubleOrNull() ?: 0.0
+                                val added = viewModel.addDeliveryZone(
+                                    zoneName = newZoneName,
+                                    statesSummary = newZoneCoverage,
+                                    fee = feeVal,
+                                    etaLabel = newZoneEta,
+                                    isPayOnArrivalCovered = newZonePoaCovered
+                                )
+                                if (added != null) {
+                                    Toast.makeText(context, "Added Zone: ${added.zoneName}", Toast.LENGTH_SHORT).show()
+                                    newZoneName = ""
+                                    newZoneCoverage = ""
+                                    newZoneFee = "3500"
+                                    newZoneEta = "24–48 Hours"
+                                    showAddZoneCard = false
+                                } else {
+                                    Toast.makeText(context, "Enter a Zone Name", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_save_new_zone_button")
+                        ) {
+                            Text("Save New Delivery Zone", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        items(deliveryZones, key = { it.id }) { zone ->
+            var zoneNameInput by remember(zone.id, zone.zoneName) { mutableStateOf(zone.zoneName) }
+            var zoneCoverageInput by remember(zone.id, zone.statesSummary) { mutableStateOf(zone.statesSummary) }
+            var zoneFeeInput by remember(zone.id, zone.fee) { mutableStateOf(zone.fee.toInt().toString()) }
+            var zoneEtaInput by remember(zone.id, zone.etaLabel) { mutableStateOf(zone.etaLabel) }
+            var zonePoaInput by remember(zone.id, zone.isPayOnArrivalCovered) { mutableStateOf(zone.isPayOnArrivalCovered) }
+            val isZoneFeeLocked = deliveryZoneFeeLocks[zone.id] ?: false
+
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                border = BorderStroke(
+                    1.dp,
+                    if (zonePoaInput) SuccessGreen.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_zone_card_${zone.id}")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Zone: ${zone.id}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CyberCyan
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (zonePoaInput) SuccessGreen.copy(alpha = 0.16f) else AccentGold.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (zonePoaInput) "PAY ON ARRIVAL COVERED" else "PAY NOW ONLY",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (zonePoaInput) SuccessGreen else AccentGold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = zoneNameInput,
+                        onValueChange = { zoneNameInput = it },
+                        label = { Text("Delivery Zone Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_zone_name_${zone.id}")
+                    )
+
+                    OutlinedTextField(
+                        value = zoneCoverageInput,
+                        onValueChange = { zoneCoverageInput = it },
+                        label = { Text("Delivery Zone Coverage Area / States") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_zone_coverage_${zone.id}")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = zoneFeeInput,
+                            onValueChange = { if (!isZoneFeeLocked) zoneFeeInput = it.filter { c -> c.isDigit() || c == '.' } },
+                            readOnly = isZoneFeeLocked,
+                            label = { Text(if (isZoneFeeLocked) "Zone Fee (₦) • Locked" else "Zone Fee (₦)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f).testTag("admin_zone_fee_${zone.id}")
+                        )
+                        FeeAmountLockToggleButton(
+                            isLocked = isZoneFeeLocked,
+                            onToggle = {
+                                val nextLocked = viewModel.toggleDeliveryZoneFeeLock(zone.id)
+                                Toast.makeText(
+                                    context,
+                                    if (nextLocked) "🔒 ${zone.zoneName} fee locked" else "🔓 ${zone.zoneName} fee unlocked",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            testTag = "admin_zone_fee_lock_${zone.id}"
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = zoneEtaInput,
+                        onValueChange = { zoneEtaInput = it },
+                        label = { Text("Delivery ETA") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_zone_eta_${zone.id}")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Pay on Arrival Coverage Enabled",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Switch(
+                            checked = zonePoaInput,
+                            onCheckedChange = { checked ->
+                                zonePoaInput = checked
+                                viewModel.toggleDeliveryZonePayOnArrivalCoverage(zone.id, checked)
+                                Toast.makeText(
+                                    context,
+                                    if (checked) "Pay on Arrival enabled for ${zone.zoneName}" else "Pay on Arrival disabled for ${zone.zoneName}",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.testTag("admin_zone_poa_switch_${zone.id}")
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            val resolvedFee = if (isZoneFeeLocked) zone.fee else (zoneFeeInput.toDoubleOrNull() ?: zone.fee)
+                            viewModel.updateDeliveryZoneConfig(
+                                id = zone.id,
+                                zoneName = zoneNameInput,
+                                statesSummary = zoneCoverageInput,
+                                fee = resolvedFee,
+                                etaLabel = zoneEtaInput,
+                                isPayOnArrivalCovered = zonePoaInput
+                            )
+                            Toast.makeText(context, "Saved Zone & Pay-on-Arrival Coverage: $zoneNameInput", Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_zone_save_${zone.id}")
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Save Zone & Coverage", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // 6. SHOPPAPP PICKUP STATION HOLDING FEE & CONFIGURED NIGERIAN PICKUP STATIONS
         item {
             AdminPickupStationsManagementSection(
                 viewModel = viewModel,

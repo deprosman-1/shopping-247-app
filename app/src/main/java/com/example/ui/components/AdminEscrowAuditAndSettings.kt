@@ -264,14 +264,14 @@ fun PayOnArrivalEligibilitySettingsCard(
                 Icon(Icons.Default.LocalShipping, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Pay-on-Arrival Cashless Eligibility Rules",
+                    text = "Minimum Checkout Amount & Pay-on-Arrival Coverage",
                     fontWeight = FontWeight.Black,
                     fontSize = 13.sp,
                     color = SuccessGreen
                 )
             }
             Text(
-                text = "Enforce allowable ₦ order band and delivery zones for Mode B (Doorstep Virtual Acct / QR). Zero cash permitted.",
+                text = "Set minimum/maximum ₦ checkout amount and delivery zone coverage for Mode B (Pay on Delivery via Paystack Virtual Acct / QR). Zero cash permitted.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -279,7 +279,7 @@ fun PayOnArrivalEligibilitySettingsCard(
                 OutlinedTextField(
                     value = minNairaInput,
                     onValueChange = { minNairaInput = it.filter { c -> c.isDigit() } },
-                    label = { Text("Min Order (₦)") },
+                    label = { Text("Min Checkout for Pay on Delivery (₦)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.weight(1f).testTag("admin_poa_min_input")
@@ -296,7 +296,7 @@ fun PayOnArrivalEligibilitySettingsCard(
             OutlinedTextField(
                 value = zonesCsvInput,
                 onValueChange = { zonesCsvInput = it },
-                label = { Text("Eligible Zones (Comma-separated)") },
+                label = { Text("Delivery Zone Pay on Arrival Coverage Area (Comma-separated)") },
                 placeholder = { Text("Lagos, Abuja, Rivers, Pickup Station") },
                 minLines = 2,
                 modifier = Modifier.fillMaxWidth().testTag("admin_poa_zones_input")
@@ -316,7 +316,7 @@ fun PayOnArrivalEligibilitySettingsCard(
                     .heightIn(min = 48.dp)
                     .testTag("admin_poa_save_button")
             ) {
-                Text("Save Pay-on-Arrival Eligibility Limits", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                Text("Save Pay-on-Delivery Eligibility & Coverage", fontWeight = FontWeight.Black, fontSize = 12.sp)
             }
         }
     }

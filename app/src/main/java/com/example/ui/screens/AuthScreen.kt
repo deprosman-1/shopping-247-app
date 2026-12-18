@@ -1103,7 +1103,8 @@ fun AuthScreen(
                 var addrRecipient by remember { mutableStateOf(currentCustomer?.fullName.orEmpty().ifBlank { savedDeliveryInfo.fullName }) }
                 var addrPhone by remember { mutableStateOf(currentCustomer?.phoneNumber.orEmpty().ifBlank { savedDeliveryInfo.phoneNumber }) }
                 var addrStreet by remember { mutableStateOf("") }
-                var addrZone by remember { mutableStateOf(DeliveryZoneHelper.zones[1].zoneName) }
+                val liveDeliveryZones by viewModel.deliveryZones.collectAsState()
+                var addrZone by remember { mutableStateOf(liveDeliveryZones.getOrElse(1) { liveDeliveryZones.first() }.zoneName) }
                 var addrPickupStation by remember(selectedPickupStation) { mutableStateOf(selectedPickupStation) }
 
                 AlertDialog(
@@ -1127,7 +1128,7 @@ fun AuthScreen(
                             )
                             Text("Delivery Zone:", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                DeliveryZoneHelper.zones.forEach { z ->
+                                liveDeliveryZones.forEach { z ->
                                     FilterChip(
                                         selected = addrZone == z.zoneName,
                                         onClick = { addrZone = z.zoneName },

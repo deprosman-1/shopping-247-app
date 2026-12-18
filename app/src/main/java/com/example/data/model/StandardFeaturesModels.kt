@@ -23,7 +23,8 @@ data class DeliveryZoneOption(
     val zoneName: String,
     val statesSummary: String,
     val fee: Double,
-    val etaLabel: String
+    val etaLabel: String,
+    val isPayOnArrivalCovered: Boolean = true
 )
 
 enum class ReturnRefundStatus(val label: String) {
