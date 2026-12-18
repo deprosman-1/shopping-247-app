@@ -10,6 +10,7 @@ import com.example.data.model.AppUpdateManifest
 import com.example.data.model.CartItem
 import com.example.data.model.CashlessEscrowState
 import com.example.data.model.CashlessPaymentMode
+import com.example.data.model.CheckoutPaymentGroup
 import com.example.data.model.CatalogBrowseMode
 import com.example.data.model.CatalogSortOption
 import com.example.data.model.CreditVerificationStatus
@@ -16018,9 +16019,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         specialLoyaltyPriorOrderIds: List<String> = emptyList(),
         useWalletBalance: Boolean = false,
         walletAppliedNaira: Double = 0.0,
+        expectedPaymentGroup: CheckoutPaymentGroup? = null,
         onResult: (Boolean, Order?, com.example.data.remote.PaystackOneTimeAccountResult?, String) -> Unit
     ) {
         viewModelScope.launch {
+            if (expectedPaymentGroup != null && !cashlessMode.isAllowedForGroup(expectedPaymentGroup)) {
+                onResult(
+                    false,
+                    null,
+                    null,
+                    "${cashlessMode.title} is restricted under ${expectedPaymentGroup.title}. Please choose an eligible payment option."
+                )
+                return@launch
+            }
             val items = reloadPersistedCartIfEmpty()
             if (items.isEmpty()) {
                 onResult(false, null, null, "Your cart is empty.")
@@ -16051,7 +16062,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val profileSnapshot = _storeProfile.value
             val ref = paystackGateway.generatePaystackReference("CSH")
-            val effectiveWalletAmt = if (useWalletBalance || cashlessMode == CashlessPaymentMode.WALLET) {
+            val isPaymentOnArrival = cashlessMode.isDoorstep || expectedPaymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL
+            val effectiveWalletAmt = if (!isPaymentOnArrival && (useWalletBalance || cashlessMode == CashlessPaymentMode.WALLET)) {
                 walletAppliedNaira.takeIf { it > 0.0 }?.coerceIn(0.0, minOf(_userWallet.value.balanceNaira, expectedTotal))
                     ?: minOf(_userWallet.value.balanceNaira, expectedTotal)
             } else 0.0
@@ -16303,9 +16315,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         deliveryAddress: String = "",
         deliveryZoneLabel: String = "",
         useWalletBalance: Boolean = false,
+        expectedPaymentGroup: CheckoutPaymentGroup? = null,
         onResult: (Boolean, Order?, com.example.data.remote.PaystackOneTimeAccountResult?, String) -> Unit
     ) {
         viewModelScope.launch {
+            if (expectedPaymentGroup != null && !cashlessMode.isAllowedForGroup(expectedPaymentGroup)) {
+                onResult(
+                    false,
+                    null,
+                    null,
+                    "${cashlessMode.title} is restricted under ${expectedPaymentGroup.title}. Please choose an eligible payment option."
+                )
+                return@launch
+            }
             val existingOrder = allOrders.value.find { it.orderId == orderId }
             if (existingOrder == null) {
                 onResult(false, null, null, "Submitted order $orderId could not be found.")
@@ -16331,7 +16353,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            val newAdditionalWallet = if (useWalletBalance || cashlessMode == CashlessPaymentMode.WALLET) {
+            val isPaymentOnArrival = cashlessMode.isDoorstep || expectedPaymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL
+            val newAdditionalWallet = if (!isPaymentOnArrival && (useWalletBalance || cashlessMode == CashlessPaymentMode.WALLET)) {
                 minOf(_userWallet.value.balanceNaira, outstandingBeforeNewWallet).coerceAtLeast(0.0)
             } else 0.0
             val remainderToCharge = (outstandingBeforeNewWallet - newAdditionalWallet).coerceAtLeast(0.0)
@@ -16623,6 +16646,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         doorstepMode: CashlessPaymentMode,
         onResult: (Boolean, com.example.data.remote.PaystackOneTimeAccountResult?, String) -> Unit
     ) {
+        if (!doorstepMode.isAllowedForGroup(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL)) {
+            onResult(false, null, "${doorstepMode.title} is restricted for Payment on Arrival. Only Doorstep One-Time Paystack Account or Doorstep QR Code / SMS Paystack Link is eligible.")
+            return
+        }
         val ord = allOrders.value.find { it.orderId == orderId }
         if (ord == null) {
             onResult(false, null, "Order $orderId not found.")

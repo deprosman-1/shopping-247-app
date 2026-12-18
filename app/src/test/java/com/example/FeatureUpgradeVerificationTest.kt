@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -1359,9 +1361,29 @@ class FeatureUpgradeVerificationTest {
         composeRule.onNodeWithTag("upload_receipt_picker_button").assertDoesNotExist()
         composeRule.onNodeWithTag("upload_receipt_pdf_button").assertDoesNotExist()
 
-        // Select Mode B Doorstep One-Time Virtual Account (Tunde Ade is in Lagos & cart qualifies)
+        // Mode B is restricted while Pay Now Online is selected
         composeRule.onNodeWithTag("checkout_mode_b_virtual_account")
             .performScrollTo()
+            .assertIsNotEnabled()
+
+        // Switch to Payment on Arrival (Tunde Ade is in Lagos & cart qualifies)
+        composeRule.onNodeWithTag("checkout_payment_group_arrival")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Pay Now Online options must now be restricted
+        composeRule.onNodeWithTag("checkout_mode_a_virtual_account")
+            .performScrollTo()
+            .assertIsNotEnabled()
+        composeRule.onNodeWithTag("checkout_mode_a_card_ussd")
+            .performScrollTo()
+            .assertIsNotEnabled()
+
+        // Select Mode B Doorstep One-Time Virtual Account
+        composeRule.onNodeWithTag("checkout_mode_b_virtual_account")
+            .performScrollTo()
+            .assertIsEnabled()
             .performClick()
         composeRule.waitForIdle()
 
@@ -1732,6 +1754,17 @@ class FeatureUpgradeVerificationTest {
             .assertIsDisplayed()
         composeRule.onNodeWithTag("checkout_mode_b_qr_link")
             .performScrollTo()
+            .assertIsNotEnabled()
+        composeRule.onNodeWithTag("checkout_payment_group_arrival")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("checkout_mode_a_card_ussd")
+            .performScrollTo()
+            .assertIsNotEnabled()
+        composeRule.onNodeWithTag("checkout_mode_b_qr_link")
+            .performScrollTo()
+            .assertIsEnabled()
             .performClick()
         composeRule.waitForIdle()
 

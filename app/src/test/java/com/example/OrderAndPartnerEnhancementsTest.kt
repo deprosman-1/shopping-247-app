@@ -917,4 +917,93 @@ class OrderAndPartnerEnhancementsTest {
         assertEquals(2, capturedItems.size)
         assertEquals(50_000.0, capturedItems.sumOf { it.lineTotal }, 0.01)
     }
+
+    @Test
+    fun checkoutPaymentGroups_strictlyIsolatePayNowOnlineAndPaymentOnArrival_viceVersa() = runBlocking {
+        // 1. Model-level eligibility & restriction checks
+        assertEquals(
+            listOf(
+                com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
+                com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK
+            ),
+            com.example.data.model.CashlessPaymentMode.eligibleModesFor(
+                com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL
+            )
+        )
+        assertEquals(
+            listOf(
+                com.example.data.model.CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT,
+                com.example.data.model.CashlessPaymentMode.ONLINE_CARD_USSD
+            ),
+            com.example.data.model.CashlessPaymentMode.eligibleModesFor(
+                com.example.data.model.CheckoutPaymentGroup.PAY_NOW_ONLINE
+            )
+        )
+        // Payment on Arrival restricts ALL online options
+        assertTrue(com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT.isAllowedForGroup(com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL))
+        assertTrue(com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK.isAllowedForGroup(com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL))
+        assertFalse(com.example.data.model.CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT.isAllowedForGroup(com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL))
+        assertFalse(com.example.data.model.CashlessPaymentMode.ONLINE_CARD_USSD.isAllowedForGroup(com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL))
+        assertFalse(com.example.data.model.CashlessPaymentMode.SAVED_CARD.isAllowedForGroup(com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL))
+        assertFalse(com.example.data.model.CashlessPaymentMode.WALLET.isAllowedForGroup(com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL))
+        // Pay Now Online restricts ALL doorstep/arrival options
+        assertTrue(com.example.data.model.CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT.isAllowedForGroup(com.example.data.model.CheckoutPaymentGroup.PAY_NOW_ONLINE))
+        assertTrue(com.example.data.model.CashlessPaymentMode.ONLINE_CARD_USSD.isAllowedForGroup(com.example.data.model.CheckoutPaymentGroup.PAY_NOW_ONLINE))
+        assertFalse(com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT.isAllowedForGroup(com.example.data.model.CheckoutPaymentGroup.PAY_NOW_ONLINE))
+        assertFalse(com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK.isAllowedForGroup(com.example.data.model.CheckoutPaymentGroup.PAY_NOW_ONLINE))
+
+        // 2. ViewModel rejects cross-group submission in both directions
+        var onlineUnderArrivalOk = true
+        var onlineUnderArrivalMsg = ""
+        viewModel.startCashlessPaystackOrder(
+            customerName = "Ada",
+            customerEmail = "ada@example.com",
+            customerPhone = "08012345678",
+            deliveryAddress = "10 Allen Ave, Ikeja, Lagos",
+            deliveryZoneLabel = "Lagos Mainland",
+            cashlessMode = com.example.data.model.CashlessPaymentMode.ONLINE_CARD_USSD,
+            deliveryConditionTitle = "Standard Doorstep",
+            deliveryFeeAmount = 2000.0,
+            expectedPaymentGroup = com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL
+        ) { ok, _, _, msg ->
+            onlineUnderArrivalOk = ok
+            onlineUnderArrivalMsg = msg
+        }
+        repeat(6) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(25)
+        }
+        assertFalse("Online Card/USSD must be blocked under Payment on Arrival", onlineUnderArrivalOk)
+        assertTrue(onlineUnderArrivalMsg.contains("restricted", ignoreCase = true))
+
+        var doorstepUnderOnlineOk = true
+        var doorstepUnderOnlineMsg = ""
+        viewModel.startCashlessPaystackOrder(
+            customerName = "Ada",
+            customerEmail = "ada@example.com",
+            customerPhone = "08012345678",
+            deliveryAddress = "10 Allen Ave, Ikeja, Lagos",
+            deliveryZoneLabel = "Lagos Mainland",
+            cashlessMode = com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK,
+            deliveryConditionTitle = "Standard Doorstep",
+            deliveryFeeAmount = 2000.0,
+            expectedPaymentGroup = com.example.data.model.CheckoutPaymentGroup.PAY_NOW_ONLINE
+        ) { ok, _, _, msg ->
+            doorstepUnderOnlineOk = ok
+            doorstepUnderOnlineMsg = msg
+        }
+        repeat(6) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(25)
+        }
+        assertFalse("Doorstep QR/Link must be blocked under Pay Now Online", doorstepUnderOnlineOk)
+        assertTrue(doorstepUnderOnlineMsg.contains("restricted", ignoreCase = true))
+
+        var generateDoorstepWithOnlineOk = true
+        viewModel.generateDoorstepPaystackPayment(
+            orderId = "ORD-NONEXIST",
+            doorstepMode = com.example.data.model.CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT
+        ) { ok, _, _ -> generateDoorstepWithOnlineOk = ok }
+        assertFalse("generateDoorstepPaystackPayment must reject online modes", generateDoorstepWithOnlineOk)
+    }
 }

@@ -3,6 +3,17 @@ package com.example.data.model
 import androidx.compose.runtime.Immutable
 import java.util.UUID
 
+enum class CheckoutPaymentGroup(val title: String, val subtitle: String) {
+    PAY_NOW_ONLINE(
+        title = "Pay Now Online",
+        subtitle = "Paystack One-Time Virtual Account or Paystack Card / Bank / USSD"
+    ),
+    PAYMENT_ON_ARRIVAL(
+        title = "Payment on Arrival (Cashless)",
+        subtitle = "Doorstep One-Time Paystack Account or Doorstep QR Code / SMS Paystack Link"
+    )
+}
+
 enum class CashlessPaymentMode(val title: String, val subtitle: String, val isDoorstep: Boolean) {
     ONLINE_ONE_TIME_ACCOUNT(
         title = "Paystack One-Time Virtual Account",
@@ -26,7 +37,7 @@ enum class CashlessPaymentMode(val title: String, val subtitle: String, val isDo
     ),
     PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT(
         title = "Doorstep / Station One-Time Virtual Account",
-        subtitle = "Inspect sealed parcel at delivery & transfer to 30-min Paystack account",
+        subtitle = "Transfer digitally on arrival (Zero Cash) before product inspection",
         isDoorstep = true
     ),
     PAY_ON_ARRIVAL_QR_LINK(
@@ -35,7 +46,24 @@ enum class CashlessPaymentMode(val title: String, val subtitle: String, val isDo
         isDoorstep = true
     );
 
+    val paymentGroup: CheckoutPaymentGroup
+        get() = if (isDoorstep) CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL else CheckoutPaymentGroup.PAY_NOW_ONLINE
+
+    fun isAllowedForGroup(group: CheckoutPaymentGroup): Boolean = when (group) {
+        CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL ->
+            this == PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT || this == PAY_ON_ARRIVAL_QR_LINK
+        CheckoutPaymentGroup.PAY_NOW_ONLINE ->
+            this == ONLINE_ONE_TIME_ACCOUNT || this == ONLINE_CARD_USSD || this == SAVED_CARD || this == WALLET
+    }
+
     companion object {
+        fun eligibleModesFor(group: CheckoutPaymentGroup): List<CashlessPaymentMode> = when (group) {
+            CheckoutPaymentGroup.PAY_NOW_ONLINE ->
+                listOf(ONLINE_ONE_TIME_ACCOUNT, ONLINE_CARD_USSD)
+            CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL ->
+                listOf(PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT, PAY_ON_ARRIVAL_QR_LINK)
+        }
+
         fun fromDbOrName(raw: String?): CashlessPaymentMode {
             val clean = raw?.trim().orEmpty()
             if (clean.isBlank()) return ONLINE_ONE_TIME_ACCOUNT
