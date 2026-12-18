@@ -68,6 +68,7 @@ import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
 import com.example.data.model.Product
 import com.example.data.model.StoreProfileConfig
+import com.example.data.model.SubstitutedOrderItem
 import com.example.data.remote.PaystackOneTimeAccountResult
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
@@ -84,7 +85,10 @@ fun OrderOneHourActionWindowCard(
     onSubstituteOrder: (substituteProduct: Product, note: String) -> Unit,
     onEditOrderDetails: (newDeliveryAddress: String, note: String) -> Unit,
     onCancelOrder: (reason: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSubstituteOrderItems: (items: List<SubstitutedOrderItem>, note: String) -> Unit = { items, note ->
+        items.firstOrNull()?.let { onSubstituteOrder(it.product, note) }
+    }
 ) {
     var remainingMs by remember(order.orderId, order.createdAt, order.status) {
         mutableLongStateOf(MainViewModel.remainingOrderModificationWindowMs(order))
@@ -100,6 +104,10 @@ fun OrderOneHourActionWindowCard(
     }
 
     val isWindowActive = remainingMs > 0L
+    val isPayOnArrival = remember(order.paymentMethod, order.cashlessPaymentMode) {
+        MainViewModel.isPayOnArrivalOrder(order)
+    }
+    val canSubstitute = isWindowActive && isPayOnArrival && !order.isCreditAlertConfirmed
     val totalSeconds = (remainingMs / 1000L).coerceAtLeast(0L)
     val mins = totalSeconds / 60L
     val secs = totalSeconds % 60L
@@ -174,14 +182,22 @@ fun OrderOneHourActionWindowCard(
             }
 
             Text(
-                text = if (isWindowActive) {
-                    "You can substitute products, change delivery details, or cancel within 1 hour of placing this order. These buttons automatically become inactive once 1 hour elapses."
-                } else {
-                    "The 1-hour substitution, edit, and cancellation window has ended (or dispatch started). These actions are now automatically inactivated."
+                text = when {
+                    !isWindowActive ->
+                        "The 1-hour substitution, edit, and cancellation window has ended (or dispatch started). These actions are now automatically inactivated."
+                    isPayOnArrival && !order.isCreditAlertConfirmed ->
+                        "Pay-on-Arrival (Doorstep / Pickup Station) 1-hour window: substitute products, change delivery details, or cancel. Any update overrides your initial order receipt notification."
+                    else ->
+                        "Instant Online Payment order: item substitution is only available for Pay-on-Arrival orders. You can still change delivery details or cancel within 1 hour — updates override your initial order receipt notification."
                 },
                 fontSize = 10.5.sp,
                 lineHeight = 14.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = if (isWindowActive && !(isPayOnArrival && !order.isCreditAlertConfirmed)) {
+                    Modifier.testTag("order_substitution_poa_only_note_${order.orderId}")
+                } else {
+                    Modifier
+                }
             )
 
             Row(
@@ -190,7 +206,7 @@ fun OrderOneHourActionWindowCard(
             ) {
                 OutlinedButton(
                     onClick = { showSubstituteDialog = true },
-                    enabled = isWindowActive,
+                    enabled = canSubstitute,
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier
@@ -198,7 +214,7 @@ fun OrderOneHourActionWindowCard(
                         .heightIn(min = 48.dp)
                         .testTag("order_substitute_button_${order.orderId}")
                 ) {
-                    Icon(Icons.Default.SwapHoriz, contentDescription = "Substitute Product", modifier = Modifier.size(15.dp))
+                    Icon(Icons.Default.SwapHoriz, contentDescription = "Substitute Product (Pay on Arrival Only)", modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Substitute", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
@@ -252,108 +268,13 @@ fun OrderOneHourActionWindowCard(
     }
 
     if (showSubstituteDialog) {
-        var searchQuery by remember { mutableStateOf("") }
-        var selectedProduct by remember { mutableStateOf<Product?>(null) }
-        var note by remember { mutableStateOf("") }
-        val nairaFmt = remember {
-            NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
-        }
-        val filteredCatalog = remember(catalogProducts, searchQuery) {
-            val q = searchQuery.trim()
-            val active = catalogProducts.filter { it.stockQuantity > 0 && !it.isCatalogLocked }
-            if (q.isBlank()) active.take(40)
-            else active.filter {
-                it.title.contains(q, ignoreCase = true) ||
-                    it.category.contains(q, ignoreCase = true) ||
-                    it.brand.contains(q, ignoreCase = true)
-            }.take(40)
-        }
-
-        AlertDialog(
-            onDismissRequest = { showSubstituteDialog = false },
-            title = {
-                Text("Substitute Order Product (1-Hr Window)", fontWeight = FontWeight.Black, fontSize = 16.sp)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Pick a replacement item for ${order.orderId} (${countdownFormatted} remaining):",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        label = { Text("Search replacement product") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 220.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(filteredCatalog, key = { it.id }) { prod ->
-                            val isChosen = selectedProduct?.id == prod.id
-                            Card(
-                                shape = RoundedCornerShape(10.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isChosen) CyberCyan.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                ),
-                                border = BorderStroke(
-                                    width = if (isChosen) 1.5.dp else 1.dp,
-                                    color = if (isChosen) CyberCyan else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedProduct = prod }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(prod.title, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${prod.category} • ${prod.brand}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Text(nairaFmt.format(prod.basePrice), fontWeight = FontWeight.Black, fontSize = 12.sp, color = SuccessGreen)
-                                }
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = note,
-                        onValueChange = { note = it },
-                        label = { Text("Size / Color / Note (Optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = selectedProduct != null && MainViewModel.canModifyOrCancelOrderWithinOneHour(order),
-                    onClick = {
-                        selectedProduct?.let { prod ->
-                            onSubstituteOrder(prod, note)
-                            showSubstituteDialog = false
-                        }
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("Confirm Substitution", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showSubstituteDialog = false },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("Close")
-                }
+        StorefrontSubstitutionDialog(
+            order = order,
+            catalogProducts = catalogProducts,
+            countdownFormatted = countdownFormatted,
+            onDismiss = { showSubstituteDialog = false },
+            onConfirmSubstitution = { items, note ->
+                onSubstituteOrderItems(items, note)
             }
         )
     }

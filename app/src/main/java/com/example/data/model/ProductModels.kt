@@ -486,6 +486,22 @@ data class Order(
     val partnerSplits: List<PartnerOrderSplit> = emptyList()
 )
 
+@Immutable
+data class SubstitutedOrderItem(
+    val product: Product,
+    val quantity: Int = 1,
+    val selectedBrand: String = product.brand,
+    val selectedSize: String = product.availableSizes.firstOrNull() ?: "Standard",
+    val selectedColor: String = product.availableColors.firstOrNull()?.name ?: "Default",
+    val unitPrice: Double = product.calculatePrice(
+        selectedBrand = selectedBrand,
+        selectedSize = selectedSize,
+        selectedColor = selectedColor
+    )
+) {
+    val lineTotal: Double get() = (unitPrice.coerceAtLeast(0.0) * quantity.coerceAtLeast(1))
+}
+
 data class SupabaseConfig(
     val url: String = "",
     val anonKey: String = "",

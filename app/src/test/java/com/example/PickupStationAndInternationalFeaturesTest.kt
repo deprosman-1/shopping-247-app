@@ -481,4 +481,167 @@ class PickupStationAndInternationalFeaturesTest {
         assertEquals("55 Okpara Avenue, Enugu", capturedAddress)
         assertEquals("stn_enugu_ind", capturedStation?.id)
     }
+
+    @Test
+    fun comprehensiveOrderSubmissionNotification_includesAllOrderBatchConditionAndPaymentDetails() {
+        ShopNotificationHelper.clearCustomerNotifications(app)
+        val firstProduct = runBlocking { withTimeout(3000) { viewModel.allProducts.first { it.isNotEmpty() } } }.first()
+        viewModel.addToCart(firstProduct)
+        // Enable nationwide PoA coverage so Doorstep Pay-on-Arrival submission succeeds regardless of default limits
+        viewModel.updatePayOnArrivalEligibilitySettings(
+            minNaira = 0.0,
+            maxNaira = 50_000_000.0,
+            zonesCsv = "Abuja,Lagos,Port Harcourt,Rivers,Enugu,Kano"
+        )
+        pumpLooper()
+
+        var submittedOrder: Order? = null
+        var ok = false
+        viewModel.startCashlessPaystackOrder(
+            cashlessMode = com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
+            customerName = "Adaeze Nwosu",
+            customerEmail = "adaeze@example.com",
+            customerPhone = "08035554433",
+            deliveryAddress = "14 Admiralty Way, Lekki Phase 1, Lagos",
+            deliveryZoneLabel = "Lagos",
+            deliveryConditionTitle = "Express Same-Day Doorstep (Lagos Zone, 6–12 hrs)",
+            deliveryFeeAmount = 3500.0,
+            useWalletBalance = false
+        ) { success, order, _, _ ->
+            ok = success
+            submittedOrder = order
+        }
+        pumpLooper()
+
+        assertTrue("Expected Doorstep PoA order submission to succeed", ok)
+        val oid = submittedOrder?.orderId.orEmpty()
+        assertTrue(oid.isNotBlank())
+
+        val notice = ShopNotificationHelper.customerNotifications.value.firstOrNull {
+            it.title == "Order Submitted: $oid"
+        }
+        assertTrue("Comprehensive order submission notification must be recorded", notice != null)
+        val body = notice!!.body
+        assertTrue(body.contains("Adaeze Nwosu"))
+        assertTrue(body.contains("08035554433"))
+        assertTrue(body.contains(firstProduct.title))
+        assertTrue(body.contains("14 Admiralty Way, Lekki Phase 1, Lagos"))
+        assertTrue(body.contains("Express Same-Day Doorstep (Lagos Zone, 6–12 hrs)"))
+        assertTrue(body.contains("Batch A (1 of 1)"))
+        assertTrue(body.contains("Date of Arrival:"))
+        assertTrue(body.contains("Countdown Pickup Timeline:"))
+        assertTrue(body.contains("Generate Doorstep 1-Time Account"))
+
+        // Also verify Doorstep QR / SMS Link payment process formatting
+        val (qrTitle, qrBody) = ShopNotificationHelper.buildComprehensiveOrderSubmissionMessage(
+            orderId = "ORD-QR-77",
+            customerName = "Tunde Bakare",
+            customerPhone = "08021113344",
+            itemsSummary = "1x Leather Bag",
+            amountText = "₦25,000",
+            deliveryAddress = "9 Wuse II, Abuja [Delivery: Standard Doorstep (Abuja, 1–2 days) (₦2,000)]",
+            deliveryCondition = "",
+            isPickupStation = false,
+            paymentProcessLabel = ShopNotificationHelper.formatPaymentProcessLabel("PAY_ON_ARRIVAL_QR_LINK")
+        )
+        assertTrue(qrTitle.contains("ORD-QR-77"))
+        assertTrue(qrBody.contains("Doorstep QR / SMS Link"))
+        assertTrue(qrBody.contains("Standard Doorstep (Abuja, 1–2 days) (₦2,000)"))
+        assertTrue(qrBody.contains("9 Wuse II, Abuja"))
+    }
+
+    @Test
+    fun pickupStationArrivalAndCountdownNotifications_includeChosenDeliveryConditionBatchAndTimeline() {
+        ShopNotificationHelper.clearCustomerNotifications(app)
+        val oid = "ORD-PU-FULL-99"
+        val dao = DeprosDatabase.getDatabase(app).dao()
+        val fullAddress = "10 Okpara Avenue, Enugu [Delivery: Pickup Station Standard (Enugu, 2–3 working days) (₦1,500)]"
+        runBlocking {
+            dao.insertOrder(
+                OrderEntity(
+                    orderId = oid,
+                    customerId = "cust-99",
+                    customerName = "Kemi Adeyemi",
+                    customerEmail = "kemi@example.com",
+                    customerPhone = "08067778899",
+                    deliveryAddress = fullAddress,
+                    itemsSummary = "2x Ankara Dress, 1x Heels",
+                    totalAmount = 75000.0,
+                    profit = 12000.0,
+                    paymentMethod = PaymentMethod.PAYSTACK.name,
+                    paymentAccount = "One-Time Bank Transfer",
+                    paymentReference = "PSK-PU-99",
+                    senderName = "Kemi Adeyemi",
+                    status = OrderStatus.CONFIRMED.name,
+                    createdAt = System.currentTimeMillis(),
+                    verificationNote = "Pickup Station Order"
+                )
+            )
+        }
+        pumpLooper()
+
+        val parentOrder = Order(
+            orderId = oid,
+            customerId = "cust-99",
+            customerName = "Kemi Adeyemi",
+            customerEmail = "kemi@example.com",
+            customerPhone = "08067778899",
+            deliveryAddress = fullAddress,
+            itemsSummary = "2x Ankara Dress, 1x Heels",
+            totalAmount = 75000.0,
+            paymentMethod = PaymentMethod.PAYSTACK,
+            paymentAccount = "One-Time Bank Transfer",
+            paymentReference = "PSK-PU-99",
+            senderName = "Kemi Adeyemi"
+        )
+        val stn = DeliveryZoneHelper.defaultPickupStations.first { it.id == "stn_enugu_ind" }
+        val b1 = viewModel.createOrSplitOrderPickupBatch(parentOrder, 1, "2x Ankara Dress", 50000.0, stn)
+        viewModel.createOrSplitOrderPickupBatch(parentOrder, 2, "1x Heels", 25000.0, stn)
+
+        val arrivedMs = System.currentTimeMillis() - (2L * 24L * 60L * 60L * 1000L)
+        viewModel.advancePickupBatchMilestone(b1.batchOrderId, PickupMilestoneStage.ARRIVED_PICKUP_STATION, nowMillis = arrivedMs) { _, _ -> }
+        pumpLooper()
+
+        val arrivedNotice = ShopNotificationHelper.customerNotifications.value.firstOrNull {
+            it.title.contains("Arrived at Pickup Station: ${b1.batchOrderId}") && it.title.contains("Batch A (1 of 2)")
+        }
+        assertTrue("Arrival notification with Batch A (1 of 2) must be recorded", arrivedNotice != null)
+        val arrivedBody = arrivedNotice!!.body
+        assertTrue(arrivedBody.contains("Kemi Adeyemi"))
+        assertTrue(arrivedBody.contains("08067778899"))
+        assertTrue(arrivedBody.contains("2x Ankara Dress"))
+        assertTrue(arrivedBody.contains(stn.stationName))
+        assertTrue(arrivedBody.contains(stn.address))
+        assertTrue(arrivedBody.contains("Pickup Station Standard (Enugu, 2–3 working days) (₦1,500)"))
+        assertTrue(arrivedBody.contains("Batch A (1 of 2)"))
+        assertTrue(arrivedBody.contains("Date of Arrival:"))
+        assertTrue(arrivedBody.contains("WAT"))
+        assertTrue(arrivedBody.contains("Countdown Pickup Timeline:"))
+        assertTrue(arrivedBody.contains("5 working days free pickup"))
+        assertTrue(arrivedBody.contains("Payment Process:"))
+        assertTrue(arrivedBody.contains("One-Time Bank Transfer"))
+
+        // Verify READY_FOR_PICKUP also carries all details
+        viewModel.advancePickupBatchMilestone(b1.batchOrderId, PickupMilestoneStage.READY_FOR_PICKUP, nowMillis = arrivedMs) { _, _ -> }
+        pumpLooper()
+        val readyNotice = ShopNotificationHelper.customerNotifications.value.firstOrNull {
+            it.title.contains("Ready for Pickup: ${b1.batchOrderId}") && it.title.contains("Batch A (1 of 2)")
+        }
+        assertTrue("Ready for pickup notification must include Batch A (1 of 2)", readyNotice != null)
+        assertTrue(readyNotice!!.body.contains("Pickup Station Standard (Enugu, 2–3 working days) (₦1,500)"))
+
+        // Verify PickupStationCountdownProcessor includes batch label, arrival date, station address, and delivery condition
+        val reminderNow = arrivedMs + (4L * 24L * 60L * 60L * 1000L)
+        runBlocking {
+            PickupStationCountdownProcessor.evaluateAndNotifyAll(app, nowMillis = reminderNow)
+        }
+        val reminder = ShopNotificationHelper.customerNotifications.value.firstOrNull {
+            it.dedupKey.startsWith("pickup_cd_${b1.batchOrderId}_")
+        }
+        assertTrue("Countdown reminder must be recorded", reminder != null)
+        assertTrue(reminder!!.title.contains("Batch A (1 of 2)"))
+        assertTrue(reminder.body.contains("Pickup Station Standard (Enugu, 2–3 working days) (₦1,500)"))
+        assertTrue(reminder.body.contains(stn.address))
+        assertTrue(reminder.body.contains("Date of Arrival:"))
+    }
 }

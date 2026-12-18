@@ -552,7 +552,17 @@ class PartnerMouLifecycleTest {
         val initialOrderId = firstOrder!!.orderId
         val initialOrderTotal = firstOrder!!.totalAmount
         assertTrue(viewModel.cartItems.value.isEmpty())
+        assertFalse(viewModel.checkoutSnapshot.value.isSubmissionFailedOrInterrupted)
         val orderCountAfterFirstSubmit = viewModel.allOrders.value.size
+
+        // Simulate payment failure -> Resuming Checkout flag activates
+        viewModel.markCheckoutPaymentFailedForNetworkOrDecline(
+            orderId = initialOrderId,
+            reason = "Network timeout during Paystack init",
+            isNetworkDisruption = true
+        )
+        assertTrue(viewModel.checkoutSnapshot.value.isSubmissionFailedOrInterrupted)
+        assertEquals(initialOrderId, viewModel.checkoutSnapshot.value.pendingOrderId)
 
         // Navigate back to Cart / Home then resume interrupted order via openCheckoutToResumeOrder
         viewModel.navigateTo(AppScreen.CART)
@@ -561,6 +571,7 @@ class PartnerMouLifecycleTest {
         pumpLooper(2)
         assertEquals(AppScreen.CHECKOUT, viewModel.currentScreen.value)
         assertEquals(initialOrderId, viewModel.checkoutSnapshot.value.pendingOrderId)
+        assertTrue(viewModel.checkoutSnapshot.value.isSubmissionFailedOrInterrupted)
 
         // Complete payment via a 2nd payment channel (Doorstep 1-Time Paystack Account)
         var resumedOk = false
@@ -579,6 +590,7 @@ class PartnerMouLifecycleTest {
         pumpLooper(8)
         assertTrue(resumedOk)
         assertNotNull(mergedOrder)
+        assertFalse(viewModel.checkoutSnapshot.value.isSubmissionFailedOrInterrupted)
         assertEquals(initialOrderId, mergedOrder!!.orderId)
         assertEquals(initialOrderTotal, mergedOrder!!.totalAmount, 0.01)
         assertEquals(orderCountAfterFirstSubmit, viewModel.allOrders.value.size)

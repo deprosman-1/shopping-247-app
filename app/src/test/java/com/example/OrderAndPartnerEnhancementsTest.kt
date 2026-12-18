@@ -5,9 +5,12 @@ import android.content.Context
 import android.os.Looper
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.DeprosDatabase
 import com.example.data.model.CartItem
@@ -25,8 +28,10 @@ import com.example.data.remote.PaystackOneTimeAccountResult
 import com.example.ui.components.OrderOneHourActionWindowCard
 import com.example.ui.components.OrderPodPaystackAccountCard
 import com.example.ui.theme.MyApplicationTheme
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -56,6 +61,14 @@ class OrderAndPartnerEnhancementsTest {
         repeat(8) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             delay(35)
+        }
+    }
+
+    @After
+    fun tearDown() {
+        try {
+            viewModel.viewModelScope.cancel()
+        } catch (_: Exception) {
         }
     }
 
@@ -99,9 +112,12 @@ class OrderAndPartnerEnhancementsTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("order_substitute_button_ORD-FRESH-1").assertIsEnabled()
+        // Instant online payment orders allow Change & Cancel within 1 hour, but NOT item substitution
+        assertFalse(MainViewModel.canSubstituteOrderWithinOneHour(freshOrder, now))
+        composeRule.onNodeWithTag("order_substitute_button_ORD-FRESH-1").assertIsNotEnabled()
         composeRule.onNodeWithTag("order_change_details_button_ORD-FRESH-1").assertIsEnabled()
         composeRule.onNodeWithTag("order_one_hour_cancel_button_ORD-FRESH-1").assertIsEnabled()
+        composeRule.onNodeWithTag("order_substitution_poa_only_note_ORD-FRESH-1").assertExists()
     }
 
     @Test
@@ -513,5 +529,392 @@ class OrderAndPartnerEnhancementsTest {
         assertEquals(CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED, expiredOrder.creditVerificationStatus)
         assertEquals(EscrowStatus.NONE, expiredOrder.escrowStatus)
         assertFalse(viewModel.escrowLedger.value.any { it.orderId == expiredCureId })
+    }
+
+    @Test
+    fun oneHourSubstitution_onlyForPayOnArrival_andOverridesInitialReceiptNotification() = runBlocking {
+        com.example.util.ShopNotificationHelper.clearCustomerNotifications(app)
+        val dao = DeprosDatabase.getDatabase(app).dao()
+        val now = System.currentTimeMillis()
+        val poaOrderId = "ORD-POA-SUB-1"
+        val onlineOrderId = "ORD-ONL-SUB-1"
+
+        val poaAddr = "15 Allen Avenue, Ikeja, Lagos [Delivery: Express Doorstep (Lagos, 6–12 hrs) (₦3,000)]"
+        val onlineAddr = "22 Wuse II, Abuja [Delivery: Standard Doorstep (Abuja, 1–2 days) (₦2,000)]"
+        dao.insertOrder(
+            com.example.data.local.OrderEntity(
+                orderId = poaOrderId,
+                customerId = "cust-poa",
+                customerName = "Chidi Okafor",
+                customerEmail = "chidi@example.com",
+                customerPhone = "08030001122",
+                deliveryAddress = poaAddr,
+                itemsSummary = "1x Classic Shirt @ ₦15000",
+                totalAmount = 18000.0,
+                profit = 2700.0,
+                paymentMethod = PaymentMethod.CASH_ON_DELIVERY.name,
+                paymentAccount = "Generate Doorstep 1-Time Account",
+                paymentReference = "POA-SUB-1",
+                senderName = "Chidi Okafor",
+                status = OrderStatus.PENDING_VERIFICATION.name,
+                createdAt = now - 5 * 60_000L,
+                verificationNote = "Awaiting arrival"
+            )
+        )
+        dao.insertOrder(
+            com.example.data.local.OrderEntity(
+                orderId = onlineOrderId,
+                customerId = "cust-onl",
+                customerName = "Zainab Bello",
+                customerEmail = "zainab@example.com",
+                customerPhone = "08090003344",
+                deliveryAddress = onlineAddr,
+                itemsSummary = "1x Silk Scarf @ ₦12000",
+                totalAmount = 14000.0,
+                profit = 2100.0,
+                paymentMethod = PaymentMethod.PAYSTACK.name,
+                paymentAccount = "Paystack One-Time Virtual Account",
+                paymentReference = "PSK-ONL-1",
+                senderName = "Zainab Bello",
+                status = OrderStatus.CONFIRMED.name,
+                createdAt = now - 5 * 60_000L,
+                verificationNote = "Paid online"
+            )
+        )
+        repeat(10) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(35)
+        }
+
+        // Seed initial order submission receipt notifications for both orders
+        com.example.util.ShopNotificationHelper.notifyComprehensiveOrderSubmitted(
+            context = app,
+            orderId = poaOrderId,
+            customerName = "Chidi Okafor",
+            customerPhone = "08030001122",
+            itemsSummary = "1x Classic Shirt @ ₦15000",
+            amountText = "₦18,000",
+            deliveryAddress = poaAddr,
+            deliveryCondition = "Express Doorstep (Lagos, 6–12 hrs) (₦3,000)",
+            isPickupStation = false,
+            paymentProcessLabel = "Generate Doorstep 1-Time Account"
+        )
+        com.example.util.ShopNotificationHelper.notifyComprehensiveOrderSubmitted(
+            context = app,
+            orderId = onlineOrderId,
+            customerName = "Zainab Bello",
+            customerPhone = "08090003344",
+            itemsSummary = "1x Silk Scarf @ ₦12000",
+            amountText = "₦14,000",
+            deliveryAddress = onlineAddr,
+            deliveryCondition = "Standard Doorstep (Abuja, 1–2 days) (₦2,000)",
+            isPickupStation = false,
+            paymentProcessLabel = "Paystack Card / Bank / USSD",
+            isConfirmedPaid = true
+        )
+
+        val replacement = Product(
+            id = "prod-sub-99",
+            title = "Executive Polo",
+            category = "CLOTHES",
+            brand = "ODIYA",
+            availableSizes = listOf("L"),
+            availableColors = listOf(ProductColor("Navy", "#1E3A8A")),
+            basePrice = 22_000.0,
+            stockQuantity = 10,
+            imageUrl = "",
+            description = "Premium polo"
+        )
+
+        // 1. Instant Online Payment order must REJECT substitution
+        var onlineSubOk = true
+        var onlineSubMsg = ""
+        viewModel.substituteOrModifyOrderWithinOneHour(
+            orderId = onlineOrderId,
+            substituteProduct = replacement
+        ) { ok, msg ->
+            onlineSubOk = ok
+            onlineSubMsg = msg
+        }
+        assertFalse("Instant online payment order must NOT allow substitution", onlineSubOk)
+        assertTrue(onlineSubMsg.contains("Payment on Arrival", ignoreCase = true))
+
+        // 2. Pay-on-Arrival order must ALLOW substitution within 1 hour & OVERRIDE initial receipt notification
+        var poaSubOk = false
+        viewModel.substituteOrModifyOrderWithinOneHour(
+            orderId = poaOrderId,
+            substituteProduct = replacement,
+            note = "Size L please"
+        ) { ok, _ -> poaSubOk = ok }
+        repeat(10) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(40)
+        }
+        assertTrue("PoA order must allow substitution within 1 hour", poaSubOk)
+        val updatedPoaOrder = viewModel.allOrders.value.first { it.orderId == poaOrderId }
+        assertTrue(updatedPoaOrder.itemsSummary.contains("Executive Polo"))
+        assertEquals(25_000.0, updatedPoaOrder.totalAmount, 0.01) // ₦22,000 + ₦3,000 delivery fee
+
+        val poaNotices = com.example.util.ShopNotificationHelper.customerNotifications.value.filter {
+            it.referenceId == poaOrderId && it.category == "ORDER"
+        }
+        assertEquals("Initial order receipt notification must be overridden (no duplicate)", 1, poaNotices.size)
+        assertEquals("Updated Order Receipt: $poaOrderId", poaNotices.first().title)
+        assertTrue(poaNotices.first().body.contains("Executive Polo"))
+        assertTrue(poaNotices.first().body.contains("₦25,000"))
+
+        // 3. Instant Online Payment order MUST ALLOW cancel within 1 hour & OVERRIDE initial receipt notification
+        var onlineCancelOk = false
+        viewModel.cancelCustomerOrder(onlineOrderId, "Changed my mind") { ok, _ -> onlineCancelOk = ok }
+        repeat(12) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(40)
+        }
+        assertTrue("Instant online payment order must allow cancel within 1 hour", onlineCancelOk)
+        val onlineOrderNotices = com.example.util.ShopNotificationHelper.customerNotifications.value.filter {
+            it.referenceId == onlineOrderId && it.category == "ORDER"
+        }
+        assertEquals("Initial online order receipt notification must be overridden by cancel receipt", 1, onlineOrderNotices.size)
+        assertEquals("Cancelled Order Receipt: $onlineOrderId", onlineOrderNotices.first().title)
+        assertTrue(onlineOrderNotices.first().body.contains("Changed my mind"))
+    }
+
+    @Test
+    fun oneHourWindow_payOnArrivalOrder_enablesSubstituteChangeAndCancelButtons() {
+        val now = System.currentTimeMillis()
+        val poaOrder = Order(
+            orderId = "ORD-POA-UI-1",
+            customerId = "cust-poa-ui",
+            customerName = "Ngozi",
+            customerEmail = "ngozi@example.com",
+            customerPhone = "08011112222",
+            deliveryAddress = "5 Admiralty Way, Lagos",
+            itemsSummary = "1x Handbag",
+            totalAmount = 30_000.0,
+            paymentMethod = PaymentMethod.CASH_ON_DELIVERY,
+            paymentAccount = "Generate Doorstep 1-Time Account",
+            paymentReference = "POA-UI-1",
+            senderName = "Ngozi",
+            status = OrderStatus.PENDING_VERIFICATION,
+            createdAt = now - 5 * 60_000L,
+            cashlessPaymentMode = com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
+        )
+        assertTrue(MainViewModel.canSubstituteOrderWithinOneHour(poaOrder, now))
+        composeRule.setContent {
+            MyApplicationTheme(darkTheme = false) {
+                OrderOneHourActionWindowCard(
+                    order = poaOrder,
+                    catalogProducts = emptyList(),
+                    onSubstituteOrder = { _, _ -> },
+                    onEditOrderDetails = { _, _ -> },
+                    onCancelOrder = { _ -> }
+                )
+            }
+        }
+        composeRule.onNodeWithTag("order_substitute_button_ORD-POA-UI-1").assertIsEnabled()
+        composeRule.onNodeWithTag("order_change_details_button_ORD-POA-UI-1").assertIsEnabled()
+        composeRule.onNodeWithTag("order_one_hour_cancel_button_ORD-POA-UI-1").assertIsEnabled()
+    }
+
+    @Test
+    fun multiProductSubstitution_overridesInitialPriceUpdatesPaystackBatchAndAllNotifications() = runBlocking {
+        com.example.util.ShopNotificationHelper.clearCustomerNotifications(app)
+        val dao = DeprosDatabase.getDatabase(app).dao()
+        val now = System.currentTimeMillis()
+        val oid = "ORD-MULTI-SUB-9"
+        val addr = "10 Okpara Avenue, Enugu [Delivery: Pickup Station Standard (Enugu, 2–3 days) (₦3,000)]"
+
+        dao.insertOrder(
+            com.example.data.local.OrderEntity(
+                orderId = oid,
+                customerId = "cust-ms",
+                customerName = "Ebele Okoro",
+                customerEmail = "ebele@example.com",
+                customerPhone = "08034445566",
+                deliveryAddress = addr,
+                itemsSummary = "1x Old Cap @ ₦17,000",
+                totalAmount = 20_000.0,
+                profit = 3_000.0,
+                paymentMethod = PaymentMethod.CASH_ON_DELIVERY.name,
+                paymentAccount = "Wema Bank: 0123456789 (Old Amount)",
+                paymentReference = "OLD-REF-20K",
+                senderName = "Ebele Okoro",
+                status = OrderStatus.PENDING_VERIFICATION.name,
+                createdAt = now - 4 * 60_000L,
+                verificationNote = "Awaiting pickup payment"
+            )
+        )
+        repeat(10) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(35)
+        }
+        val parentOrder = viewModel.allOrders.value.first { it.orderId == oid }
+        val stn = com.example.util.DeliveryZoneHelper.defaultPickupStations.first { it.id == "stn_enugu_ind" }
+        val batch = viewModel.createOrSplitOrderPickupBatch(parentOrder, 1, "1x Old Cap", 20_000.0, stn)
+
+        val polo = Product(
+            id = "p-polo-1",
+            title = "Royal Polo",
+            category = "CLOTHES",
+            brand = "ODIYA",
+            availableSizes = listOf("M", "L"),
+            availableColors = listOf(ProductColor("Navy", "#1E3A8A")),
+            basePrice = 15_000.0,
+            costPrice = 10_000.0,
+            stockQuantity = 10,
+            imageUrl = "",
+            description = "Breathable cotton polo"
+        )
+        val belt = Product(
+            id = "p-belt-2",
+            title = "Italian Belt",
+            category = "ACCESSORIES",
+            brand = "LUXE",
+            availableSizes = listOf("Standard"),
+            availableColors = listOf(ProductColor("Black", "#111827")),
+            basePrice = 8_000.0,
+            costPrice = 5_000.0,
+            stockQuantity = 6,
+            imageUrl = "",
+            description = "Genuine leather belt"
+        )
+        val subItems = listOf(
+            com.example.data.model.SubstitutedOrderItem(product = polo, quantity = 2, selectedSize = "L", unitPrice = 15_000.0),
+            com.example.data.model.SubstitutedOrderItem(product = belt, quantity = 1, unitPrice = 8_000.0)
+        )
+
+        var ok = false
+        var msg = ""
+        viewModel.substituteOrModifyOrderWithinOneHour(
+            orderId = oid,
+            substituteItems = subItems,
+            note = "Call on arrival"
+        ) { success, resultMsg ->
+            ok = success
+            msg = resultMsg
+        }
+        repeat(12) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(40)
+        }
+        assertTrue("Multi-product substitution should succeed: $msg", ok)
+
+        // Updated payable amount = (2 * 15,000) + 8,000 + 3,000 preserved delivery = 41,000
+        val updatedOrd = viewModel.allOrders.value.first { it.orderId == oid }
+        assertEquals(41_000.0, updatedOrd.totalAmount, 0.01)
+        assertTrue(updatedOrd.itemsSummary.contains("2x Royal Polo"))
+        assertTrue(updatedOrd.itemsSummary.contains("1x Italian Belt"))
+        assertTrue("Paystack reference must refresh after price override", updatedOrd.paymentReference != "OLD-REF-20K")
+        assertTrue("Payment account note must reflect updated payable", updatedOrd.paymentAccount.contains("₦41,000"))
+
+        // Linked pickup batch must also reflect the updated payable amount and clear stale Paystack account
+        val updatedBatch = viewModel.orderPickupBatches.value.first { it.batchOrderId == batch.batchOrderId }
+        assertEquals(41_000.0, updatedBatch.amountNaira, 0.01)
+        assertEquals("", updatedBatch.paystackOneTimeAccountNumber)
+
+        // Overridden order receipt notification must reflect updated payable ₦41,000
+        val receipt = com.example.util.ShopNotificationHelper.customerNotifications.value.firstOrNull {
+            it.referenceId == oid && it.dedupKey == "order_receipt_override_$oid"
+        }
+        assertTrue("Overridden order receipt notification must exist", receipt != null)
+        assertTrue(receipt!!.body.contains("₦41,000"))
+        assertTrue(receipt.body.contains("Royal Polo"))
+        assertTrue(receipt.body.contains("Italian Belt"))
+        assertTrue(receipt.body.contains("overridden", ignoreCase = true))
+
+        // Paystack exact-kobo webhook must REJECT the old ₦20,000 amount!
+        var oldAmtAccepted = true
+        viewModel.confirmPaystackWebhookSettlement(
+            orderId = oid,
+            reference = updatedOrd.paymentReference,
+            paidAmountNaira = 20_000.0
+        ) { settled, _, _ -> oldAmtAccepted = settled }
+        repeat(8) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            delay(30)
+        }
+        assertFalse("Paystack webhook must reject old ₦20,000 amount after price override", oldAmtAccepted)
+    }
+
+    @Test
+    fun storefrontSubstitutionDialog_browsesFiltersSelectsMultipleProductsAndShowsLivePayableAmount() {
+        val now = System.currentTimeMillis()
+        val poaOrder = Order(
+            orderId = "ORD-SF-UI-1",
+            customerId = "cust-sf",
+            customerName = "Bola",
+            customerEmail = "bola@example.com",
+            customerPhone = "08011223344",
+            deliveryAddress = "5 Lekki Phase 1, Lagos [Delivery: Express Doorstep (₦2,000)]",
+            itemsSummary = "1x Old Tee",
+            totalAmount = 12_000.0,
+            paymentMethod = PaymentMethod.CASH_ON_DELIVERY,
+            paymentAccount = "Generate Doorstep 1-Time Account",
+            paymentReference = "SF-1",
+            senderName = "Bola",
+            status = OrderStatus.PENDING_VERIFICATION,
+            createdAt = now - 3 * 60_000L,
+            cashlessPaymentMode = com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
+        )
+        val prodA = Product(
+            id = "sf_prod_a",
+            title = "Ankara Blazer",
+            category = "CLOTHES",
+            brand = "ODIYA",
+            availableSizes = listOf("M", "L"),
+            availableColors = listOf(ProductColor("Gold", "#D4AF37")),
+            basePrice = 18_000.0,
+            stockQuantity = 5,
+            imageUrl = "",
+            description = "Tailored blazer"
+        )
+        val prodB = Product(
+            id = "sf_prod_b",
+            title = "Leather Tote",
+            category = "BAGS",
+            brand = "LUXE",
+            availableSizes = listOf("Standard"),
+            availableColors = listOf(ProductColor("Brown", "#6B4226")),
+            basePrice = 14_000.0,
+            stockQuantity = 4,
+            imageUrl = "",
+            description = "Everyday leather tote"
+        )
+        var capturedItems: List<com.example.data.model.SubstitutedOrderItem> = emptyList()
+
+        composeRule.setContent {
+            MyApplicationTheme(darkTheme = false) {
+                OrderOneHourActionWindowCard(
+                    order = poaOrder,
+                    catalogProducts = listOf(prodA, prodB),
+                    onSubstituteOrder = { _, _ -> },
+                    onSubstituteOrderItems = { items, _ -> capturedItems = items },
+                    onEditOrderDetails = { _, _ -> },
+                    onCancelOrder = { _ -> }
+                )
+            }
+        }
+
+        // Open full-access storefront substitution sheet without leaving page
+        composeRule.onNodeWithTag("order_substitute_button_ORD-SF-UI-1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("storefront_substitution_dialog_ORD-SF-UI-1").assertExists()
+
+        // Select both products and increment prodA qty to 2 -> (2*18k + 14k) + 2k delivery = ₦52,000
+        composeRule.onNodeWithTag("storefront_sub_add_sf_prod_a").performClick()
+        composeRule.onNodeWithTag("storefront_sub_inc_sf_prod_a").performClick()
+        composeRule.onNodeWithTag("storefront_sub_add_sf_prod_b").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("storefront_sub_new_payable_amount")
+            .assertExists()
+            .assertTextContains("₦52,000", substring = true)
+        composeRule.onNodeWithTag("storefront_sub_confirm_button")
+            .assertTextContains("₦52,000", substring = true)
+
+        composeRule.onNodeWithTag("storefront_sub_confirm_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, capturedItems.size)
+        assertEquals(50_000.0, capturedItems.sumOf { it.lineTotal }, 0.01)
     }
 }

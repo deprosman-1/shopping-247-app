@@ -211,6 +211,59 @@ object ShopNotificationHelper {
         }
     }
 
+    fun hasReceiptOverrideForOrder(context: Context, orderId: String): Boolean {
+        val cleanOrderId = orderId.trim()
+        if (cleanOrderId.isBlank()) return false
+        return synchronized(lock) {
+            readNotificationsFromPrefs(context).any {
+                it.dedupKey == "order_receipt_override_$cleanOrderId"
+            }
+        }
+    }
+
+    fun overrideOrderReceiptInInbox(
+        context: Context,
+        orderId: String,
+        title: String,
+        body: String,
+        category: String = "ORDER"
+    ) {
+        val cleanOrderId = orderId.trim()
+        val cleanTitle = title.trim()
+        if (cleanOrderId.isBlank() || cleanTitle.isBlank()) return
+        synchronized(lock) {
+            val existing = readNotificationsFromPrefs(context)
+            val filtered = existing.filterNot { item ->
+                item.dedupKey == "order_receipt_override_$cleanOrderId" ||
+                    item.dedupKey.startsWith("order_receipt_override_${cleanOrderId}_") ||
+                    item.dedupKey.startsWith("order_submit_full_${cleanOrderId}_") ||
+                    item.dedupKey.startsWith("pod_order_confirmed_${cleanOrderId}_") ||
+                    item.dedupKey == "pay_ok_$cleanOrderId" ||
+                    item.dedupKey.startsWith("order_${cleanOrderId}_") ||
+                    item.dedupKey.startsWith("ord_mod_${cleanOrderId}_") ||
+                    (item.referenceId == cleanOrderId && (
+                        item.title.startsWith("Order Submitted: $cleanOrderId") ||
+                            item.title.startsWith("Order & Payment Confirmed: $cleanOrderId") ||
+                            item.title.startsWith("ORDER & PAYMENT CONFIRMED ($cleanOrderId)") ||
+                            item.title.startsWith("Order Confirmed ($cleanOrderId)") ||
+                            item.title.startsWith("Updated Order Receipt: $cleanOrderId") ||
+                            item.title.startsWith("Cancelled Order Receipt: $cleanOrderId")
+                        ))
+            }
+            val updatedItem = CustomerNotificationItem(
+                id = UUID.randomUUID().toString().take(12),
+                dedupKey = "order_receipt_override_$cleanOrderId",
+                title = cleanTitle,
+                body = body.trim(),
+                category = category,
+                referenceId = cleanOrderId,
+                createdAt = System.currentTimeMillis(),
+                isRead = false
+            )
+            writeNotificationsToPrefs(context, listOf(updatedItem) + filtered)
+        }
+    }
+
     fun deliverSupabasePushNotification(
         context: Context,
         id: String = "",
@@ -225,6 +278,33 @@ object ShopNotificationHelper {
         if (cleanTitle.isBlank()) return
         val resolvedDedup = dedupKey.ifBlank {
             id.ifBlank { "sb_${category}_${cleanTitle.hashCode()}_${cleanBody.hashCode()}" }
+        }
+        val isReceiptOverride = resolvedDedup.startsWith("order_receipt_override_") && referenceId.isNotBlank()
+        if (isReceiptOverride) {
+            overrideOrderReceiptInInbox(
+                context = context,
+                orderId = referenceId,
+                title = cleanTitle,
+                body = cleanBody,
+                category = category
+            )
+            if (hasNotificationPermission(context)) {
+                ensureChannels(context)
+                val nm = NotificationManagerCompat.from(context)
+                nm.cancel(("pay_ok_$referenceId").hashCode())
+                nm.cancel(("pod_conf_$referenceId").hashCode())
+                nm.cancel(referenceId.hashCode())
+                postNotification(
+                    context = context,
+                    channelId = CHANNEL_ORDERS,
+                    notificationId = ("order_submit_$referenceId").hashCode(),
+                    title = cleanTitle,
+                    body = cleanBody,
+                    priority = NotificationCompat.PRIORITY_HIGH,
+                    onlyAlertOnce = false
+                )
+            }
+            return
         }
         val alreadyExists = synchronized(lock) {
             readNotificationsFromPrefs(context).any { it.dedupKey == resolvedDedup }
@@ -311,6 +391,12 @@ object ShopNotificationHelper {
         newStatus: OrderStatus,
         note: String = ""
     ) {
+        if ((newStatus == OrderStatus.CANCELLED || newStatus == OrderStatus.PENDING_VERIFICATION ||
+                newStatus == OrderStatus.CONFIRMED || newStatus == OrderStatus.VERIFIED) &&
+            hasReceiptOverrideForOrder(context, orderId)
+        ) {
+            return
+        }
         val looksLikePaystackFailOrDelay = newStatus == OrderStatus.PENDING_VERIFICATION && (
             note.contains("failed", ignoreCase = true) ||
                 note.contains("declined", ignoreCase = true) ||
@@ -358,6 +444,365 @@ object ShopNotificationHelper {
         )
     }
 
+    fun formatBatchLabel(batchNumber: Int, totalBatches: Int): String {
+        val safeNum = batchNumber.coerceAtLeast(1)
+        val safeTotal = totalBatches.coerceAtLeast(safeNum)
+        val batchLetter = if (safeNum in 1..26) ('A' + (safeNum - 1)).toString() else safeNum.toString()
+        return "Batch $batchLetter ($safeNum of $safeTotal)"
+    }
+
+    fun extractDeliveryConditionFromAddress(rawDeliveryAddress: String): String {
+        val start = rawDeliveryAddress.indexOf("[Delivery:")
+        if (start < 0) return ""
+        val afterPrefix = rawDeliveryAddress.substring(start + "[Delivery:".length)
+        val end = afterPrefix.indexOf(']')
+        return (if (end >= 0) afterPrefix.substring(0, end) else afterPrefix).trim()
+    }
+
+    fun extractCleanStreetAddress(rawDeliveryAddress: String): String {
+        val start = rawDeliveryAddress.indexOf("[Delivery:")
+        return if (start >= 0) rawDeliveryAddress.substring(0, start).trim() else rawDeliveryAddress.trim()
+    }
+
+    fun formatLagosDateTime(epochMillis: Long): String {
+        if (epochMillis <= 0L) return "Pending Arrival"
+        return try {
+            val fmt = java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("Africa/Lagos")
+            }
+            "${fmt.format(java.util.Date(epochMillis))} WAT"
+        } catch (_: Exception) {
+            "Pending Arrival"
+        }
+    }
+
+    fun formatPaymentProcessLabel(
+        paymentProcessCode: String,
+        virtualAccountNumber: String = "",
+        virtualBankName: String = "",
+        virtualAccountName: String = "",
+        isPickupStation: Boolean = false
+    ): String {
+        val acctSuffix = if (virtualAccountNumber.isNotBlank()) {
+            val bankPart = if (virtualBankName.isNotBlank()) " ($virtualBankName)" else ""
+            val namePart = if (virtualAccountName.isNotBlank()) " • $virtualAccountName" else ""
+            " — Acct: $virtualAccountNumber$bankPart$namePart"
+        } else ""
+        return when (paymentProcessCode.trim().uppercase(java.util.Locale.US)) {
+            "ONLINE_ONE_TIME_ACCOUNT" ->
+                "One-Time Bank Transfer (Paystack 1-Time Account)$acctSuffix"
+            "PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT" ->
+                if (isPickupStation) {
+                    "Generate Pickup Station 1-Time Bank Transfer Account (Pay before Inspection, Zero Cash)$acctSuffix"
+                } else {
+                    "Generate Doorstep 1-Time Account (Pay digitally on arrival before inspection, Zero Cash)$acctSuffix"
+                }
+            "PAY_ON_ARRIVAL_QR_LINK" ->
+                "Doorstep QR / SMS Link (Scan rider QR or tap SMS Paystack link on arrival, Zero Cash)"
+            "ONLINE_CARD_USSD", "SAVED_CARD" ->
+                "Paystack Card / Bank / USSD (Escrow Protected)"
+            "WALLET" ->
+                "Shoppapp In-App Wallet (Escrow Locked)"
+            else ->
+                if (isPickupStation) {
+                    "One-Time Bank Transfer at Pickup Station (Pay before Inspection, Zero Cash)$acctSuffix"
+                } else {
+                    paymentProcessCode.ifBlank { "One-Time Bank Transfer / Paystack Escrow" } + acctSuffix
+                }
+        }
+    }
+
+    fun buildComprehensiveOrderSubmissionMessage(
+        orderId: String,
+        customerName: String,
+        customerPhone: String,
+        itemsSummary: String,
+        amountText: String,
+        deliveryAddress: String,
+        deliveryCondition: String,
+        isPickupStation: Boolean,
+        batchOrderId: String = "",
+        batchNumber: Int = 1,
+        totalBatches: Int = 1,
+        stationName: String = "",
+        stationState: String = "",
+        stationAddress: String = "",
+        arrivedAtMillis: Long = 0L,
+        countdownWindowText: String = "",
+        paymentProcessLabel: String = "",
+        isConfirmedPaid: Boolean = false,
+        statusHeaderOverride: String = "",
+        changeAuditSummary: String = "",
+        refundNote: String = ""
+    ): Pair<String, String> {
+        val statusPrefix = statusHeaderOverride.ifBlank {
+            if (isConfirmedPaid) "Order & Payment Confirmed" else "Order Submitted"
+        }
+        val title = "$statusPrefix: $orderId"
+        val cleanStreet = extractCleanStreetAddress(deliveryAddress)
+        val resolvedCondition = deliveryCondition.ifBlank { extractDeliveryConditionFromAddress(deliveryAddress) }
+        val destinationLine = if (isPickupStation) {
+            val stLabel = listOf(stationName, stationState.takeIf { it.isNotBlank() }?.let { "($it)" })
+                .filterNotNull()
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+            val stAddr = stationAddress.ifBlank { cleanStreet }
+            "Pickup Station: $stLabel${if (stAddr.isNotBlank()) " — $stAddr" else ""}"
+        } else {
+            "Doorstep Delivery Address: ${cleanStreet.ifBlank { deliveryAddress }}"
+        }
+        val batchText = buildString {
+            append(formatBatchLabel(batchNumber, totalBatches))
+            if (batchOrderId.isNotBlank()) append(" • Package ID: $batchOrderId")
+        }
+        val arrivalText = if (arrivedAtMillis > 0L) {
+            formatLagosDateTime(arrivedAtMillis)
+        } else if (isPickupStation) {
+            "Pending Arrival at Pickup Station (ETA per selected delivery condition)"
+        } else {
+            "Pending Dispatch (ETA per selected delivery condition)"
+        }
+        val resolvedCountdown = countdownWindowText.ifBlank {
+            if (isPickupStation) {
+                "5 working days free pickup window (+3-day extended grace with holding fee) starts upon arrival at station."
+            } else {
+                "1-Hour Inspection Escrow begins after digital settlement & 4-digit OTP handover."
+            }
+        }
+        val parts = buildList {
+            if (changeAuditSummary.isNotBlank()) add("Receipt Update: $changeAuditSummary")
+            if (refundNote.isNotBlank()) add("Refund Status: $refundNote")
+            add("Customer: ${customerName.ifBlank { "Customer" }}${if (customerPhone.isNotBlank()) " ($customerPhone)" else ""}")
+            add("Order: $orderId • Total: $amountText")
+            if (itemsSummary.isNotBlank()) add("Ordered Items: $itemsSummary")
+            add(destinationLine)
+            if (resolvedCondition.isNotBlank()) add("Delivery Condition: $resolvedCondition")
+            add("Order Batch: $batchText")
+            add("Date of Arrival: $arrivalText")
+            add("Countdown Pickup Timeline: $resolvedCountdown")
+            if (paymentProcessLabel.isNotBlank()) add("Payment Process: $paymentProcessLabel")
+            add("Escrow Protection: Pay before inspection • 1-Hour Inspection Escrow active after verification.")
+        }
+        return title to parts.joinToString("\n")
+    }
+
+    fun notifyComprehensiveOrderSubmitted(
+        context: Context,
+        orderId: String,
+        customerName: String,
+        customerPhone: String,
+        itemsSummary: String,
+        amountText: String,
+        deliveryAddress: String,
+        deliveryCondition: String,
+        isPickupStation: Boolean,
+        batchOrderId: String = "",
+        batchNumber: Int = 1,
+        totalBatches: Int = 1,
+        stationName: String = "",
+        stationState: String = "",
+        stationAddress: String = "",
+        arrivedAtMillis: Long = 0L,
+        countdownWindowText: String = "",
+        paymentProcessLabel: String = "",
+        isConfirmedPaid: Boolean = false
+    ): Pair<String, String> {
+        val (title, body) = buildComprehensiveOrderSubmissionMessage(
+            orderId = orderId,
+            customerName = customerName,
+            customerPhone = customerPhone,
+            itemsSummary = itemsSummary,
+            amountText = amountText,
+            deliveryAddress = deliveryAddress,
+            deliveryCondition = deliveryCondition,
+            isPickupStation = isPickupStation,
+            batchOrderId = batchOrderId,
+            batchNumber = batchNumber,
+            totalBatches = totalBatches,
+            stationName = stationName,
+            stationState = stationState,
+            stationAddress = stationAddress,
+            arrivedAtMillis = arrivedAtMillis,
+            countdownWindowText = countdownWindowText,
+            paymentProcessLabel = paymentProcessLabel,
+            isConfirmedPaid = isConfirmedPaid
+        )
+        recordCustomerNotification(
+            context = context,
+            dedupKey = "order_submit_full_${orderId}_${paymentProcessLabel.hashCode()}_${isConfirmedPaid}",
+            title = title,
+            body = body,
+            category = "ORDER",
+            referenceId = orderId
+        )
+        if (hasNotificationPermission(context)) {
+            ensureChannels(context)
+            postNotification(
+                context = context,
+                channelId = CHANNEL_ORDERS,
+                notificationId = ("order_submit_$orderId").hashCode(),
+                title = title,
+                body = body,
+                priority = NotificationCompat.PRIORITY_HIGH,
+                onlyAlertOnce = false
+            )
+        }
+        return title to body
+    }
+
+    fun notifyUpdatedOrderReceiptOverride(
+        context: Context,
+        orderId: String,
+        customerName: String,
+        customerPhone: String,
+        itemsSummary: String,
+        amountText: String,
+        deliveryAddress: String,
+        deliveryCondition: String,
+        isPickupStation: Boolean,
+        batchOrderId: String = "",
+        batchNumber: Int = 1,
+        totalBatches: Int = 1,
+        stationName: String = "",
+        stationState: String = "",
+        stationAddress: String = "",
+        arrivedAtMillis: Long = 0L,
+        countdownWindowText: String = "",
+        paymentProcessLabel: String = "",
+        isConfirmedPaid: Boolean = false,
+        isCancelled: Boolean = false,
+        changeAuditSummary: String = "",
+        refundNote: String = ""
+    ): Pair<String, String> {
+        val header = if (isCancelled) "Cancelled Order Receipt" else "Updated Order Receipt"
+        val (title, body) = buildComprehensiveOrderSubmissionMessage(
+            orderId = orderId,
+            customerName = customerName,
+            customerPhone = customerPhone,
+            itemsSummary = itemsSummary,
+            amountText = amountText,
+            deliveryAddress = deliveryAddress,
+            deliveryCondition = deliveryCondition,
+            isPickupStation = isPickupStation,
+            batchOrderId = batchOrderId,
+            batchNumber = batchNumber,
+            totalBatches = totalBatches,
+            stationName = stationName,
+            stationState = stationState,
+            stationAddress = stationAddress,
+            arrivedAtMillis = arrivedAtMillis,
+            countdownWindowText = countdownWindowText,
+            paymentProcessLabel = paymentProcessLabel,
+            isConfirmedPaid = isConfirmedPaid,
+            statusHeaderOverride = header,
+            changeAuditSummary = changeAuditSummary,
+            refundNote = refundNote
+        )
+        overrideOrderReceiptInInbox(
+            context = context,
+            orderId = orderId,
+            title = title,
+            body = body,
+            category = "ORDER"
+        )
+        if (hasNotificationPermission(context)) {
+            ensureChannels(context)
+            val nm = NotificationManagerCompat.from(context)
+            nm.cancel(("pay_ok_$orderId").hashCode())
+            nm.cancel(("pod_conf_$orderId").hashCode())
+            nm.cancel(orderId.hashCode())
+            postNotification(
+                context = context,
+                channelId = CHANNEL_ORDERS,
+                notificationId = ("order_submit_$orderId").hashCode(),
+                title = title,
+                body = body,
+                priority = NotificationCompat.PRIORITY_HIGH,
+                onlyAlertOnce = false
+            )
+        }
+        return title to body
+    }
+
+    fun buildPickupStationMilestoneMessage(
+        batchOrderId: String,
+        stageLabel: String,
+        stationName: String,
+        stationState: String,
+        paystackOneTimeAccount: String = "",
+        paystackBankName: String = "",
+        amountText: String = "",
+        isReadyForPickup: Boolean = false,
+        customerName: String = "",
+        customerPhone: String = "",
+        itemsSummary: String = "",
+        batchNumber: Int = 1,
+        totalBatches: Int = 1,
+        stationAddress: String = "",
+        deliveryCondition: String = "",
+        arrivedAtMillis: Long = 0L,
+        countdownWindowText: String = "",
+        paymentProcessLabel: String = "",
+        paystackAccountName: String = "",
+        doorstepQrOrLinkNote: String = ""
+    ): Pair<String, String> {
+        val cleanStation = if (stationState.isNotBlank()) "$stationName ($stationState)" else stationName
+        val isArrivalStage = isReadyForPickup ||
+            stageLabel.contains("Arrived Shoppapp Pickup Station", ignoreCase = true) ||
+            stageLabel.contains("Ready for Pickup", ignoreCase = true)
+        val batchLabel = formatBatchLabel(batchNumber, totalBatches)
+        val title = when {
+            isReadyForPickup -> "Ready for Pickup: $batchOrderId ($batchLabel)"
+            isArrivalStage -> "Arrived at Pickup Station: $batchOrderId ($batchLabel)"
+            else -> "$stageLabel • $batchOrderId ($batchLabel)"
+        }
+        val resolvedPaymentProcess = paymentProcessLabel.ifBlank {
+            if (paystackOneTimeAccount.isNotBlank()) {
+                val acctNamePart = if (paystackAccountName.isNotBlank()) " • $paystackAccountName" else ""
+                "One-Time Bank Transfer — Paystack Acct: $paystackOneTimeAccount ($paystackBankName)$acctNamePart"
+            } else {
+                "One-Time Bank Transfer (Generate 1-Time Account at Pickup Station) • Pay before Inspection, Zero Cash"
+            }
+        }
+        val resolvedArrival = if (arrivedAtMillis > 0L) {
+            formatLagosDateTime(arrivedAtMillis)
+        } else if (isArrivalStage) {
+            formatLagosDateTime(System.currentTimeMillis())
+        } else {
+            "Pending Arrival at Pickup Station"
+        }
+        val resolvedCountdown = countdownWindowText.ifBlank {
+            if (isArrivalStage) {
+                "5 working days free pickup window starts today (+3-day extended grace with holding fee before auto-cancellation)."
+            } else {
+                "5 working days free pickup window (+3-day grace with holding fee) starts upon arrival at station."
+            }
+        }
+        val lines = buildList {
+            if (isArrivalStage) {
+                add("Your package ID $batchOrderId ($batchLabel) has ARRIVED & is available at Shoppapp Pickup Station: $cleanStation.")
+            } else {
+                add("Package $batchOrderId ($batchLabel) status: $stageLabel.")
+            }
+            if (customerName.isNotBlank() || customerPhone.isNotBlank()) {
+                add("Customer: ${customerName.ifBlank { "Customer" }}${if (customerPhone.isNotBlank()) " ($customerPhone)" else ""}")
+            }
+            if (itemsSummary.isNotBlank()) add("Ordered Items: $itemsSummary")
+            if (amountText.isNotBlank()) add("Total Amount: $amountText")
+            add("Pickup Station Address: $cleanStation${if (stationAddress.isNotBlank()) " — $stationAddress" else ""}")
+            if (deliveryCondition.isNotBlank()) add("Delivery Condition Chosen: $deliveryCondition")
+            add("Order Batch: $batchLabel • Package ID: $batchOrderId")
+            add("Date of Arrival: $resolvedArrival")
+            add("Countdown Pickup Timeline: $resolvedCountdown")
+            add("Payment Process: $resolvedPaymentProcess")
+            if (doorstepQrOrLinkNote.isNotBlank()) add("Doorstep QR / SMS Link: $doorstepQrOrLinkNote")
+            if (paystackOneTimeAccount.isNotBlank()) {
+                add("Present Package ID $batchOrderId at station & pay $amountText via Paystack One-Time Acct: $paystackOneTimeAccount ($paystackBankName). Agent confirms & locks 1-Hour Escrow before handover.")
+            }
+        }
+        return title to lines.joinToString("\n")
+    }
+
     fun notifyPickupStationMilestone(
         context: Context,
         batchOrderId: String,
@@ -367,24 +812,42 @@ object ShopNotificationHelper {
         paystackOneTimeAccount: String = "",
         paystackBankName: String = "",
         amountText: String = "",
-        isReadyForPickup: Boolean = false
-    ) {
-        val cleanStation = if (stationState.isNotBlank()) "$stationName ($stationState)" else stationName
-        val title = if (isReadyForPickup) {
-            "Ready for Pickup: $batchOrderId"
-        } else {
-            "$stageLabel • $batchOrderId"
-        }
-        val paymentSuffix = if (paystackOneTimeAccount.isNotBlank()) {
-            " Present Package ID $batchOrderId at station & pay $amountText via Paystack One-Time Acct: $paystackOneTimeAccount ($paystackBankName). Agent confirms & locks 1-Hour Escrow before handover."
-        } else {
-            ""
-        }
-        val body = if (isReadyForPickup) {
-            "Your package ID $batchOrderId has ARRIVED & is READY for pickup at Shoppapp station: $cleanStation. 5 working days free pickup window starts today.$paymentSuffix"
-        } else {
-            "Package $batchOrderId status: $stageLabel (Destination: $cleanStation).$paymentSuffix"
-        }
+        isReadyForPickup: Boolean = false,
+        customerName: String = "",
+        customerPhone: String = "",
+        itemsSummary: String = "",
+        batchNumber: Int = 1,
+        totalBatches: Int = 1,
+        stationAddress: String = "",
+        deliveryCondition: String = "",
+        arrivedAtMillis: Long = 0L,
+        countdownWindowText: String = "",
+        paymentProcessLabel: String = "",
+        paystackAccountName: String = "",
+        doorstepQrOrLinkNote: String = ""
+    ): Pair<String, String> {
+        val (title, body) = buildPickupStationMilestoneMessage(
+            batchOrderId = batchOrderId,
+            stageLabel = stageLabel,
+            stationName = stationName,
+            stationState = stationState,
+            paystackOneTimeAccount = paystackOneTimeAccount,
+            paystackBankName = paystackBankName,
+            amountText = amountText,
+            isReadyForPickup = isReadyForPickup,
+            customerName = customerName,
+            customerPhone = customerPhone,
+            itemsSummary = itemsSummary,
+            batchNumber = batchNumber,
+            totalBatches = totalBatches,
+            stationAddress = stationAddress,
+            deliveryCondition = deliveryCondition,
+            arrivedAtMillis = arrivedAtMillis,
+            countdownWindowText = countdownWindowText,
+            paymentProcessLabel = paymentProcessLabel,
+            paystackAccountName = paystackAccountName,
+            doorstepQrOrLinkNote = doorstepQrOrLinkNote
+        )
         recordCustomerNotification(
             context = context,
             dedupKey = "pickup_stage_${batchOrderId}_${stageLabel}_${paystackOneTimeAccount}",
@@ -393,9 +856,11 @@ object ShopNotificationHelper {
             category = "ORDER",
             referenceId = batchOrderId
         )
-        if (!hasNotificationPermission(context)) return
-        ensureChannels(context)
-        postNotification(context, CHANNEL_ORDERS, ("pickup_$batchOrderId").hashCode(), title, body)
+        if (hasNotificationPermission(context)) {
+            ensureChannels(context)
+            postNotification(context, CHANNEL_ORDERS, ("pickup_$batchOrderId").hashCode(), title, body)
+        }
+        return title to body
     }
 
     fun notifyPodOrderConfirmedInbox(
@@ -406,6 +871,7 @@ object ShopNotificationHelper {
         paystackOneTimeAccount: String = "",
         paystackBankName: String = ""
     ) {
+        if (hasReceiptOverrideForOrder(context, orderId)) return
         val deliveryMode = if (isPickupStation) "Shoppapp Pickup Station Delivery" else "Home Payment on Delivery"
         val acctPart = if (paystackOneTimeAccount.isNotBlank()) {
             " Use Paystack One-Time Acct: $paystackOneTimeAccount ($paystackBankName) for exact payment ($amountText)."
@@ -433,18 +899,29 @@ object ShopNotificationHelper {
         stationName: String,
         daysRemaining: Int,
         inGracePeriod: Boolean = false,
-        lateFeeText: String = ""
+        lateFeeText: String = "",
+        batchLabel: String = "",
+        deliveryCondition: String = "",
+        arrivedAtMillis: Long = 0L,
+        stationAddress: String = ""
     ) {
+        val batchSuffix = if (batchLabel.isNotBlank()) " ($batchLabel)" else ""
         val title = if (inGracePeriod) {
-            "Extended Pickup Grace ($daysRemaining day(s) left) • $batchOrderId"
+            "Extended Pickup Grace ($daysRemaining day(s) left) • $batchOrderId$batchSuffix"
         } else {
-            "Pickup Reminder: $daysRemaining Working Day(s) Left • $batchOrderId"
+            "Pickup Reminder: $daysRemaining Working Day(s) Left • $batchOrderId$batchSuffix"
         }
-        val body = if (inGracePeriod) {
-            "5 working days have elapsed for Package $batchOrderId at $stationName. Additional 3-day grace window active with $lateFeeText holding fee. Remaining: $daysRemaining day(s) before automatic cancellation."
-        } else {
-            "Package $batchOrderId is waiting at $stationName. $daysRemaining working day(s) remaining inside your 5-working-day pickup window. Present Package ID $batchOrderId & pay via Paystack one-time account before inspection."
+        val extraLines = buildList {
+            if (inGracePeriod) {
+                add("5 working days have elapsed for Package $batchOrderId$batchSuffix at $stationName. Additional 3-day grace window active with $lateFeeText holding fee. Remaining: $daysRemaining day(s) before automatic cancellation.")
+            } else {
+                add("Package $batchOrderId$batchSuffix is waiting at $stationName. $daysRemaining working day(s) remaining inside your 5-working-day pickup window. Present Package ID $batchOrderId & pay via Paystack one-time account before inspection.")
+            }
+            if (stationAddress.isNotBlank()) add("Station Address: $stationAddress")
+            if (arrivedAtMillis > 0L) add("Date of Arrival: ${formatLagosDateTime(arrivedAtMillis)}")
+            if (deliveryCondition.isNotBlank()) add("Delivery Condition Chosen: $deliveryCondition")
         }
+        val body = extraLines.joinToString("\n")
         val keyDayBucket = "${inGracePeriod}_$daysRemaining"
         recordCustomerNotification(
             context = context,
@@ -892,6 +1369,7 @@ object ShopNotificationHelper {
         portalTitle: String,
         amountText: String
     ) {
+        if (hasReceiptOverrideForOrder(context, orderId)) return
         clearFailedPaymentCooldown(context, orderId)
         val fullTitle = "ORDER & PAYMENT CONFIRMED ($orderId)"
         val fullBody = "Shoppapp account credited $amountText via $portalTitle (1-Hour Escrow active). Your ORDER & PAYMENT CONFIRMATION RECEIPT is ready!"

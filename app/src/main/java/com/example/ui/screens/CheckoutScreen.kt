@@ -323,7 +323,7 @@ fun CheckoutScreen(
 
     val initStepName = remember {
         CheckoutStep.entries.firstOrNull { it.name == checkoutSnapshot.stepName }?.name
-            ?: if (checkoutSnapshot.pendingOrderId.isNotBlank()) {
+            ?: if (checkoutSnapshot.pendingOrderId.isNotBlank() && checkoutSnapshot.isSubmissionFailedOrInterrupted) {
                 CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
             } else {
                 CheckoutStep.SELECT_DELIVERY_CONDITION.name
@@ -464,8 +464,9 @@ fun CheckoutScreen(
         }
         candidate?.takeIf { it.status != OrderStatus.CANCELLED }
     }
-    val isResumingSubmittedOrder = remember(cartItems, activePendingOrder) {
+    val isResumingSubmittedOrder = remember(cartItems, activePendingOrder, checkoutSnapshot.isSubmissionFailedOrInterrupted) {
         cartItems.isEmpty() &&
+            checkoutSnapshot.isSubmissionFailedOrInterrupted &&
             activePendingOrder != null &&
             !activePendingOrder.isCreditAlertConfirmed &&
             activePendingOrder.creditVerificationStatus != CreditVerificationStatus.CONFIRMED_CREDITED
@@ -477,8 +478,12 @@ fun CheckoutScreen(
     }
     val customBargainTotalForSubmission: Double? = if (!isResumingSubmittedOrder && effectiveBargainDiscount > 0.0) finalPayableTotal else null
 
-    LaunchedEffect(checkoutSnapshot.pendingOrderId) {
-        if (checkoutSnapshot.pendingOrderId.isNotBlank() && cartItems.isEmpty()) {
+    LaunchedEffect(checkoutSnapshot.pendingOrderId, checkoutSnapshot.isSubmissionFailedOrInterrupted) {
+        if (checkoutSnapshot.pendingOrderId.isNotBlank() &&
+            checkoutSnapshot.isSubmissionFailedOrInterrupted &&
+            cartItems.isEmpty() &&
+            currentStep != CheckoutStep.PAYMENT_CONFIRMED_STATUS
+        ) {
             placedOrderId = checkoutSnapshot.pendingOrderId
             currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
         }
@@ -770,7 +775,7 @@ fun CheckoutScreen(
                                         deliveryAddress = address,
                                         deliveryZoneLabel = selectedDeliveryZone.zoneName,
                                         useWalletBalance = useWalletBalance || selectedCashlessMode == CashlessPaymentMode.WALLET
-                                    ) { _, mergedOrder, psResult, statusMsg ->
+                                    ) { ok, mergedOrder, psResult, statusMsg ->
                                         isPlacingOrder = false
                                         if (mergedOrder != null) {
                                             placedOrderSnapshot = mergedOrder
@@ -778,11 +783,17 @@ fun CheckoutScreen(
                                             if (psResult != null && psResult.reference.isNotBlank()) {
                                                 paymentReference = psResult.reference
                                             }
-                                            if (selectedCashlessMode == CashlessPaymentMode.ONLINE_CARD_USSD &&
+                                            val paymentFailed = viewModel.checkoutSnapshot.value.isSubmissionFailedOrInterrupted
+                                            if (paymentFailed) {
+                                                currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
+                                            } else if (selectedCashlessMode == CashlessPaymentMode.ONLINE_CARD_USSD &&
                                                 psResult?.authorizationUrl?.isNotBlank() == true
                                             ) {
                                                 activePaystackPortalSession = psResult.authorizationUrl to psResult.reference
                                             } else {
+                                                viewModel.updateCheckoutSnapshot { snap ->
+                                                    snap.copy(isSubmissionFailedOrInterrupted = false)
+                                                }
                                                 currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
                                             }
                                         }
@@ -814,7 +825,7 @@ fun CheckoutScreen(
                                         specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
                                         useWalletBalance = useWalletBalance || selectedCashlessMode == CashlessPaymentMode.WALLET,
                                         walletAppliedNaira = walletAppliedAmt
-                                    ) { _, createdOrder, psResult, statusMsg ->
+                                    ) { ok, createdOrder, psResult, statusMsg ->
                                         isPlacingOrder = false
                                         if (createdOrder != null) {
                                             placedOrderSnapshot = createdOrder
@@ -822,11 +833,17 @@ fun CheckoutScreen(
                                             if (psResult != null && psResult.reference.isNotBlank()) {
                                                 paymentReference = psResult.reference
                                             }
-                                            if (selectedCashlessMode == CashlessPaymentMode.ONLINE_CARD_USSD &&
+                                            val paymentFailed = viewModel.checkoutSnapshot.value.isSubmissionFailedOrInterrupted
+                                            if (paymentFailed) {
+                                                currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
+                                            } else if (selectedCashlessMode == CashlessPaymentMode.ONLINE_CARD_USSD &&
                                                 psResult?.authorizationUrl?.isNotBlank() == true
                                             ) {
                                                 activePaystackPortalSession = psResult.authorizationUrl to psResult.reference
                                             } else {
+                                                viewModel.updateCheckoutSnapshot { snap ->
+                                                    snap.copy(isSubmissionFailedOrInterrupted = false)
+                                                }
                                                 currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
                                             }
                                         }
@@ -939,6 +956,7 @@ fun CheckoutScreen(
                             saveCardForFuture = saveCardForFuture,
                             onToggleSaveCardForFuture = { saveCardForFuture = it },
                             activePendingOrder = activePendingOrder,
+                            isResumingFailedOrder = isResumingSubmittedOrder,
                             onPayWithSavedCard = { card ->
                                 if (isPlacingOrder) return@UploadPaymentReceiptOrderConfirmationAndTotalStep
                                 if (fullName.isBlank() || phone.isBlank() || address.isBlank()) {
@@ -957,12 +975,16 @@ fun CheckoutScreen(
                                         orderId = pendingForResume.orderId,
                                         savedCard = card,
                                         useWalletBalance = useWalletBalance
-                                    ) { _, cardOrder, cardMsg ->
+                                    ) { ok, cardOrder, cardMsg ->
                                         isPlacingOrder = false
                                         if (cardOrder != null) {
                                             placedOrderSnapshot = cardOrder
                                             placedOrderId = cardOrder.orderId
-                                            currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                                            if (ok) {
+                                                currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                                            } else {
+                                                currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
+                                            }
                                         }
                                         Toast.makeText(context, cardMsg, Toast.LENGTH_LONG).show()
                                     }
@@ -986,12 +1008,16 @@ fun CheckoutScreen(
                                         specialLoyaltyPriorOrderIds = specialLoyaltyPriorOrderIds,
                                         useWalletBalance = useWalletBalance,
                                         walletAppliedNaira = wAmt
-                                    ) { _, cardOrder, cardMsg ->
+                                    ) { ok, cardOrder, cardMsg ->
                                         isPlacingOrder = false
                                         if (cardOrder != null) {
                                             placedOrderSnapshot = cardOrder
                                             placedOrderId = cardOrder.orderId
-                                            currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                                            if (ok) {
+                                                currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                                            } else {
+                                                currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
+                                            }
                                         }
                                         Toast.makeText(context, cardMsg, Toast.LENGTH_LONG).show()
                                     }
@@ -1027,6 +1053,7 @@ fun CheckoutScreen(
                                     viewModel.updateCheckoutSnapshot { snap ->
                                         snap.copy(
                                             pendingOrderId = pendingId,
+                                            isSubmissionFailedOrInterrupted = true,
                                             stepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
                                         )
                                     }
@@ -1052,6 +1079,7 @@ fun CheckoutScreen(
                     viewModel.updateCheckoutSnapshot { snap ->
                         snap.copy(
                             pendingOrderId = pendingId,
+                            isSubmissionFailedOrInterrupted = true,
                             stepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
                         )
                     }
@@ -1064,11 +1092,25 @@ fun CheckoutScreen(
                 viewModel.verifyPaystackPayment(
                     reference = detectedRef.ifBlank { portalReference },
                     orderId = targetOrdId
-                ) { _, msg ->
+                ) { ok, msg ->
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     if (!targetOrdId.isNullOrBlank()) {
                         placedOrderId = targetOrdId
-                        currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                        if (ok) {
+                            viewModel.updateCheckoutSnapshot { snap ->
+                                snap.copy(isSubmissionFailedOrInterrupted = false)
+                            }
+                            currentStepName = CheckoutStep.PAYMENT_CONFIRMED_STATUS.name
+                        } else {
+                            viewModel.updateCheckoutSnapshot { snap ->
+                                snap.copy(
+                                    pendingOrderId = targetOrdId,
+                                    isSubmissionFailedOrInterrupted = true,
+                                    stepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
+                                )
+                            }
+                            currentStepName = CheckoutStep.UPLOAD_PAYMENT_RECEIPT_ORDER_CONFIRMATION_AND_TOTAL.name
+                        }
                     }
                 }
             },
@@ -2322,6 +2364,13 @@ private fun PaymentConfirmedStatusStep(
                             note = note
                         ) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
                     },
+                    onSubstituteOrderItems = { items, note ->
+                        viewModel.substituteOrModifyOrderWithinOneHour(
+                            orderId = order.orderId,
+                            substituteItems = items,
+                            note = note
+                        ) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                    },
                     onEditOrderDetails = { addr, note ->
                         viewModel.substituteOrModifyOrderWithinOneHour(
                             orderId = order.orderId,
@@ -2673,11 +2722,13 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
     saveCardForFuture: Boolean = true,
     onToggleSaveCardForFuture: (Boolean) -> Unit = {},
     activePendingOrder: Order? = null,
+    isResumingFailedOrder: Boolean = false,
     onPayWithSavedCard: (SavedPaymentCard) -> Unit = {},
     onOpenChangeLocation: () -> Unit = {},
     viewModel: MainViewModel
 ) {
-    val isResumingSubmittedOrder = cartItems.isEmpty() &&
+    val isResumingSubmittedOrder = isResumingFailedOrder &&
+        cartItems.isEmpty() &&
         activePendingOrder != null &&
         !activePendingOrder.isCreditAlertConfirmed &&
         activePendingOrder.creditVerificationStatus != CreditVerificationStatus.CONFIRMED_CREDITED
@@ -3795,7 +3846,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
 
             PaymentOptionCard(
                 title = "Doorstep One-Time Paystack Account",
-                subtitle = "Inspect on arrival, then transfer digitally (Zero Cash)",
+                subtitle = "Transfer digitally on arrival (Zero Cash) before product inspection",
                 brandColor = SuccessGreen,
                 icon = Icons.Default.LocalShipping,
                 isSelected = selectedCashlessMode == CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,

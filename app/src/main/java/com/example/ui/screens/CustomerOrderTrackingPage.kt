@@ -208,6 +208,13 @@ fun CustomerOrderTrackingPage(
                 note = note
             ) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
         },
+        onSubstituteOrderItems = { orderId, items, note ->
+            viewModel.substituteOrModifyOrderWithinOneHour(
+                orderId = orderId,
+                substituteItems = items,
+                note = note
+            ) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+        },
         onEditOrderDetails = { orderId, address, note ->
             viewModel.substituteOrModifyOrderWithinOneHour(
                 orderId = orderId,
@@ -265,6 +272,9 @@ fun CustomerOrderTrackingContent(
     pickupLateFeeNaira: Double = PickupStationPolicy.DEFAULT_LATE_PICKUP_FEE_NAIRA,
     catalogProducts: List<Product> = emptyList(),
     onSubstituteOrder: (orderId: String, product: Product, note: String) -> Unit = { _, _, _ -> },
+    onSubstituteOrderItems: (orderId: String, items: List<com.example.data.model.SubstitutedOrderItem>, note: String) -> Unit = { oid, items, note ->
+        items.firstOrNull()?.let { onSubstituteOrder(oid, it.product, note) }
+    },
     onEditOrderDetails: (orderId: String, address: String, note: String) -> Unit = { _, _, _ -> },
     onCancelOrder: (orderId: String, reason: String) -> Unit = { _, _ -> }
 ) {
@@ -632,6 +642,7 @@ fun CustomerOrderTrackingContent(
                     onCheckPaymentStatus = { onCheckPaymentStatus(order.orderId, order.paymentReference) },
                     onOpenPaystackUrl = { url, ref -> onOpenPaystackUrl(order.orderId, url, ref) },
                     onSubstituteOrder = { prod, note -> onSubstituteOrder(order.orderId, prod, note) },
+                    onSubstituteOrderItems = { items, note -> onSubstituteOrderItems(order.orderId, items, note) },
                     onEditOrderDetails = { addr, note -> onEditOrderDetails(order.orderId, addr, note) },
                     onCancelOrder = { reason -> onCancelOrder(order.orderId, reason) }
                 )
@@ -689,6 +700,9 @@ private fun TrackedOrderDetailCard(
     onCheckPaymentStatus: () -> Unit = {},
     onOpenPaystackUrl: (String, String) -> Unit = { _, _ -> },
     onSubstituteOrder: (Product, String) -> Unit = { _, _ -> },
+    onSubstituteOrderItems: (List<com.example.data.model.SubstitutedOrderItem>, String) -> Unit = { items, note ->
+        items.firstOrNull()?.let { onSubstituteOrder(it.product, note) }
+    },
     onEditOrderDetails: (String, String) -> Unit = { _, _ -> },
     onCancelOrder: (String) -> Unit = {}
 ) {
@@ -1030,6 +1044,7 @@ private fun TrackedOrderDetailCard(
                 order = order,
                 catalogProducts = catalogProducts,
                 onSubstituteOrder = onSubstituteOrder,
+                onSubstituteOrderItems = onSubstituteOrderItems,
                 onEditOrderDetails = onEditOrderDetails,
                 onCancelOrder = onCancelOrder
             )

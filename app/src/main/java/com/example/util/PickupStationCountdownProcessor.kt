@@ -34,6 +34,7 @@ object PickupStationCountdownProcessor {
         var notified = 0
         var changed = false
 
+        val dao = DeprosDatabase.getDatabase(context).dao()
         currentBatches.forEach { batch ->
             val activeAtStation = batch.milestoneStage == PickupMilestoneStage.READY_FOR_PICKUP ||
                 batch.milestoneStage == PickupMilestoneStage.ARRIVED_PICKUP_STATION
@@ -41,6 +42,12 @@ object PickupStationCountdownProcessor {
                 updated.add(batch)
                 return@forEach
             }
+
+            val totalSiblings = currentBatches.count { it.parentOrderId == batch.parentOrderId }.coerceAtLeast(1)
+            val batchLabel = ShopNotificationHelper.formatBatchLabel(batch.batchNumber, totalSiblings)
+            val parentDeliveryCondition = runCatching {
+                dao.getOrderById(batch.parentOrderId)?.deliveryAddress
+            }.getOrNull()?.let { ShopNotificationHelper.extractDeliveryConditionFromAddress(it) }.orEmpty()
 
             val eval = PickupStationPolicy.evaluateDeadline(batch, nowMillis, lateFeeNaira)
             when {
@@ -78,7 +85,11 @@ object PickupStationCountdownProcessor {
                             stationName = batch.stationName,
                             daysRemaining = eval.graceDaysRemaining,
                             inGracePeriod = true,
-                            lateFeeText = nairaFmt.format(eval.applicableLateFeeNaira)
+                            lateFeeText = nairaFmt.format(eval.applicableLateFeeNaira),
+                            batchLabel = batchLabel,
+                            deliveryCondition = parentDeliveryCondition,
+                            arrivedAtMillis = batch.arrivedStationAtMillis,
+                            stationAddress = batch.stationAddress
                         )
                     }
                     updated.add(nextBatch)
@@ -95,7 +106,11 @@ object PickupStationCountdownProcessor {
                             batchOrderId = batch.batchOrderId,
                             stationName = batch.stationName,
                             daysRemaining = eval.freeWorkingDaysRemaining.coerceAtLeast(1),
-                            inGracePeriod = false
+                            inGracePeriod = false,
+                            batchLabel = batchLabel,
+                            deliveryCondition = parentDeliveryCondition,
+                            arrivedAtMillis = batch.arrivedStationAtMillis,
+                            stationAddress = batch.stationAddress
                         )
                     }
                     updated.add(nextBatch)
@@ -107,7 +122,6 @@ object PickupStationCountdownProcessor {
             DeliveryZoneHelper.saveOrderPickupBatches(context, updated)
         }
 
-        val dao = DeprosDatabase.getDatabase(context).dao()
         val cancelledOrders = mutableListOf<String>()
         autoCancelledParents.forEach { parentOrderId ->
             val siblingBatches = updated.filter { it.parentOrderId == parentOrderId }

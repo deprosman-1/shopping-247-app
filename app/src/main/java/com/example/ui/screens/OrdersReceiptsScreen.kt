@@ -646,6 +646,13 @@ fun OrdersReceiptsScreen(
                                     note = note
                                 ) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
                             },
+                            onSubstituteOrderItems = { items, note ->
+                                viewModel.substituteOrModifyOrderWithinOneHour(
+                                    orderId = order.orderId,
+                                    substituteItems = items,
+                                    note = note
+                                ) { _, msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                            },
                             onEditOrderDetails = { addr, note ->
                                 viewModel.substituteOrModifyOrderWithinOneHour(
                                     orderId = order.orderId,
@@ -737,6 +744,9 @@ private fun OrderReceiptCard(
     storeProfile: com.example.data.model.StoreProfileConfig = com.example.data.model.StoreProfileConfig(),
     catalogProducts: List<Product> = emptyList(),
     onSubstituteOrder: (Product, String) -> Unit = { _, _ -> },
+    onSubstituteOrderItems: (List<com.example.data.model.SubstitutedOrderItem>, String) -> Unit = { items, note ->
+        items.firstOrNull()?.let { onSubstituteOrder(it.product, note) }
+    },
     onEditOrderDetails: (String, String) -> Unit = { _, _ -> },
     onQuickCancelOrder: (String) -> Unit = {},
     onResumeOrderCheckout: () -> Unit = {}
@@ -994,6 +1004,7 @@ private fun OrderReceiptCard(
                 order = order,
                 catalogProducts = catalogProducts,
                 onSubstituteOrder = onSubstituteOrder,
+                onSubstituteOrderItems = onSubstituteOrderItems,
                 onEditOrderDetails = onEditOrderDetails,
                 onCancelOrder = onQuickCancelOrder
             )

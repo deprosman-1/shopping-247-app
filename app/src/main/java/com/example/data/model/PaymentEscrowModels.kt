@@ -560,6 +560,7 @@ data class PersistedCheckoutSnapshot(
     val paymentReference: String = "",
     val senderName: String = "",
     val pendingOrderId: String = "",
+    val isSubmissionFailedOrInterrupted: Boolean = false,
     val deliveryConditionId: String = "",
     val deliveryZoneId: String = "",
     val receiptUri: String = "",
