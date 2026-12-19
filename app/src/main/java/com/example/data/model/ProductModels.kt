@@ -364,11 +364,14 @@ data class CartReservationLock(
 
 data class AdminBargainConfig(
     val isActive: Boolean = true,
-    val maxBargainDiscountPercent: Double = 10.0, // Admin set max discount percentage (e.g., 0.1%, 0.2%, 0.5%, 1%, 10%, 15%, 20%)
-    val defaultBargainAmount: Double = 5000.0, // Default editable bargain discount amount in Naira (e.g. ₦5,000, ₦10,000, etc.)
+    val maxBargainDiscountPercent: Double = 10.0, // Legacy percentage field retained for backward compatibility
+    val defaultBargainAmount: Double = 10.0, // Synced with lowest bracket deduction for backward compatibility
     val designatedCategory: String = "All", // Designated offer category ("All" or specific: "Clothes", "Shoes", "Bags", "Beauty Product", "Electronics", "Food", "Beverages")
     val categoryBargainAmounts: Map<String, Double> = emptyMap(), // Specific custom default amounts designated per category
-    val minCheckoutThreshold: Double = 0.0 // Minimum checkout total required to activate bargaining (Default ₦0 for instant bargaining)
+    val minCheckoutThreshold: Double = 0.0, // Minimum checkout total required to activate bargaining (Default ₦0 for instant bargaining)
+    val minBargainDeductibleAmount: Double = 10.0, // Minimum deductible amount (₦) in admin bracket & kind-offer fallback (e.g. ₦10)
+    val maxBargainDeductibleAmount: Double = 100.0, // Maximum deductible amount (₦) in admin bracket for instant approval (e.g. ₦100)
+    val bargainStepAmount: Double = 5.0 // Bracket step increment (₦) e.g. 5 -> ₦10, ₦15, ₦20, ₦25 ... ₦100
 )
 
 @Immutable

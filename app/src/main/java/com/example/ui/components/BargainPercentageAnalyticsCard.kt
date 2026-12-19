@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -58,14 +57,13 @@ private val AlertRed = Color(0xFFDC2626)
 
 @Composable
 fun BargainPercentageAnalyticsCard(
-    bargainPercent: Double,
-    defaultFixedAmount: Double,
+    minDeductibleAmount: Double,
+    maxDeductibleAmount: Double,
+    stepAmount: Double,
     minCheckoutThreshold: Double,
     designatedCategory: String,
     catalogProducts: List<Product>,
     nairaFormat: NumberFormat,
-    onSelectSimulatedPercent: ((Double) -> Unit)? = null,
-    canApplyPercentToInput: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val catalogAvgCostRatio = remember(catalogProducts, designatedCategory) {
@@ -90,23 +88,22 @@ fun BargainPercentageAnalyticsCard(
     val costRatioPct = costRatioInput.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: catalogAvgCostRatio
     val explicitCostAmt = if (customCostMode) exactCostInput.toDoubleOrNull()?.coerceAtLeast(0.0) else null
 
-    val analysis = remember(checkoutPayable, bargainPercent, defaultFixedAmount, costRatioPct, explicitCostAmt) {
-        BargainProfitAnalytics.compute(
+    val analysis = remember(
+        checkoutPayable,
+        minDeductibleAmount,
+        maxDeductibleAmount,
+        stepAmount,
+        costRatioPct,
+        explicitCostAmt
+    ) {
+        BargainProfitAnalytics.computeBracketAnalysis(
             checkoutTotalPayable = checkoutPayable,
-            bargainPercent = bargainPercent,
-            defaultFixedBargainAmount = defaultFixedAmount,
-            costRatioPercent = costRatioPct,
-            explicitCostAmount = explicitCostAmt
-        )
-    }
-
-    val comparisonRows = remember(checkoutPayable, defaultFixedAmount, costRatioPct, explicitCostAmt) {
-        BargainProfitAnalytics.buildComparisonRows(
-            checkoutTotalPayable = checkoutPayable,
-            defaultFixedBargainAmount = defaultFixedAmount,
+            minDeductibleAmount = minDeductibleAmount,
+            maxDeductibleAmount = maxDeductibleAmount,
+            stepAmount = stepAmount,
             costRatioPercent = costRatioPct,
             explicitCostAmount = explicitCostAmt,
-            percents = listOf(5.0, 10.0, 15.0, 20.0, 25.0)
+            maxRows = 7
         )
     }
 
@@ -137,21 +134,21 @@ fun BargainPercentageAnalyticsCard(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Icon(
                         imageVector = Icons.Default.Analytics,
-                        contentDescription = "Bargain percentage profit analytics",
+                        contentDescription = "Bargain deductible bracket profit analytics",
                         tint = statusColor,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Column {
                         Text(
-                            text = "PERCENTAGE ANALYTIC CONVERTER & PROFIT",
+                            text = "DEDUCTIBLE BRACKET ANALYTICS & PROFIT",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Black,
                             fontSize = 11.5.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Live effect of ${fmtPct(analysis.bargainPercent)}% bargain on checkout total payable",
+                            text = "Bracket ${nairaFormat.format(analysis.minDeductibleAmount)} – ${nairaFormat.format(analysis.maxDeductibleAmount)} (step ${nairaFormat.format(analysis.stepAmount)}) off checkout total",
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -234,7 +231,7 @@ fun BargainPercentageAnalyticsCard(
                         )
                     )
                 }
-                listOf(25_000L, 50_000L, 100_000L, 200_000L, 500_000L).forEach { amt ->
+                listOf(1_000L, 5_000L, 25_000L, 50_000L, 100_000L, 200_000L).forEach { amt ->
                     FilterChip(
                         selected = simulatedCheckoutInput == amt.toString(),
                         onClick = { simulatedCheckoutInput = amt.toString() },
@@ -283,24 +280,24 @@ fun BargainPercentageAnalyticsCard(
 
             HorizontalDivider()
 
-            // Primary Conversion KPI Cards
+            // Primary Min vs Max Bracket KPI Tiles
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 AnalyticMetricTile(
-                    label = "${fmtPct(analysis.bargainPercent)}% Discount Cut",
-                    value = "-${nairaFormat.format(analysis.discountFromPercent)}",
-                    subtext = "Off ${nairaFormat.format(analysis.checkoutTotalPayable)}",
+                    label = "Min / Kind Offer (${nairaFormat.format(analysis.minRow.deductibleAmount)})",
+                    value = nairaFormat.format(analysis.minRow.payableAfterDeduction),
+                    subtext = "Profit: ${nairaFormat.format(analysis.minRow.profitAfterDeduction)} (${fmtPct(analysis.minRow.marginAfterDeductionPercent)}%)",
                     accent = AccentGold,
-                    modifier = Modifier.weight(1f).testTag("bargain_analytics_discount_tile")
+                    modifier = Modifier.weight(1f).testTag("bargain_analytics_min_tile")
                 )
                 AnalyticMetricTile(
-                    label = "New Payable Total",
-                    value = nairaFormat.format(analysis.payableAfterPercentBargain),
-                    subtext = "Cost basis: ${nairaFormat.format(analysis.costBasisAmount)}",
+                    label = "Max Cap (${nairaFormat.format(analysis.maxRow.deductibleAmount)})",
+                    value = nairaFormat.format(analysis.maxRow.payableAfterDeduction),
+                    subtext = "Profit: ${nairaFormat.format(analysis.maxRow.profitAfterDeduction)} (${fmtPct(analysis.maxRow.marginAfterDeductionPercent)}%)",
                     accent = CyberCyan,
-                    modifier = Modifier.weight(1f).testTag("bargain_analytics_payable_tile")
+                    modifier = Modifier.weight(1f).testTag("bargain_analytics_max_tile")
                 )
             }
 
@@ -316,15 +313,15 @@ fun BargainPercentageAnalyticsCard(
                     modifier = Modifier.weight(1f)
                 )
                 AnalyticMetricTile(
-                    label = "Profit After ${fmtPct(analysis.bargainPercent)}%",
-                    value = nairaFormat.format(analysis.profitAfterPercentBargain),
-                    subtext = "Margin: ${fmtPct(analysis.marginAfterPercentBargainPercent)}%",
+                    label = "Break-Even Safe Deduction",
+                    value = nairaFormat.format(analysis.breakEvenMaxDeductibleAmount),
+                    subtext = "Cost basis: ${nairaFormat.format(analysis.costBasisAmount)}",
                     accent = statusColor,
                     modifier = Modifier.weight(1f).testTag("bargain_analytics_profit_after_tile")
                 )
             }
 
-            // Profit Drop & Break-even summary
+            // Rule Summary Banner
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = statusColor.copy(alpha = 0.10f),
@@ -335,129 +332,103 @@ fun BargainPercentageAnalyticsCard(
                     modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (analysis.profitAfterPercentBargain < 0.0) Icons.Default.Warning else Icons.Default.TrendingDown,
-                                contentDescription = null,
-                                tint = statusColor,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Profit Impact: -${nairaFormat.format(analysis.profitDropAmount)} (${fmtPct(analysis.profitDropPercent)}% of profit)",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = statusColor
-                            )
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (analysis.maxRow.profitAfterDeduction < 0.0) Icons.Default.Warning else Icons.Default.TrendingDown,
+                            contentDescription = null,
+                            tint = statusColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Max Deduction Impact: -${nairaFormat.format(analysis.maxRow.deductibleAmount)} (${fmtPct(analysis.maxRow.equivalentPercent)}% of checkout)",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = statusColor
+                        )
                     }
                     Text(
-                        text = "Break-Even Max Safe Bargain: ${fmtPct(analysis.breakEvenMaxBargainPercent)}% (above this, order turns into a loss).",
-                        fontSize = 10.5.sp,
+                        text = "Instant Approval Rule: Any customer offer from ${nairaFormat.format(analysis.minDeductibleAmount)} to ${nairaFormat.format(analysis.maxDeductibleAmount)} is approved instantly. Any offer below ${nairaFormat.format(analysis.minDeductibleAmount)} or above ${nairaFormat.format(analysis.maxDeductibleAmount)} receives the lowest bracket deduction (${nairaFormat.format(analysis.minDeductibleAmount)}) as a kind offer.",
+                        fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (analysis.isFixedAmountHigherThanPercent) {
-                        Text(
-                            text = "Cap Notice: Fixed Default Amount (${nairaFormat.format(analysis.defaultFixedBargainAmount)}) exceeds ${fmtPct(analysis.bargainPercent)}% (${nairaFormat.format(analysis.discountFromPercent)}). App allows up to ${nairaFormat.format(analysis.effectiveMaxDiscount)} (${fmtPct(analysis.effectiveDiscountPercent)}%), leaving payable ${nairaFormat.format(analysis.payableAfterEffectiveCap)} & profit ${nairaFormat.format(analysis.profitAfterEffectiveCap)}.",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (analysis.profitAfterEffectiveCap < 0.0) AlertRed else AccentGold,
-                            modifier = Modifier.testTag("bargain_analytics_fixed_cap_warning")
-                        )
-                    } else {
-                        Text(
-                            text = "Active Cap Check: % Limit (${nairaFormat.format(analysis.discountFromPercent)}) ≥ Fixed Default (${nairaFormat.format(analysis.defaultFixedBargainAmount)}). Customer maximum discount is ${nairaFormat.format(analysis.effectiveMaxDiscount)}.",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
             }
 
-            // Quick Percentage Comparison Table (5% - 25%)
+            // Bracket Step Matrix
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Quick % → Checkout Payable & Profit Matrix",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Black,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (canApplyPercentToInput) {
-                        Text(
-                            text = "Tap row to apply %",
-                            fontSize = 9.5.sp,
-                            color = CyberCyan,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+                Text(
+                    text = "Bracket Step → Checkout Payable & Profit Matrix",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
                         .padding(horizontal = 8.dp, vertical = 5.dp)
                 ) {
-                    Text("%", fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(0.55f))
-                    Text("Cut", fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1f))
+                    Text("Cut (₦)", fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(0.95f))
+                    Text("% eq.", fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(0.65f))
                     Text("Payable", fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1.1f))
                     Text("Profit", fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(1.05f))
                     Text("Margin", fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.weight(0.7f))
                 }
-                comparisonRows.forEach { row ->
-                    val isCurrent = kotlin.math.abs(row.bargainPercent - analysis.bargainPercent) < 0.05
+                analysis.stepRows.forEach { row ->
                     val rowColor = when (row.healthStatus) {
                         ProfitHealthStatus.HEALTHY -> SuccessGreen
                         ProfitHealthStatus.CAUTION -> AccentGold
                         ProfitHealthStatus.LOSS -> AlertRed
                     }
+                    val badgeBg = when {
+                        row.isMinKindOffer -> AccentGold.copy(alpha = 0.14f)
+                        row.isMaxCap -> CyberCyan.copy(alpha = 0.14f)
+                        else -> Color.Transparent
+                    }
+                    val tag = when {
+                        row.isMinKindOffer -> " min"
+                        row.isMaxCap -> " max"
+                        else -> ""
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .background(
-                                if (isCurrent) CyberCyan.copy(alpha = 0.14f) else Color.Transparent,
-                                RoundedCornerShape(6.dp)
-                            )
-                            .clickable(enabled = canApplyPercentToInput && onSelectSimulatedPercent != null) {
-                                onSelectSimulatedPercent?.invoke(row.bargainPercent)
-                            }
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                            .testTag("bargain_analytics_row_${row.bargainPercent.toInt()}"),
+                            .heightIn(min = 42.dp)
+                            .background(badgeBg, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                            .testTag("bargain_analytics_step_${row.deductibleAmount.toLong()}"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "${row.bargainPercent.toInt()}%",
-                            fontSize = 10.5.sp,
-                            fontWeight = if (isCurrent) FontWeight.Black else FontWeight.Bold,
-                            color = if (isCurrent) CyberCyan else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(0.55f)
-                        )
-                        Text(
-                            text = nairaFormat.format(row.discountFromPercent),
+                            text = "${nairaFormat.format(row.deductibleAmount)}$tag",
                             fontSize = 10.sp,
+                            fontWeight = if (row.isMinKindOffer || row.isMaxCap) FontWeight.Black else FontWeight.Bold,
+                            color = when {
+                                row.isMinKindOffer -> AccentGold
+                                row.isMaxCap -> CyberCyan
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(0.95f)
                         )
                         Text(
-                            text = nairaFormat.format(row.payableAfterPercentBargain),
+                            text = "${fmtPct2(row.equivalentPercent)}%",
+                            fontSize = 9.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.weight(0.65f)
+                        )
+                        Text(
+                            text = nairaFormat.format(row.payableAfterDeduction),
                             fontSize = 10.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1.1f)
                         )
                         Text(
-                            text = nairaFormat.format(row.profitAfterPercentBargain),
+                            text = nairaFormat.format(row.profitAfterDeduction),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = rowColor,
@@ -470,14 +441,14 @@ fun BargainPercentageAnalyticsCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = if (row.profitAfterPercentBargain >= 0.0) Icons.Default.TrendingUp else Icons.Default.TrendingDown,
+                                imageVector = if (row.profitAfterDeduction >= 0.0) Icons.Default.TrendingUp else Icons.Default.TrendingDown,
                                 contentDescription = null,
                                 tint = rowColor,
                                 modifier = Modifier.size(12.dp)
                             )
                             Spacer(modifier = Modifier.width(2.dp))
                             Text(
-                                text = "${fmtPct(row.marginAfterPercentBargainPercent)}%",
+                                text = "${fmtPct(row.marginAfterDeductionPercent)}%",
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Black,
                                 color = rowColor,
@@ -537,5 +508,13 @@ private fun fmtPct(value: Double): String {
         value.toLong().toString()
     } else {
         String.format(Locale.US, "%.1f", value)
+    }
+}
+
+private fun fmtPct2(value: Double): String {
+    return when {
+        value > 0.0 && value < 0.1 -> String.format(Locale.US, "%.2f", value)
+        kotlin.math.abs(value - value.toLong()) < 0.05 -> value.toLong().toString()
+        else -> String.format(Locale.US, "%.1f", value)
     }
 }

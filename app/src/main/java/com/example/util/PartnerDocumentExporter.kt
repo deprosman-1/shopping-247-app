@@ -10,6 +10,7 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.example.data.model.AdminBargainConfig
 import com.example.data.model.PartnerFolderTransaction
 import com.example.data.model.PartnerOrganization
 import com.example.data.model.PartnerTransactionType
@@ -71,11 +72,12 @@ object PartnerDocumentExporter {
     fun writePartnerMouPdf(
         outputStream: OutputStream,
         partner: PartnerOrganization,
-        storeProfile: StoreProfileConfig
+        storeProfile: StoreProfileConfig,
+        adminBargainConfig: AdminBargainConfig? = null
     ) {
         val buffer = java.io.ByteArrayOutputStream()
         val richOk = try {
-            writeRichPartnerMouPdfWithAndroidFramework(buffer, partner, storeProfile)
+            writeRichPartnerMouPdfWithAndroidFramework(buffer, partner, storeProfile, adminBargainConfig)
             buffer.size() > 20
         } catch (_: Throwable) {
             false
@@ -83,16 +85,26 @@ object PartnerDocumentExporter {
         if (richOk) {
             outputStream.write(buffer.toByteArray())
         } else {
-            writeFallbackPlainMouPdf14(outputStream, partner, storeProfile)
+            writeFallbackPlainMouPdf14(outputStream, partner, storeProfile, adminBargainConfig)
         }
     }
 
     private fun writeFallbackPlainMouPdf14(
         outputStream: OutputStream,
         partner: PartnerOrganization,
-        storeProfile: StoreProfileConfig
+        storeProfile: StoreProfileConfig,
+        adminBargainConfig: AdminBargainConfig? = null
     ) {
         val naira = nairaFormatter()
+        val cfg = adminBargainConfig ?: AdminBargainConfig()
+        val minB = minOf(cfg.minBargainDeductibleAmount, cfg.maxBargainDeductibleAmount).coerceAtLeast(0.0).toInt()
+        val maxB = maxOf(cfg.minBargainDeductibleAmount, cfg.maxBargainDeductibleAmount).coerceAtLeast(minB.toDouble()).toInt()
+        val stepB = cfg.bargainStepAmount.coerceAtLeast(1.0).toInt()
+        val bargainClauseText = if (partner.bargainAgreed) {
+            "Bargain Rule: AGREED - Bracket N$minB to N$maxB (step N$stepB); instant approval inside, N$minB kind offer outside."
+        } else {
+            "Bargain Rule: DECLINED (Admin bracket N$minB to N$maxB, step N$stepB, N$minB kind offer does not apply)."
+        }
         val storeTitle = storeProfile.storeName.ifBlank { "Shoppapp" }.uppercase()
         val lines = listOf(
             "$storeTitle - MEMORANDUM OF UNDERSTANDING (PARTNERSHIP)",
@@ -109,6 +121,7 @@ object PartnerDocumentExporter {
             "Category: ${partner.primaryCategory} | Date: ${partner.agreementDate}",
             "Hosting Duration: ${partner.hostingDuration} | Monthly Fee: ${naira.format(partner.monthlyHostingPayment)}",
             "Commission: ${String.format(Locale.US, "%.1f", partner.stipulatedCommissionPercent)}% per product sold",
+            bargainClauseText,
             "Settlement Bank: ${partner.verifiedBusinessBankName.ifBlank { partner.paystackBankCode.ifBlank { "Conventional Nigerian Bank" } }} | Acct: ${partner.paystackAccountNumber} (${partner.paystackAccountName.ifBlank { partner.businessName }})",
             "Business Account Rule: Verifiable conventional Nigerian bank business account, N100,000 min residual balance deductible every 30 days.",
             "3. SIGNATORIES",
@@ -157,7 +170,8 @@ object PartnerDocumentExporter {
     private fun writeRichPartnerMouPdfWithAndroidFramework(
         outputStream: OutputStream,
         partner: PartnerOrganization,
-        storeProfile: StoreProfileConfig
+        storeProfile: StoreProfileConfig,
+        adminBargainConfig: AdminBargainConfig? = null
     ) {
         val doc = PdfDocument()
         try {
@@ -242,6 +256,21 @@ object PartnerDocumentExporter {
         y += 8f; canvas.drawLine(36f, y, 559f, y, linePaint); y += 22f
         canvas.drawText("4. WORKFLOW, AUTOMATED SPLIT & CONTRACT LIFECYCLE CLAUSES", 36f, y, sectionPaint); y += 16f
         val clausePaint = Paint().apply { color = Color.parseColor("#111827"); textSize = 9.0f; isAntiAlias = true }
+        val cfg = adminBargainConfig ?: AdminBargainConfig()
+        val minB = minOf(cfg.minBargainDeductibleAmount, cfg.maxBargainDeductibleAmount).coerceAtLeast(0.0)
+        val maxB = maxOf(cfg.minBargainDeductibleAmount, cfg.maxBargainDeductibleAmount).coerceAtLeast(minB)
+        val stepB = cfg.bargainStepAmount.coerceAtLeast(1.0)
+        val bargainClauses = if (partner.bargainAgreed) {
+            listOf(
+                "g) Price Bargain Rule (AGREED): Bracket ${naira.format(minB)}-${naira.format(maxB)} (step ${naira.format(stepB)}).",
+                "   Instant approval for proposals in bracket; ${naira.format(minB)} kind offer for offers outside bracket."
+            )
+        } else {
+            listOf(
+                "g) Price Bargain Rule (DECLINED): Active bracket ${naira.format(minB)}-${naira.format(maxB)} (step ${naira.format(stepB)})",
+                "   does not apply to this partner's hosted products unless enabled later in MOU."
+            )
+        }
         val clauses = listOf(
             "a) Partner uploads products & images strictly to Admin Control Room; verified items sync to Cloud.",
             "b) Automated Split: On customer payment, Shoppapp % deducts automatically; balance credits Partner.",
@@ -250,13 +279,13 @@ object PartnerDocumentExporter {
             "d) End of Hosting Period: Admin activates Catalog Lock (display-only; customer Add-to-Cart disabled).",
             "e) Renewal unlocks Catalog Lock; Termination authorizes Admin to delete all product images & info.",
             "f) Offline Sales: Partner logs in & Adds-to-Cart sold items to remove qty; usual MOU % split applies."
-        )
+        ) + bargainClauses
         clauses.forEach { clause ->
             canvas.drawText(clause.take(102), 36f, y, clausePaint)
-            y += 13.5f
+            y += 11.8f
         }
 
-        y += 12f
+        y += 8f
         val boxPaint = Paint().apply {
             color = Color.parseColor("#E2E8F0")
             style = Paint.Style.STROKE
@@ -292,13 +321,14 @@ object PartnerDocumentExporter {
     fun sharePartnerMouPdf(
         context: Context,
         partner: PartnerOrganization,
-        storeProfile: StoreProfileConfig
+        storeProfile: StoreProfileConfig,
+        adminBargainConfig: AdminBargainConfig? = null
     ) {
         try {
             val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
             val safeName = partner.id.replace(Regex("[^A-Za-z0-9._-]"), "_")
             val file = File(dir, "${safeName}_MOU.pdf")
-            FileOutputStream(file).use { out -> writePartnerMouPdf(out, partner, storeProfile) }
+            FileOutputStream(file).use { out -> writePartnerMouPdf(out, partner, storeProfile, adminBargainConfig) }
             val uri = FileProvider.getUriForFile(context, "com.aistudio.deprosboutique.kqwmxp.fileprovider", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/pdf"

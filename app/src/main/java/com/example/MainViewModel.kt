@@ -3869,14 +3869,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Admin Price Bargain Config State & Methods with Strong Persistence
     // Admin Price Bargain Config State & Methods with Strong Persistence
     private val _adminBargainConfig = MutableStateFlow(
-        AdminBargainConfig(
-            isActive = adminPrefs.getBoolean("bargain_is_active", true),
-            maxBargainDiscountPercent = adminPrefs.getFloat("bargain_max_discount_percent", 10.0f).toDouble(),
-            defaultBargainAmount = adminPrefs.getFloat("bargain_default_amount", 5000.0f).toDouble(),
-            designatedCategory = adminPrefs.getString("bargain_designated_category", "All") ?: "All",
-            minCheckoutThreshold = adminPrefs.getFloat("bargain_min_checkout_threshold", 0.0f).toDouble(),
-            categoryBargainAmounts = loadCategoryBargainAmounts()
-        )
+        run {
+            val savedMin = adminPrefs.getFloat("bargain_min_deductible_amount", 10.0f).toDouble().coerceAtLeast(0.0)
+            val savedMax = adminPrefs.getFloat("bargain_max_deductible_amount", 100.0f).toDouble().coerceAtLeast(savedMin)
+            val savedStep = adminPrefs.getFloat("bargain_step_amount", 5.0f).toDouble().coerceAtLeast(1.0)
+            AdminBargainConfig(
+                isActive = adminPrefs.getBoolean("bargain_is_active", true),
+                maxBargainDiscountPercent = adminPrefs.getFloat("bargain_max_discount_percent", 10.0f).toDouble(),
+                defaultBargainAmount = adminPrefs.getFloat("bargain_default_amount", savedMin.toFloat()).toDouble(),
+                designatedCategory = adminPrefs.getString("bargain_designated_category", "All") ?: "All",
+                minCheckoutThreshold = adminPrefs.getFloat("bargain_min_checkout_threshold", 0.0f).toDouble(),
+                categoryBargainAmounts = loadCategoryBargainAmounts(),
+                minBargainDeductibleAmount = savedMin,
+                maxBargainDeductibleAmount = savedMax,
+                bargainStepAmount = savedStep
+            )
+        }
     )
     val adminBargainConfig: StateFlow<AdminBargainConfig> = _adminBargainConfig.asStateFlow()
 
@@ -3885,7 +3893,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         com.example.data.model.ProductCategory.values().forEach { cat ->
             val key = "bargain_cat_${cat.displayName}"
             if (adminPrefs.contains(key)) {
-                map[cat.displayName] = adminPrefs.getFloat(key, 5000.0f).toDouble()
+                map[cat.displayName] = adminPrefs.getFloat(key, 10.0f).toDouble()
             }
         }
         return map
@@ -3893,14 +3901,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateBargainConfig(
         isActive: Boolean,
-        maxDiscountPercent: Double,
-        defaultAmount: Double = 5000.0,
+        maxDiscountPercent: Double = 10.0,
+        defaultAmount: Double? = null,
         designatedCategory: String = "All",
         minThreshold: Double = 0.0,
-        categoryAmounts: Map<String, Double> = emptyMap()
+        categoryAmounts: Map<String, Double> = emptyMap(),
+        minDeductibleAmount: Double = _adminBargainConfig.value.minBargainDeductibleAmount,
+        maxDeductibleAmount: Double = _adminBargainConfig.value.maxBargainDeductibleAmount,
+        stepAmount: Double = _adminBargainConfig.value.bargainStepAmount
     ) {
+        val safeMin = minOf(minDeductibleAmount, maxDeductibleAmount).coerceAtLeast(0.0)
+        val safeMax = maxOf(minDeductibleAmount, maxDeductibleAmount).coerceAtLeast(safeMin)
+        val safeStep = stepAmount.coerceAtLeast(1.0)
         val maxPct = maxDiscountPercent.coerceIn(0.1, 90.0)
-        val defAmt = defaultAmount.coerceAtLeast(0.0)
+        val defAmt = (defaultAmount ?: safeMin).coerceAtLeast(0.0)
         val threshold = minThreshold.coerceAtLeast(0.0)
 
         val editor = adminPrefs.edit()
@@ -3909,6 +3923,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putFloat("bargain_default_amount", defAmt.toFloat())
             .putString("bargain_designated_category", designatedCategory)
             .putFloat("bargain_min_checkout_threshold", threshold.toFloat())
+            .putFloat("bargain_min_deductible_amount", safeMin.toFloat())
+            .putFloat("bargain_max_deductible_amount", safeMax.toFloat())
+            .putFloat("bargain_step_amount", safeStep.toFloat())
 
         categoryAmounts.forEach { (cat, amt) ->
             editor.putFloat("bargain_cat_$cat", amt.toFloat())
@@ -3921,7 +3938,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             defaultBargainAmount = defAmt,
             designatedCategory = designatedCategory,
             categoryBargainAmounts = categoryAmounts,
-            minCheckoutThreshold = threshold
+            minCheckoutThreshold = threshold,
+            minBargainDeductibleAmount = safeMin,
+            maxBargainDeductibleAmount = safeMax,
+            bargainStepAmount = safeStep
         )
     }
 
@@ -4141,65 +4161,114 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val approvedPrice: Double,
         val approvedDiscountPercent: Double,
         val isCappedAtMax: Boolean,
-        val message: String
+        val message: String,
+        val approvedDeductionAmount: Double = 0.0,
+        val isKindOfferFallback: Boolean = false,
+        val minBracketAmount: Double = 0.0,
+        val maxBracketAmount: Double = 0.0
     )
 
-    fun evaluateBargain(
-        catalogPrice: Double,
-        proposedPrice: Double,
+    /**
+     * Evaluates a customer's proposed Naira deductible amount against the admin-configured
+     * minimum and maximum deductible bracket (e.g., ₦10 to ₦100, step ₦5).
+     * - Inside [min, max] (inclusive): Instant Approval for the exact proposed deduction.
+     * - Below min OR beyond max: Applies the lowest amount in the bracket (min) as a kind offer.
+     */
+    fun evaluateBargainDeduction(
+        checkoutTotal: Double,
+        proposedDeductionAmount: Double,
         category: String? = null
     ): BargainEvaluationResult {
         val config = _adminBargainConfig.value
         val nairaFormat = java.text.NumberFormat.getCurrencyInstance(java.util.Locale("en", "NG")).apply {
             maximumFractionDigits = 0
         }
+        val safeTotal = checkoutTotal.coerceAtLeast(0.0)
+        val minAmt = minOf(config.minBargainDeductibleAmount, config.maxBargainDeductibleAmount).coerceAtLeast(0.0)
+        val maxAmt = maxOf(config.minBargainDeductibleAmount, config.maxBargainDeductibleAmount).coerceAtLeast(minAmt)
 
-        if (proposedPrice >= catalogPrice || proposedPrice <= 0.0) {
+        if (!config.isActive || safeTotal <= 0.0) {
             return BargainEvaluationResult(
-                approvedPrice = catalogPrice,
+                approvedPrice = safeTotal,
                 approvedDiscountPercent = 0.0,
                 isCappedAtMax = false,
-                message = "Standard catalog price retained."
+                message = if (!config.isActive) "Price bargaining is currently deactivated by Admin." else "Standard checkout total retained.",
+                approvedDeductionAmount = 0.0,
+                isKindOfferFallback = false,
+                minBracketAmount = minAmt,
+                maxBracketAmount = maxAmt
             )
         }
 
-        // Check if designated to a specific category
         if (category != null && !isCategoryEligibleForBargain(category)) {
             return BargainEvaluationResult(
-                approvedPrice = catalogPrice,
+                approvedPrice = safeTotal,
                 approvedDiscountPercent = 0.0,
                 isCappedAtMax = true,
-                message = "Price bargaining is designated exclusively for '${config.designatedCategory}'. Standard catalog price applies for this item."
+                message = "Price bargaining is designated exclusively for '${config.designatedCategory}'. Standard catalog price applies for this item.",
+                approvedDeductionAmount = 0.0,
+                isKindOfferFallback = false,
+                minBracketAmount = minAmt,
+                maxBracketAmount = maxAmt
             )
         }
 
-        val requestedDiscountAmount = catalogPrice - proposedPrice
-        val requestedDiscountPercent = (requestedDiscountAmount / catalogPrice) * 100.0
-        val maxAllowed = config.maxBargainDiscountPercent
-        val defaultAmount = if (category != null) getDefaultBargainAmountForCategory(category) else config.defaultBargainAmount
-
-        // Effective max discount considers both percentage cap and default amount (capped at 90% of price)
-        val maxDiscountByPercent = catalogPrice * (maxAllowed / 100.0)
-        val effectiveMaxDiscount = maxOf(maxDiscountByPercent, defaultAmount).coerceAtMost(catalogPrice * 0.90)
-
-        return if (requestedDiscountAmount <= effectiveMaxDiscount) {
+        val isWithinBracket = proposedDeductionAmount >= minAmt && proposedDeductionAmount <= maxAmt
+        return if (isWithinBracket) {
+            val approvedDeduction = proposedDeductionAmount.coerceIn(0.0, safeTotal)
+            val newPayable = (safeTotal - approvedDeduction).coerceAtLeast(0.0)
+            val pct = if (safeTotal > 0.0) (approvedDeduction / safeTotal) * 100.0 else 0.0
             BargainEvaluationResult(
-                approvedPrice = proposedPrice,
-                approvedDiscountPercent = Math.round(requestedDiscountPercent * 10.0) / 10.0,
+                approvedPrice = newPayable,
+                approvedDiscountPercent = Math.round(pct * 100.0) / 100.0,
                 isCappedAtMax = false,
-                message = "Bargain Approved! You proposed ${nairaFormat.format(proposedPrice)} (${String.format(java.util.Locale.US, "%.1f", requestedDiscountPercent)}% off). Saved ${nairaFormat.format(requestedDiscountAmount)}!"
+                message = "Instant Approval! Your proposed deduction of ${nairaFormat.format(approvedDeduction)} is within the admin bracket (${nairaFormat.format(minAmt)} – ${nairaFormat.format(maxAmt)}). New payable balance: ${nairaFormat.format(newPayable)}!",
+                approvedDeductionAmount = approvedDeduction,
+                isKindOfferFallback = false,
+                minBracketAmount = minAmt,
+                maxBracketAmount = maxAmt
             )
         } else {
-            val cappedPrice = (catalogPrice - effectiveMaxDiscount).coerceAtLeast(catalogPrice * 0.10)
-            val savedAmount = catalogPrice - cappedPrice
-            val approvedPercent = (savedAmount / catalogPrice) * 100.0
+            val kindOfferDeduction = minAmt.coerceIn(0.0, safeTotal)
+            val newPayable = (safeTotal - kindOfferDeduction).coerceAtLeast(0.0)
+            val pct = if (safeTotal > 0.0) (kindOfferDeduction / safeTotal) * 100.0 else 0.0
+            val positionLabel = if (proposedDeductionAmount < minAmt) "below" else "beyond"
             BargainEvaluationResult(
-                approvedPrice = cappedPrice,
-                approvedDiscountPercent = Math.round(approvedPercent * 10.0) / 10.0,
+                approvedPrice = newPayable,
+                approvedDiscountPercent = Math.round(pct * 100.0) / 100.0,
                 isCappedAtMax = true,
-                message = "Bargain Approved at Admin Limit! You proposed a discount of ${nairaFormat.format(requestedDiscountAmount)}, capped at ${nairaFormat.format(effectiveMaxDiscount)}. Approved price: ${nairaFormat.format(cappedPrice)} (Saved ${nairaFormat.format(savedAmount)})!"
+                message = "Your proposed deduction of ${nairaFormat.format(proposedDeductionAmount.coerceAtLeast(0.0))} is $positionLabel the admin bracket (${nairaFormat.format(minAmt)} – ${nairaFormat.format(maxAmt)}). As a kind offer, we applied the lowest amount in the bracket: ${nairaFormat.format(kindOfferDeduction)} off! New payable balance: ${nairaFormat.format(newPayable)}.",
+                approvedDeductionAmount = kindOfferDeduction,
+                isKindOfferFallback = true,
+                minBracketAmount = minAmt,
+                maxBracketAmount = maxAmt
             )
         }
+    }
+
+    fun evaluateBargain(
+        catalogPrice: Double,
+        proposedPrice: Double,
+        category: String? = null
+    ): BargainEvaluationResult {
+        if (catalogPrice <= 0.0 || proposedPrice <= 0.0) {
+            return BargainEvaluationResult(
+                approvedPrice = catalogPrice,
+                approvedDiscountPercent = 0.0,
+                isCappedAtMax = false,
+                message = "Standard catalog price retained.",
+                approvedDeductionAmount = 0.0,
+                isKindOfferFallback = false,
+                minBracketAmount = _adminBargainConfig.value.minBargainDeductibleAmount,
+                maxBracketAmount = _adminBargainConfig.value.maxBargainDeductibleAmount
+            )
+        }
+        val requestedDeduction = catalogPrice - proposedPrice
+        return evaluateBargainDeduction(
+            checkoutTotal = catalogPrice,
+            proposedDeductionAmount = requestedDeduction,
+            category = category
+        )
     }
 
     private val appLaunchTimestampMs = System.currentTimeMillis()

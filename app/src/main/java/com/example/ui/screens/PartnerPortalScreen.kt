@@ -136,6 +136,7 @@ import com.example.ui.theme.OPayGreen
 import com.example.ui.theme.PaystackNavy
 import com.example.ui.theme.PaystackTeal
 import com.example.ui.theme.SuccessGreen
+import com.example.util.BargainProfitAnalytics
 import com.example.util.PartnerDocumentExporter
 import com.example.util.ProductImageHelper
 import java.text.NumberFormat
@@ -174,6 +175,14 @@ fun PartnerPortalScreen(
             maximumFractionDigits = 0
         }
     }
+    val bargainMin = minOf(adminBargainConfig.minBargainDeductibleAmount, adminBargainConfig.maxBargainDeductibleAmount).coerceAtLeast(0.0)
+    val bargainMax = maxOf(adminBargainConfig.minBargainDeductibleAmount, adminBargainConfig.maxBargainDeductibleAmount).coerceAtLeast(bargainMin)
+    val bargainStep = adminBargainConfig.bargainStepAmount.coerceAtLeast(1.0)
+    val bargainRangeLabel = "${nairaFormat.format(bargainMin)}–${nairaFormat.format(bargainMax)}"
+    val bargainBracketSummary = "$bargainRangeLabel (step ${nairaFormat.format(bargainStep)})"
+    val bargainPreviewAmounts = remember(bargainMin, bargainMax, bargainStep) {
+        BargainProfitAnalytics.generateBracketAmounts(bargainMin, bargainMax, bargainStep, maxChips = 8)
+    }
     val todayDateStr = remember {
         SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
     }
@@ -201,7 +210,7 @@ fun PartnerPortalScreen(
         if (uri != null && p != null) {
             try {
                 context.contentResolver.openOutputStream(uri)?.use { out ->
-                    PartnerDocumentExporter.writePartnerMouPdf(out, p, storeProfile)
+                    PartnerDocumentExporter.writePartnerMouPdf(out, p, storeProfile, adminBargainConfig)
                 }
                 Toast.makeText(context, "Signed MOU PDF saved!", Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {
@@ -455,6 +464,16 @@ fun PartnerPortalScreen(
                                                             fontSize = 11.sp,
                                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                                         )
+                                                        Text(
+                                                            text = if (p.bargainAgreed) {
+                                                                "Bargain MOU: Agreed ($bargainRangeLabel off • kind offer ${nairaFormat.format(bargainMin)})"
+                                                            } else {
+                                                                "Bargain MOU: Declined (Active bracket $bargainRangeLabel off)"
+                                                            },
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = if (p.bargainAgreed) CyberCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
                                                     }
                                                     Surface(
                                                         shape = RoundedCornerShape(8.dp),
@@ -472,7 +491,7 @@ fun PartnerPortalScreen(
                                                 Spacer(modifier = Modifier.height(6.dp))
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     OutlinedButton(
-                                                        onClick = { PartnerDocumentExporter.sharePartnerMouPdf(context, p, storeProfile) },
+                                                        onClick = { PartnerDocumentExporter.sharePartnerMouPdf(context, p, storeProfile, adminBargainConfig) },
                                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                                         modifier = Modifier.height(34.dp)
                                                     ) {
@@ -982,11 +1001,44 @@ fun PartnerPortalScreen(
                                                 color = CyberCyan
                                             )
                                             Text(
-                                                text = "Customers propose an offer at checkout up to ${adminBargainConfig.maxBargainDiscountPercent}% max discount (Scope: ${adminBargainConfig.designatedCategory}, Min Cart: ${nairaFormat.format(adminBargainConfig.minCheckoutThreshold)}). Accepting lets your products participate in instant price bargaining.",
+                                                text = "Customers propose a deductible amount at checkout between ${nairaFormat.format(bargainMin)} and ${nairaFormat.format(bargainMax)} (step ${nairaFormat.format(bargainStep)}) for instant approval; outside offers receive ${nairaFormat.format(bargainMin)} as a kind offer (Scope: ${adminBargainConfig.designatedCategory}, Min Cart: ${nairaFormat.format(adminBargainConfig.minCheckoutThreshold)}).",
                                                 fontSize = 10.5.sp,
                                                 lineHeight = 14.sp,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                bargainPreviewAmounts.forEach { amt ->
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = CyberCyan.copy(alpha = 0.12f),
+                                                        border = BorderStroke(0.8.dp, CyberCyan.copy(alpha = 0.45f))
+                                                    ) {
+                                                        Text(
+                                                            text = "-${nairaFormat.format(amt)}",
+                                                            fontSize = 9.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = CyberCyan,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = AccentGold.copy(alpha = 0.14f)
+                                                ) {
+                                                    Text(
+                                                        text = "Kind offer: ${nairaFormat.format(bargainMin)}",
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = AccentGold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                                         Column {
@@ -1029,7 +1081,13 @@ fun PartnerPortalScreen(
                                     FilterChip(
                                         selected = mouBargainAgreed,
                                         onClick = { mouBargainAgreed = !mouBargainAgreed },
-                                        label = { Text("Bargain Agreed", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                        label = {
+                                            Text(
+                                                text = if (mouBargainAgreed) "Bargain Agreed ($bargainRangeLabel)" else "Bargain Agreed",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        },
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("partner_mou_bargain_agreed_chip")
@@ -1051,6 +1109,15 @@ fun PartnerPortalScreen(
                                             .testTag("partner_mou_loyalty_agreed_chip")
                                     )
                                 }
+                                Text(
+                                    text = if (mouBargainAgreed) {
+                                        "MOU records your consent to the active price bargain bracket: $bargainBracketSummary, kind offer ${nairaFormat.format(bargainMin)}."
+                                    } else {
+                                        "Price bargain is currently declined for your MOU; you can opt in above to allow the $bargainRangeLabel deductible bracket."
+                                    },
+                                    fontSize = 10.sp,
+                                    color = if (mouBargainAgreed) CyberCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
 
@@ -1643,7 +1710,7 @@ fun PartnerPortalScreen(
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedButton(
-                                            onClick = { PartnerDocumentExporter.sharePartnerMouPdf(context, partner, storeProfile) },
+                                            onClick = { PartnerDocumentExporter.sharePartnerMouPdf(context, partner, storeProfile, adminBargainConfig) },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                             modifier = Modifier.height(34.dp)
                                         ) {
@@ -1878,6 +1945,16 @@ fun PartnerPortalScreen(
                                             fontWeight = FontWeight.Black,
                                             color = CyberCyan
                                         )
+                                        Text(
+                                            text = if (partner.bargainAgreed) {
+                                                "Active Bargain Rule: $bargainBracketSummary • In-bracket proposals get instant approval; outside offers get ${nairaFormat.format(bargainMin)} kind offer."
+                                            } else {
+                                                "Bargain Rule is turned off in your signed MOU (Admin bracket: $bargainRangeLabel off)."
+                                            },
+                                            fontSize = 10.sp,
+                                            lineHeight = 13.5.sp,
+                                            color = if (partner.bargainAgreed) MaterialTheme.colorScheme.onSurfaceVariant else AccentGold
+                                        )
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1888,22 +1965,33 @@ fun PartnerPortalScreen(
                                                 enabled = partner.bargainAgreed,
                                                 selected = uploadBargainActive && partner.bargainAgreed,
                                                 onClick = { uploadBargainActive = !uploadBargainActive },
-                                                label = { Text(if (partner.bargainAgreed) "Bargain Active" else "Bargain (MOU Off)", fontSize = 10.5.sp) },
-                                                modifier = Modifier.testTag("partner_upload_bargain_toggle")
+                                                label = {
+                                                    Text(
+                                                        if (partner.bargainAgreed) "Bargain Active ($bargainRangeLabel)" else "Bargain (MOU Off)",
+                                                        fontSize = 10.5.sp
+                                                    )
+                                                },
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("partner_upload_bargain_toggle")
                                             )
                                             FilterChip(
                                                 enabled = partner.promoAgreed,
                                                 selected = uploadPromoActive && partner.promoAgreed,
                                                 onClick = { uploadPromoActive = !uploadPromoActive },
                                                 label = { Text(if (partner.promoAgreed) "Promo Active" else "Promo (MOU Off)", fontSize = 10.5.sp) },
-                                                modifier = Modifier.testTag("partner_upload_promo_toggle")
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("partner_upload_promo_toggle")
                                             )
                                             FilterChip(
                                                 enabled = partner.loyaltyAgreed,
                                                 selected = uploadLoyaltyActive && partner.loyaltyAgreed,
                                                 onClick = { uploadLoyaltyActive = !uploadLoyaltyActive },
                                                 label = { Text(if (partner.loyaltyAgreed) "Loyalty Active" else "Loyalty (MOU Off)", fontSize = 10.5.sp) },
-                                                modifier = Modifier.testTag("partner_upload_loyalty_toggle")
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("partner_upload_loyalty_toggle")
                                             )
                                         }
 
@@ -2584,6 +2672,17 @@ fun PartnerPortalScreen(
                                         lineHeight = 14.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    Text(
+                                        text = if (loggedPartner.bargainAgreed) {
+                                            "• PRICE BARGAIN RULE (MOU AGREED): Deductible bracket $bargainBracketSummary — instant approval inside bracket, ${nairaFormat.format(bargainMin)} kind offer outside bracket."
+                                        } else {
+                                            "• PRICE BARGAIN RULE (MOU OFF): Admin bracket $bargainRangeLabel is currently disabled for your hosted SKUs."
+                                        },
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 14.sp,
+                                        color = if (loggedPartner.bargainAgreed) CyberCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
 
@@ -2777,7 +2876,11 @@ fun PartnerPortalScreen(
                                                         label = {
                                                             Text(
                                                                 text = if (agreedInMou) {
-                                                                    "$label: ${if (currentlyActive) "Active" else "Off"}"
+                                                                    if (key == "BARGAIN" && currentlyActive) {
+                                                                        "$label: Active ($bargainRangeLabel)"
+                                                                    } else {
+                                                                        "$label: ${if (currentlyActive) "Active" else "Off"}"
+                                                                    }
                                                                 } else {
                                                                     "$label (MOU Off)"
                                                                 },

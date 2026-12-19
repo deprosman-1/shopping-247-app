@@ -95,6 +95,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.MainViewModel
+import com.example.data.model.AdminBargainConfig
 import com.example.data.model.HostingPeriodUnit
 import com.example.data.model.PartnerAgreementStatus
 import com.example.data.model.PartnerFolderTransaction
@@ -138,6 +139,7 @@ fun AdminPartnerHubTab(
     val transactions by viewModel.partnerTransactions.collectAsState()
     val allProducts by viewModel.allProducts.collectAsState()
     val storeProfile by viewModel.storeProfile.collectAsState()
+    val adminBargainConfig by viewModel.adminBargainConfig.collectAsState()
     val isSupabaseBusy by viewModel.isSupabaseBusy.collectAsState()
     val interestOffers by viewModel.partnershipInterestRequests.collectAsState()
     val partnershipChatMessages by viewModel.partnershipChatMessages.collectAsState()
@@ -172,7 +174,7 @@ fun AdminPartnerHubTab(
         if (uri != null && p != null) {
             try {
                 context.contentResolver.openOutputStream(uri)?.use { out ->
-                    PartnerDocumentExporter.writePartnerMouPdf(out, p, storeProfile)
+                    PartnerDocumentExporter.writePartnerMouPdf(out, p, storeProfile, adminBargainConfig)
                 }
                 Toast.makeText(context, "MOU PDF saved to device!", Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {
@@ -362,6 +364,7 @@ fun AdminPartnerHubTab(
                 }
                 AdminPartnerAgreementsSection(
                     partners = partners,
+                    adminBargainConfig = adminBargainConfig,
                     nairaFormat = nairaFormat,
                     usdToNgnRate = usdToNgnRate,
                     usdRateSource = usdRateSource,
@@ -408,7 +411,7 @@ fun AdminPartnerHubTab(
                         )
                         Toast.makeText(context, "Partner MOU editable terms, identifier & accounts updated!", Toast.LENGTH_SHORT).show()
                     },
-                    onShareMouPdf = { p -> PartnerDocumentExporter.sharePartnerMouPdf(context, p, storeProfile) },
+                    onShareMouPdf = { p -> PartnerDocumentExporter.sharePartnerMouPdf(context, p, storeProfile, adminBargainConfig) },
                     onSaveMouPdf = { p ->
                         pendingMouForSave = p
                         saveMouPdfLauncher.launch("${p.id}_Signed_MOU.pdf")
@@ -419,6 +422,7 @@ fun AdminPartnerHubTab(
             1 -> AdminPartnerStagingBatchSection(
                 partners = partners,
                 submissions = submissions,
+                adminBargainConfig = adminBargainConfig,
                 isBusy = isSupabaseBusy,
                 nairaFormat = nairaFormat,
                 onVerifyAll = { partnerId ->
@@ -448,6 +452,7 @@ fun AdminPartnerHubTab(
                         submissions = submissions,
                         transactions = transactions,
                         allProducts = allProducts,
+                        adminBargainConfig = adminBargainConfig,
                         nairaFormat = nairaFormat,
                         onOpenFolder = { selectedFolderId = it.id }
                     )
@@ -635,6 +640,7 @@ fun AdminPartnerHubTab(
 
 @Composable
 private fun AdminPartnerMouFinancialAnalyzerCard(
+    adminBargainConfig: AdminBargainConfig,
     nairaFormat: NumberFormat,
     usdToNgnRate: Double,
     usdRateSource: String,
@@ -851,6 +857,30 @@ private fun AdminPartnerMouFinancialAnalyzerCard(
                         Text("Net Margin: ${String.format(Locale.US, "%.1f", analysis.netProfitMarginPercent)}%", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = AccentGold)
                         Text("Break-even: $breakEvenText", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
                     }
+                    val bargainMin = minOf(adminBargainConfig.minBargainDeductibleAmount, adminBargainConfig.maxBargainDeductibleAmount).coerceAtLeast(0.0)
+                    val bargainMax = maxOf(adminBargainConfig.minBargainDeductibleAmount, adminBargainConfig.maxBargainDeductibleAmount).coerceAtLeast(bargainMin)
+                    val bargainStep = adminBargainConfig.bargainStepAmount.coerceAtLeast(1.0)
+                    val projectedUnitsCount = projectedUnitsInput.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                    val maxMonthlyBargainExposure = bargainMax * projectedUnitsCount
+                    val postBargainNetProfit = analysis.postTaxNetProfitNaira - maxMonthlyBargainExposure
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Bargain Bracket (Kind offer ${nairaFormat.format(bargainMin)})", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${nairaFormat.format(bargainMin)}–${nairaFormat.format(bargainMax)} (step ${nairaFormat.format(bargainStep)})", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = CyberCyan)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Max Bargain Exposure ($projectedUnitsCount units)", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("-${nairaFormat.format(maxMonthlyBargainExposure)}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = AccentGold)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Est. Profit After Max Bargain", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = nairaFormat.format(postBargainNetProfit),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (postBargainNetProfit >= 0.0) SuccessGreen else Color(0xFFEF4444)
+                        )
+                    }
                 }
             }
         }
@@ -860,6 +890,7 @@ private fun AdminPartnerMouFinancialAnalyzerCard(
 @Composable
 private fun AdminPartnerAgreementsSection(
     partners: List<PartnerOrganization>,
+    adminBargainConfig: AdminBargainConfig,
     nairaFormat: NumberFormat,
     usdToNgnRate: Double,
     usdRateSource: String,
@@ -874,7 +905,13 @@ private fun AdminPartnerAgreementsSection(
     var modelHostingFee by rememberSaveable { mutableStateOf("25000") }
     var modelCommissionPct by rememberSaveable { mutableStateOf("12.0") }
 
+    val bargainMin = minOf(adminBargainConfig.minBargainDeductibleAmount, adminBargainConfig.maxBargainDeductibleAmount).coerceAtLeast(0.0)
+    val bargainMax = maxOf(adminBargainConfig.minBargainDeductibleAmount, adminBargainConfig.maxBargainDeductibleAmount).coerceAtLeast(bargainMin)
+    val bargainStep = adminBargainConfig.bargainStepAmount.coerceAtLeast(1.0)
+    val bargainRangeLabel = "${nairaFormat.format(bargainMin)}–${nairaFormat.format(bargainMax)}"
+
     AdminPartnerMouFinancialAnalyzerCard(
+        adminBargainConfig = adminBargainConfig,
         nairaFormat = nairaFormat,
         usdToNgnRate = usdToNgnRate,
         usdRateSource = usdRateSource,
@@ -1021,6 +1058,26 @@ private fun AdminPartnerAgreementsSection(
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold
                         )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (partner.bargainAgreed) CyberCyan.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        border = BorderStroke(1.dp, if (partner.bargainAgreed) CyberCyan.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (partner.bargainAgreed) "Price Bargain MOU Rule: AGREED" else "Price Bargain MOU Rule: DECLINED",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (partner.bargainAgreed) CyberCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Active Bracket: $bargainRangeLabel (step ${nairaFormat.format(bargainStep)}) • Instant approval inside range; ${nairaFormat.format(bargainMin)} kind offer outside range.",
+                                fontSize = 10.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     if (partner.sampleProductName.isNotBlank() || partner.sampleProductImageUrl.isNotBlank()) {
                         Surface(
@@ -1424,6 +1481,7 @@ private fun AdminPartnerAgreementsSection(
 private fun AdminPartnerStagingBatchSection(
     partners: List<PartnerOrganization>,
     submissions: List<PartnerProductSubmission>,
+    adminBargainConfig: AdminBargainConfig,
     isBusy: Boolean,
     nairaFormat: NumberFormat,
     onVerifyAll: (String?) -> Unit,
@@ -1432,6 +1490,10 @@ private fun AdminPartnerStagingBatchSection(
     onBatchUploadToCloud: (String?) -> Unit
 ) {
     val context = LocalContext.current
+    val bargainMin = minOf(adminBargainConfig.minBargainDeductibleAmount, adminBargainConfig.maxBargainDeductibleAmount).coerceAtLeast(0.0)
+    val bargainMax = maxOf(adminBargainConfig.minBargainDeductibleAmount, adminBargainConfig.maxBargainDeductibleAmount).coerceAtLeast(bargainMin)
+    val bargainStep = adminBargainConfig.bargainStepAmount.coerceAtLeast(1.0)
+    val bargainRangeLabel = "${nairaFormat.format(bargainMin)}–${nairaFormat.format(bargainMax)}"
     var partnerFilterId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingSub by remember { mutableStateOf<PartnerProductSubmission?>(null) }
     var zoomingImageUrl by remember { mutableStateOf<String?>(null) }
@@ -1560,6 +1622,16 @@ private fun AdminPartnerStagingBatchSection(
                                 color = CyberCyan,
                                 fontWeight = FontWeight.Bold
                             )
+                            Text(
+                                text = if (sub.isBargainActive) {
+                                    "Bargain: On ($bargainRangeLabel • kind offer ${nairaFormat.format(bargainMin)})"
+                                } else {
+                                    "Bargain: Off (Bracket $bargainRangeLabel)"
+                                },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (sub.isBargainActive) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
@@ -1614,6 +1686,11 @@ private fun AdminPartnerStagingBatchSection(
     editingSub?.let { target ->
         EditStagedProductDialog(
             submission = target,
+            bargainRuleSummary = if (target.isBargainActive) {
+                "Bargain Active: $bargainRangeLabel (step ${nairaFormat.format(bargainStep)} • kind offer ${nairaFormat.format(bargainMin)})"
+            } else {
+                "Bargain Disabled for this staged SKU (Admin bracket: $bargainRangeLabel)"
+            },
             onDismiss = { editingSub = null },
             onSave = { cat, name, brand, qty, sizes, price, promo, comm, batch, note ->
                 onUpdateSubmission(target.id, cat, name, brand, qty, sizes, price, promo, comm, batch, note)
@@ -1631,6 +1708,7 @@ private fun AdminPartnerStagingBatchSection(
 @Composable
 private fun EditStagedProductDialog(
     submission: PartnerProductSubmission,
+    bargainRuleSummary: String,
     onDismiss: () -> Unit,
     onSave: (String, String, String, Int, String, Double, Int, Double, String, String) -> Unit
 ) {
@@ -1653,6 +1731,20 @@ private fun EditStagedProductDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = CyberCyan.copy(alpha = 0.1f),
+                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = bargainRuleSummary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CyberCyan,
+                        modifier = Modifier.padding(8.dp)
+                    )
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     ProductCategory.entries.forEach { c ->
                         FilterChip(selected = cat == c.displayName, onClick = { cat = c.displayName }, label = { Text(c.displayName, fontSize = 10.sp) })
@@ -1702,6 +1794,7 @@ private fun AdminPartnerFolderListSection(
     submissions: List<PartnerProductSubmission>,
     transactions: List<PartnerFolderTransaction>,
     allProducts: List<com.example.data.model.Product>,
+    adminBargainConfig: AdminBargainConfig,
     nairaFormat: NumberFormat,
     onOpenFolder: (PartnerOrganization) -> Unit
 ) {
@@ -1710,6 +1803,9 @@ private fun AdminPartnerFolderListSection(
         return
     }
 
+    val bargainMin = minOf(adminBargainConfig.minBargainDeductibleAmount, adminBargainConfig.maxBargainDeductibleAmount).coerceAtLeast(0.0)
+    val bargainMax = maxOf(adminBargainConfig.minBargainDeductibleAmount, adminBargainConfig.maxBargainDeductibleAmount).coerceAtLeast(bargainMin)
+    val bargainRangeLabel = "${nairaFormat.format(bargainMin)}–${nairaFormat.format(bargainMax)}"
     val nowMs = System.currentTimeMillis()
     partners.forEach { folder ->
         val fProds = allProducts.filter { it.partnerId == folder.id }
@@ -1795,6 +1891,16 @@ private fun AdminPartnerFolderListSection(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = SuccessGreen
+                    )
+                    Text(
+                        text = if (folder.bargainAgreed) {
+                            "Bargain MOU: Agreed ($bargainRangeLabel • kind offer ${nairaFormat.format(bargainMin)})"
+                        } else {
+                            "Bargain MOU: Off"
+                        },
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (folder.bargainAgreed) CyberCyan else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Icon(Icons.Default.Analytics, contentDescription = "Open Folder Analytics", tint = CyberCyan)

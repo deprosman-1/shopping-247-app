@@ -71,4 +71,45 @@ class BargainProfitAnalyticsTest {
         assertEquals(72.5, BargainProfitAnalytics.deriveCategoryAverageCostRatioPercent(products, "All"), 0.01)
         assertEquals(70.0, BargainProfitAnalytics.deriveCategoryAverageCostRatioPercent(emptyList(), "Shoes"), 0.01)
     }
+
+    @Test
+    fun generateBracketAmounts_producesExactStepSequenceForTenToHundredByFive() {
+        val amounts = BargainProfitAnalytics.generateBracketAmounts(
+            minAmount = 10.0,
+            maxAmount = 100.0,
+            stepAmount = 5.0
+        )
+        assertEquals(19, amounts.size)
+        assertEquals(10.0, amounts.first(), 0.01)
+        assertEquals(15.0, amounts[1], 0.01)
+        assertEquals(20.0, amounts[2], 0.01)
+        assertEquals(25.0, amounts[3], 0.01)
+        assertEquals(100.0, amounts.last(), 0.01)
+    }
+
+    @Test
+    fun computeBracketAnalysis_evaluatesMinKindOfferMaxCapAndBreakEven() {
+        val analysis = BargainProfitAnalytics.computeBracketAnalysis(
+            checkoutTotalPayable = 5_000.0,
+            minDeductibleAmount = 10.0,
+            maxDeductibleAmount = 100.0,
+            stepAmount = 5.0,
+            costRatioPercent = 70.0
+        )
+        // Cost = 3,500; profit before = 1,500; break-even deductible = 1,500
+        assertEquals(3_500.0, analysis.costBasisAmount, 0.01)
+        assertEquals(1_500.0, analysis.profitBeforeBargain, 0.01)
+        assertEquals(1_500.0, analysis.breakEvenMaxDeductibleAmount, 0.01)
+        assertEquals(4_990.0, analysis.minRow.payableAfterDeduction, 0.01)
+        assertEquals(1_490.0, analysis.minRow.profitAfterDeduction, 0.01)
+        assertTrue(analysis.minRow.isMinKindOffer)
+        assertEquals(4_900.0, analysis.maxRow.payableAfterDeduction, 0.01)
+        assertEquals(1_400.0, analysis.maxRow.profitAfterDeduction, 0.01)
+        assertTrue(analysis.maxRow.isMaxCap)
+        assertEquals(ProfitHealthStatus.HEALTHY, analysis.healthStatus)
+        assertTrue(analysis.stepRows.size >= 3)
+        assertEquals(10.0, analysis.stepRows.first().deductibleAmount, 0.01)
+        assertEquals(100.0, analysis.stepRows.last().deductibleAmount, 0.01)
+    }
 }
+

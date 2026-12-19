@@ -3510,9 +3510,6 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                 } else {
                     cfg.designatedCategory
                 }
-                val progressFraction = if (cfg.claimableTotalReward > 0.0) {
-                    (specialLoyaltyStatus.earnedProgressAmount / cfg.claimableTotalReward).toFloat().coerceIn(0f, 1f)
-                } else 0f
                 val loyaltyCtx = LocalContext.current
                 val visitsCountingCurrent = specialLoyaltyStatus.qualifyingPriorVisitsInWindow +
                     if (specialLoyaltyStatus.currentCartEligibleForVisit) 1 else 0
@@ -3578,11 +3575,10 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                 )
                             }
                         }
-                        LinearProgressIndicator(
-                            progress = { progressFraction },
-                            color = if (specialLoyaltyStatus.isClaimBoxActivated) SuccessGreen else AccentGold,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp))
+                        com.example.ui.components.LoyaltyVisitProgressBar(
+                            status = specialLoyaltyStatus,
+                            currentCheckoutSubtotal = (subtotal - couponDiscountAmount).coerceAtLeast(0.0),
+                            nairaFormat = nairaFormat
                         )
                         if (specialLoyaltyStatus.isClaimBoxActivated) {
                             Button(
@@ -3603,9 +3599,9 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("checkout_claim_special_loyalty_button")
                             ) {
                                 Text(
-                                    text = if (claimSpecialLoyaltyOffer) "✅ CLAIMED -${nairaFormat.format(specialLoyaltyDiscountAmount)}" else "🎁 CLAIM -${nairaFormat.format(specialLoyaltyStatus.claimableAmount)}",
+                                    text = if (claimSpecialLoyaltyOffer) "✅ LOYALTY CLAIMED (-${nairaFormat.format(specialLoyaltyDiscountAmount)})" else "🎁 CLAIM LOYALTY (-${nairaFormat.format(specialLoyaltyStatus.claimableAmount)})",
                                     fontWeight = FontWeight.Black,
-                                    fontSize = 12.sp
+                                    fontSize = 12.5.sp
                                 )
                             }
                         } else {
@@ -3619,11 +3615,24 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                 }
             }
 
-            // COMPACT CHECKOUT PRICE BARGAIN BOX
+            // COMPACT CHECKOUT PRICE BARGAIN BOX (MIN-MAX DEDUCTIBLE BRACKET)
             val bargainConfig by viewModel.adminBargainConfig.collectAsState()
-            val isEligible = bargainConfig.isActive && (bargainConfig.minCheckoutThreshold <= 0.0 || effectivePayableTotal >= bargainConfig.minCheckoutThreshold)
+            val preBargainMerchandiseForCheck = (subtotal - couponDiscountAmount - loyaltyDiscountAmount).coerceAtLeast(0.0)
+            val preBargainPayableForCheck = (preBargainMerchandiseForCheck + deliveryFee + vatAmount).coerceAtLeast(0.0)
+            val isEligible = bargainConfig.isActive && (bargainConfig.minCheckoutThreshold <= 0.0 || preBargainPayableForCheck >= bargainConfig.minCheckoutThreshold)
+            val minBracketAmt = minOf(bargainConfig.minBargainDeductibleAmount, bargainConfig.maxBargainDeductibleAmount).coerceAtLeast(0.0)
+            val maxBracketAmt = maxOf(bargainConfig.minBargainDeductibleAmount, bargainConfig.maxBargainDeductibleAmount).coerceAtLeast(minBracketAmt)
+            val bracketStepAmt = bargainConfig.bargainStepAmount.coerceAtLeast(1.0)
+            val bracketChips = remember(minBracketAmt, maxBracketAmt, bracketStepAmt) {
+                com.example.util.BargainProfitAnalytics.generateBracketAmounts(
+                    minAmount = minBracketAmt,
+                    maxAmount = maxBracketAmt,
+                    stepAmount = bracketStepAmt,
+                    maxChips = 25
+                )
+            }
             var localBargainMsg by remember { mutableStateOf("") }
-            var localIsCapped by remember { mutableStateOf(false) }
+            var localIsKindOfferFallback by remember { mutableStateOf(false) }
             val bargainCtx = LocalContext.current
 
             Card(
@@ -3656,16 +3665,41 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                     color = if (isEligible) CyberCyan else MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = if (isEligible) "Unlocked • Propose discount or apply default offer" else "Min ${nairaFormat.format(bargainConfig.minCheckoutThreshold)} to unlock",
+                                    text = when {
+                                        !bargainConfig.isActive -> "Bargaining is currently paused by Admin"
+                                        !isEligible -> "Min ${nairaFormat.format(bargainConfig.minCheckoutThreshold)} checkout to unlock"
+                                        else -> "Deduct ${nairaFormat.format(minBracketAmt)} – ${nairaFormat.format(maxBracketAmt)} off total • Instant Approval"
+                                    },
                                     fontSize = 10.5.sp,
                                     color = if (isEligible) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
+                        if (isEligible) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = AccentGold.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.55f))
+                            ) {
+                                Text(
+                                    text = "${nairaFormat.format(minBracketAmt)}–${nairaFormat.format(maxBracketAmt)}",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = AccentGold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
 
-                    if (!isEligible) {
-                        val remainingAmount = (bargainConfig.minCheckoutThreshold - total).coerceAtLeast(0.0)
+                    if (!bargainConfig.isActive) {
+                        Text(
+                            text = "Price bargaining is temporarily turned off in Admin Control Room.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (!isEligible) {
+                        val remainingAmount = (bargainConfig.minCheckoutThreshold - preBargainPayableForCheck).coerceAtLeast(0.0)
                         OutlinedButton(
                             onClick = {
                                 viewModel.autoUnlockBargainByBoostingQuantity()
@@ -3685,32 +3719,73 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                             )
                         }
                     } else {
-                        val preBargainMerchandise = (subtotal - couponDiscountAmount - loyaltyDiscountAmount).coerceAtLeast(0.0)
-                        val preBargainPayable = (preBargainMerchandise + deliveryFee + vatAmount).coerceAtLeast(0.0)
-                        val defaultDiscountedMerch = (preBargainMerchandise - bargainConfig.defaultBargainAmount).coerceAtLeast(preBargainMerchandise * 0.10)
-                        val defaultFinalAfterBargain = (defaultDiscountedMerch + deliveryFee + vatAmount).coerceAtLeast(0.0)
+                        val preBargainMerchandise = preBargainMerchandiseForCheck
+                        val preBargainPayable = preBargainPayableForCheck
 
+                        Text(
+                            text = "Pick an instant-approval deduction (${nairaFormat.format(minBracketAmt)} to ${nairaFormat.format(maxBracketAmt)}) or propose your own amount:",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        // Quick Bracket Chips (e.g., ₦10, ₦15, ₦20, ₦25, ..., ₦100)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            bracketChips.forEach { amt ->
+                                val isChosen = safeBargainDiscount > 0.0 && kotlin.math.abs(safeBargainDiscount - amt) < 0.01
+                                FilterChip(
+                                    selected = isChosen,
+                                    onClick = {
+                                        onProposedBargainInputChange(amt.toLong().toString())
+                                        val res = viewModel.evaluateBargainDeduction(preBargainPayable, amt)
+                                        localBargainMsg = res.message
+                                        localIsKindOfferFallback = res.isKindOfferFallback
+                                        onBargainPriceApplied(res.approvedDeductionAmount, res.message, res.isKindOfferFallback)
+                                        Toast.makeText(bargainCtx, "Instant Approval: -${nairaFormat.format(res.approvedDeductionAmount)}", Toast.LENGTH_SHORT).show()
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "-${nairaFormat.format(amt)}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    },
+                                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = SuccessGreen,
+                                        selectedLabelColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.testTag("checkout_bargain_chip_${amt.toLong()}")
+                                )
+                            }
+                        }
+
+                        // Quick 1-Tap Lowest Kind-Offer Deduction Button
                         Button(
                             onClick = {
-                                onProposedBargainInputChange(defaultFinalAfterBargain.toLong().toString())
-                                val res = viewModel.evaluateBargain(preBargainMerchandise, defaultDiscountedMerch)
-                                val discountAmt = (preBargainMerchandise - res.approvedPrice).coerceAtLeast(0.0)
+                                onProposedBargainInputChange(minBracketAmt.toLong().toString())
+                                val res = viewModel.evaluateBargainDeduction(preBargainPayable, minBracketAmt)
                                 localBargainMsg = res.message
-                                localIsCapped = res.isCappedAtMax
-                                onBargainPriceApplied(discountAmt, res.message, res.isCappedAtMax)
-                                Toast.makeText(bargainCtx, "Applied Admin Default Bargain Offer!", Toast.LENGTH_SHORT).show()
+                                localIsKindOfferFallback = res.isKindOfferFallback
+                                onBargainPriceApplied(res.approvedDeductionAmount, res.message, res.isKindOfferFallback)
+                                Toast.makeText(bargainCtx, "Applied ${nairaFormat.format(res.approvedDeductionAmount)} Instant Deduction!", Toast.LENGTH_SHORT).show()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = Color.Black),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("apply_default_bargain_checkout_button")
                         ) {
                             Text(
-                                text = "⚡ Save ${nairaFormat.format(bargainConfig.defaultBargainAmount)} (Pay ${nairaFormat.format(defaultFinalAfterBargain)})",
+                                text = "Apply Instant Deduction: -${nairaFormat.format(minBracketAmt)} (Pay ${nairaFormat.format((preBargainPayable - minBracketAmt).coerceAtLeast(0.0))})",
                                 fontWeight = FontWeight.Black,
-                                fontSize = 12.sp
+                                fontSize = 11.5.sp
                             )
                         }
 
+                        // Propose Custom Deductible Amount (₦)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -3718,42 +3793,93 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         ) {
                             OutlinedTextField(
                                 value = proposedBargainInput,
-                                onValueChange = onProposedBargainInputChange,
-                                placeholder = { Text("Custom ₦") },
-                                label = { Text("Custom Offer (₦)") },
+                                onValueChange = { onProposedBargainInputChange(it.filter { ch -> ch.isDigit() || ch == '.' }) },
+                                placeholder = { Text("e.g. ${((minBracketAmt + maxBracketAmt) / 2).toLong()}") },
+                                label = { Text("Deduct Amount (₦ off)") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.weight(1f).testTag("checkout_bargain_input")
                             )
                             Button(
                                 onClick = {
-                                    val proposed = proposedBargainInput.toDoubleOrNull() ?: 0.0
-                                    if (proposed <= 0.0) {
-                                        Toast.makeText(bargainCtx, "Enter a valid amount", Toast.LENGTH_SHORT).show()
+                                    val proposedDeduction = proposedBargainInput.toDoubleOrNull()
+                                    if (proposedDeduction == null || proposedDeduction < 0.0) {
+                                        Toast.makeText(bargainCtx, "Enter a valid deductible amount in ₦", Toast.LENGTH_SHORT).show()
                                         return@Button
                                     }
-                                    val res = viewModel.evaluateBargain(preBargainPayable, proposed)
-                                    val discountAmt = (preBargainPayable - res.approvedPrice).coerceAtLeast(0.0)
+                                    val res = viewModel.evaluateBargainDeduction(preBargainPayable, proposedDeduction)
                                     localBargainMsg = res.message
-                                    localIsCapped = res.isCappedAtMax
-                                    onBargainPriceApplied(discountAmt, res.message, res.isCappedAtMax)
-                                    Toast.makeText(bargainCtx, if (res.isCappedAtMax) "Bargain Capped!" else "Bargain Applied!", Toast.LENGTH_SHORT).show()
+                                    localIsKindOfferFallback = res.isKindOfferFallback
+                                    onBargainPriceApplied(res.approvedDeductionAmount, res.message, res.isKindOfferFallback)
+                                    Toast.makeText(
+                                        bargainCtx,
+                                        if (res.isKindOfferFallback) {
+                                            "Kind Offer Applied: -${nairaFormat.format(res.approvedDeductionAmount)}"
+                                        } else {
+                                            "Instant Approval: -${nairaFormat.format(res.approvedDeductionAmount)}"
+                                        },
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.heightIn(min = 50.dp)
+                                modifier = Modifier.heightIn(min = 50.dp).testTag("apply_checkout_bargain_button")
                             ) {
                                 Text("APPLY", fontWeight = FontWeight.Bold)
                             }
                         }
 
-                        if (localBargainMsg.isNotBlank()) {
-                            Text(
-                                text = localBargainMsg,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (localIsCapped) AccentGold else SuccessGreen
-                            )
+                        Text(
+                            text = "Note: Offers below ${nairaFormat.format(minBracketAmt)} or above ${nairaFormat.format(maxBracketAmt)} automatically receive ${nairaFormat.format(minBracketAmt)} off as a kind offer.",
+                            fontSize = 9.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        // Live Updated Payable Balance Display
+                        if (safeBargainDiscount > 0.0 || localBargainMsg.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (localIsKindOfferFallback) AccentGold.copy(alpha = 0.14f) else SuccessGreen.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, if (localIsKindOfferFallback) AccentGold else SuccessGreen),
+                                modifier = Modifier.fillMaxWidth().testTag("checkout_bargain_result_banner")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (localIsKindOfferFallback) "KIND OFFER APPLIED (${nairaFormat.format(safeBargainDiscount)} OFF)" else "INSTANT APPROVAL (-${nairaFormat.format(safeBargainDiscount)})",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = if (localIsKindOfferFallback) AccentGold else SuccessGreen
+                                    )
+                                    if (localBargainMsg.isNotBlank()) {
+                                        Text(
+                                            text = localBargainMsg,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Original: ${nairaFormat.format(preBargainPayable)}",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "New Payable: ${nairaFormat.format(effectivePayableTotal)}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = SuccessGreen,
+                                            modifier = Modifier.testTag("checkout_bargain_new_payable_text")
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

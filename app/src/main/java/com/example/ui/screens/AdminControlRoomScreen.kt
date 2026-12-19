@@ -3730,8 +3730,8 @@ private fun ProductManagementTab(
                     // REAL-TIME PRICE FIXING & PROFIT FEASIBILITY SIMULATION BOX (NGN + USD)
                     var targetMarginPct by remember { mutableIntStateOf(25) }
                     var simExtraDiscountInput by remember { mutableStateOf("0") }
-                    var simBargainPctInput by remember(adminBargainConfig.maxBargainDiscountPercent) {
-                        mutableStateOf(adminBargainConfig.maxBargainDiscountPercent.toInt().toString())
+                    var simBargainDeductInput by remember(adminBargainConfig.maxBargainDeductibleAmount) {
+                        mutableStateOf(adminBargainConfig.maxBargainDeductibleAmount.toLong().toString())
                     }
 
                     val formPriceVal = basePrice.toDoubleOrNull() ?: 0.0
@@ -3740,20 +3740,20 @@ private fun ProductManagementTab(
                     val productPromoInput = discountPercent.toIntOrNull()?.coerceIn(0, 90) ?: 0
                     val effectivePromoPercent = if (productPromoInput > 0) productPromoInput else activeCategoryPromo
                     val extraDiscountPct = simExtraDiscountInput.toIntOrNull()?.coerceIn(0, 90) ?: 0
-                    val simulatedBargainPct = simBargainPctInput.toIntOrNull()?.coerceIn(0, 90)
-                        ?: adminBargainConfig.maxBargainDiscountPercent.toInt().coerceIn(0, 90)
-                    val combinedWorstDropPct = (effectivePromoPercent + extraDiscountPct + simulatedBargainPct).coerceIn(0, 95)
+                    val simulatedBargainDeduct = simBargainDeductInput.toDoubleOrNull()?.coerceAtLeast(0.0)
+                        ?: adminBargainConfig.maxBargainDeductibleAmount.coerceAtLeast(0.0)
+                    val combinedWorstDropPct = (effectivePromoPercent + extraDiscountPct).coerceIn(0, 95)
 
                     val safeFx = usdToNgnRate.coerceAtLeast(1.0)
                     val fmtUsd = { ngn: Double -> "$" + String.format(Locale.US, "%,.2f", ngn / safeFx) }
                     val retentionFactor = (1.0 - (combinedWorstDropPct / 100.0)).coerceAtLeast(0.10)
                     val targetMarginRatio = (targetMarginPct / 100.0).coerceIn(0.05, 0.75)
                     val recommendedSafePrice = if (formCostVal > 0.0) {
-                        val minFromTargetMargin = formCostVal / ((1.0 - targetMarginRatio) * retentionFactor)
+                        val minFromTargetMargin = (formCostVal + simulatedBargainDeduct) / ((1.0 - targetMarginRatio) * retentionFactor)
                         kotlin.math.ceil(minFromTargetMargin / 100.0) * 100.0
                     } else 0.0
                     val breakEvenSafePrice = if (formCostVal > 0.0) {
-                        kotlin.math.ceil((formCostVal / retentionFactor) / 100.0) * 100.0
+                        kotlin.math.ceil(((formCostVal + simulatedBargainDeduct) / retentionFactor) / 100.0) * 100.0
                     } else 0.0
 
                     if (formPriceVal > 0.0 || formCostVal > 0.0) {
@@ -3768,11 +3768,11 @@ private fun ProductManagementTab(
                         val promoProfit = promoPrice - formCostVal
                         val promoMargin = if (promoPrice > 0.0) (promoProfit / promoPrice) * 100.0 else 0.0
 
-                        val bargainPrice = formPriceVal * (1.0 - (simulatedBargainPct / 100.0))
+                        val bargainPrice = (formPriceVal - simulatedBargainDeduct).coerceAtLeast(0.0)
                         val bargainProfit = bargainPrice - formCostVal
                         val bargainMargin = if (bargainPrice > 0.0) (bargainProfit / bargainPrice) * 100.0 else 0.0
 
-                        val worstCasePrice = formPriceVal * (1.0 - (combinedWorstDropPct / 100.0))
+                        val worstCasePrice = (formPriceVal * (1.0 - (combinedWorstDropPct / 100.0)) - simulatedBargainDeduct).coerceAtLeast(0.0)
                         val worstCaseProfit = worstCasePrice - formCostVal
                         val worstCaseMargin = if (worstCasePrice > 0.0) (worstCaseProfit / worstCasePrice) * 100.0 else 0.0
 
@@ -3836,9 +3836,9 @@ private fun ProductManagementTab(
                                             .testTag("admin_sim_discount_input")
                                     )
                                     OutlinedTextField(
-                                        value = simBargainPctInput,
-                                        onValueChange = { simBargainPctInput = it.filter { c -> c.isDigit() }.take(2) },
-                                        label = { Text("Sim Bargain %", fontSize = 10.sp) },
+                                        value = simBargainDeductInput,
+                                        onValueChange = { simBargainDeductInput = it.filter { c -> c.isDigit() }.take(7) },
+                                        label = { Text("Sim Bargain (₦)", fontSize = 10.sp) },
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         singleLine = true,
                                         modifier = Modifier
@@ -3928,12 +3928,12 @@ private fun ProductManagementTab(
                                         color = if (promoProfit >= 0) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFDC2626)
                                     )
                                     Text(
-                                        text = "• Under Price Bargain ($simulatedBargainPct% offer): ${nairaFormat.format(bargainPrice)} (${fmtUsd(bargainPrice)}) -> Profit: ${if (bargainProfit >= 0) "+" else ""}${nairaFormat.format(bargainProfit)} (${fmtUsd(bargainProfit)}, ${String.format(Locale.US, "%.1f", bargainMargin)}%)",
+                                        text = "• Under Price Bargain (-${nairaFormat.format(simulatedBargainDeduct)} max bracket): ${nairaFormat.format(bargainPrice)} (${fmtUsd(bargainPrice)}) -> Profit: ${if (bargainProfit >= 0) "+" else ""}${nairaFormat.format(bargainProfit)} (${fmtUsd(bargainProfit)}, ${String.format(Locale.US, "%.1f", bargainMargin)}%)",
                                         fontSize = 10.5.sp,
                                         color = if (bargainProfit >= 0) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFDC2626)
                                     )
                                     Text(
-                                        text = "• Worst-Case (Discount+Promo+Bargain -$combinedWorstDropPct%): ${nairaFormat.format(worstCasePrice)} -> Net: ${if (worstCaseProfit >= 0) "+" else ""}${nairaFormat.format(worstCaseProfit)} (${fmtUsd(worstCaseProfit)}, ${String.format(Locale.US, "%.1f", worstCaseMargin)}%)",
+                                        text = "• Worst-Case (Discount+Promo -$combinedWorstDropPct% & -${nairaFormat.format(simulatedBargainDeduct)}): ${nairaFormat.format(worstCasePrice)} -> Net: ${if (worstCaseProfit >= 0) "+" else ""}${nairaFormat.format(worstCaseProfit)} (${fmtUsd(worstCaseProfit)}, ${String.format(Locale.US, "%.1f", worstCaseMargin)}%)",
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Black,
                                         color = if (worstCaseProfit >= 0) MaterialTheme.colorScheme.primary else Color(0xFFDC2626)
@@ -5632,7 +5632,8 @@ private fun AdminProductItemCard(
             val costPrice = product.costPrice
             val basePrice = product.basePrice
             val promoPercent = if (defaultPromoPercent > 0) defaultPromoPercent else product.discountPercent
-            val bargainPercent = adminBargainConfig.maxBargainDiscountPercent
+            val bargainMinAmt = adminBargainConfig.minBargainDeductibleAmount
+            val bargainMaxAmt = adminBargainConfig.maxBargainDeductibleAmount
 
             val standardProfit = basePrice - costPrice
             val standardMarginPercent = if (basePrice > 0) (standardProfit / basePrice) * 100.0 else 0.0
@@ -5641,7 +5642,7 @@ private fun AdminProductItemCard(
             val promoProfit = promoPrice - costPrice
             val promoMarginPercent = if (promoPrice > 0) (promoProfit / promoPrice) * 100.0 else 0.0
 
-            val bargainPrice = basePrice * (1.0 - (bargainPercent / 100.0))
+            val bargainPrice = (basePrice - bargainMaxAmt).coerceAtLeast(0.0)
             val bargainProfit = bargainPrice - costPrice
             val bargainMarginPercent = if (bargainPrice > 0) (bargainProfit / bargainPrice) * 100.0 else 0.0
 
@@ -5714,11 +5715,11 @@ private fun AdminProductItemCard(
 
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Default Bargain Limit ($bargainPercent% cap):", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Selling: ${nairaFormat.format(bargainPrice)}", fontWeight = FontWeight.SemiBold, fontSize = 10.5.sp, color = CyberCyan)
+                        Text("Bargain Bracket (${nairaFormat.format(bargainMinAmt)}–${nairaFormat.format(bargainMaxAmt)} off):", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Min Selling: ${nairaFormat.format(bargainPrice)}", fontWeight = FontWeight.SemiBold, fontSize = 10.5.sp, color = CyberCyan)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("• Resultant Profit with Bargain:", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("• Resultant Profit at Max Bargain:", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("+${nairaFormat.format(bargainProfit)} (${String.format(Locale.US, "%.1f", bargainMarginPercent)}%)", fontWeight = FontWeight.Bold, fontSize = 10.5.sp, color = if (bargainProfit >= 0) SuccessGreen else Color(0xFFDC2626))
                     }
 
@@ -5742,7 +5743,7 @@ private fun AdminProductItemCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Analysis: Cost price is ${nairaFormat.format(costPrice)} vs fixed base price of ${nairaFormat.format(basePrice)}, yielding +${nairaFormat.format(standardProfit)} standard margin. Default promo ($promoPercent%) delivers +${nairaFormat.format(promoProfit)} resultant profit. Maximum default bargain ($bargainPercent%) preserves +${nairaFormat.format(bargainProfit)} resultant profit, maintaining positive return above cost price.",
+                            text = "Analysis: Cost price is ${nairaFormat.format(costPrice)} vs fixed base price of ${nairaFormat.format(basePrice)}, yielding +${nairaFormat.format(standardProfit)} standard margin. Default promo ($promoPercent%) delivers +${nairaFormat.format(promoProfit)} resultant profit. Admin bargain bracket (${nairaFormat.format(bargainMinAmt)}–${nairaFormat.format(bargainMaxAmt)} off) preserves +${nairaFormat.format(bargainProfit)} resultant profit at the max cap.",
                             style = MaterialTheme.typography.bodySmall,
                             fontSize = 9.5.sp,
                             lineHeight = 13.5.sp,
@@ -9554,27 +9555,31 @@ private fun SalesAnalyticsTab(
                 var simPromoPctStr by remember(adminPromo.discountPercent, adminPromo.isActive) {
                     mutableStateOf((if (adminPromo.isActive) adminPromo.discountPercent else 10).toString())
                 }
-                var simBargainPctStr by remember(adminBargainConfig.maxBargainDiscountPercent) {
-                    mutableStateOf(adminBargainConfig.maxBargainDiscountPercent.toInt().toString())
+                var simBargainDeductStr by remember(adminBargainConfig.maxBargainDeductibleAmount) {
+                    mutableStateOf(adminBargainConfig.maxBargainDeductibleAmount.toLong().toString())
                 }
 
                 val simDiscountPct = simDiscountPctStr.toIntOrNull()?.coerceIn(0, 80) ?: 0
                 val simPromoPct = simPromoPctStr.toIntOrNull()?.coerceIn(0, 80) ?: 0
-                val simBargainPct = simBargainPctStr.toIntOrNull()?.coerceIn(0, 80) ?: 0
-                val simCombinedPct = (simDiscountPct + simPromoPct + simBargainPct).coerceIn(0, 95)
+                val simBargainDeduct = simBargainDeductStr.toDoubleOrNull()?.coerceAtLeast(0.0)
+                    ?: adminBargainConfig.maxBargainDeductibleAmount
+                val totalStockUnits = products.sumOf { it.stockQuantity.coerceAtLeast(0) }.coerceAtLeast(1)
+                val totalBargainExposure = simBargainDeduct * totalStockUnits
+                val simCombinedPct = (simDiscountPct + simPromoPct).coerceIn(0, 95)
 
                 val stdGrossProfit = (totalInventoryValue - totalInventoryCost).coerceAtLeast(0.0)
-                val promoRevenue = totalInventoryValue * (1.0 - (simDiscountPct + simPromoPct).coerceIn(0, 90) / 100.0)
+                val promoRevenue = totalInventoryValue * (1.0 - simCombinedPct.coerceIn(0, 90) / 100.0)
                 val promoNetProfit = promoRevenue - totalInventoryCost
-                val bargainRevenue = totalInventoryValue * (1.0 - simBargainPct / 100.0)
+                val bargainRevenue = (totalInventoryValue - totalBargainExposure).coerceAtLeast(0.0)
                 val bargainNetProfit = bargainRevenue - totalInventoryCost
-                val combinedRevenue = totalInventoryValue * (1.0 - simCombinedPct / 100.0)
+                val combinedRevenue = (promoRevenue - totalBargainExposure).coerceAtLeast(0.0)
                 val combinedNetProfit = combinedRevenue - totalInventoryCost
                 val atRiskSkuCount = products.count { p ->
                     val unitCost = if (p.costPrice > 0.0) p.costPrice else p.basePrice * 0.70
-                    val stressedUnitPrice = p.basePrice * (1.0 - simCombinedPct / 100.0)
+                    val stressedUnitPrice = (p.basePrice * (1.0 - simCombinedPct / 100.0)) - simBargainDeduct
                     stressedUnitPrice < unitCost
                 }
+                val activeBracketRangeText = "${nairaFormat.format(adminBargainConfig.minBargainDeductibleAmount)} – ${nairaFormat.format(adminBargainConfig.maxBargainDeductibleAmount)}"
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -9583,10 +9588,15 @@ private fun SalesAnalyticsTab(
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Catalog Price Setting, Discount, Promo & Bargain Stress Test",
+                            text = "Catalog Price Setting, Discount, Promo & Bargain Bracket Stress Test",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Black,
                             color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Active Admin Bargain Bracket: $activeBracketRangeText (step ${nairaFormat.format(adminBargainConfig.bargainStepAmount)}) • Outside range gets ${nairaFormat.format(adminBargainConfig.minBargainDeductibleAmount)} kind offer",
+                            fontSize = 9.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -9613,9 +9623,9 @@ private fun SalesAnalyticsTab(
                                     .testTag("analytics_sim_promo_input")
                             )
                             OutlinedTextField(
-                                value = simBargainPctStr,
-                                onValueChange = { simBargainPctStr = it.filter { c -> c.isDigit() }.take(2) },
-                                label = { Text("Bargain %", fontSize = 10.sp) },
+                                value = simBargainDeductStr,
+                                onValueChange = { simBargainDeductStr = it.filter { c -> c.isDigit() }.take(7) },
+                                label = { Text("Bargain Max ₦", fontSize = 10.sp) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 modifier = Modifier
@@ -9635,12 +9645,12 @@ private fun SalesAnalyticsTab(
                             color = if (promoNetProfit >= 0) MaterialTheme.colorScheme.onSurface else Color(0xFFDC2626)
                         )
                         Text(
-                            text = "• At $simBargainPct% Price Bargain Offer: ${if (bargainNetProfit >= 0) "+" else ""}${nairaFormat.format(bargainNetProfit)} (${fmtUsd(bargainNetProfit)})",
+                            text = "• At ${nairaFormat.format(simBargainDeduct)} Max Bargain/unit (-${nairaFormat.format(totalBargainExposure)} total): ${if (bargainNetProfit >= 0) "+" else ""}${nairaFormat.format(bargainNetProfit)} (${fmtUsd(bargainNetProfit)})",
                             fontSize = 10.5.sp,
                             color = if (bargainNetProfit >= 0) MaterialTheme.colorScheme.onSurface else Color(0xFFDC2626)
                         )
                         Text(
-                            text = "• Combined Worst-Case (-$simCombinedPct%): ${if (combinedNetProfit >= 0) "+" else ""}${nairaFormat.format(combinedNetProfit)} (${fmtUsd(combinedNetProfit)}) • At-Risk SKUs: $atRiskSkuCount/${products.size}",
+                            text = "• Combined Worst-Case (-$simCombinedPct% & -${nairaFormat.format(simBargainDeduct)}/unit): ${if (combinedNetProfit >= 0) "+" else ""}${nairaFormat.format(combinedNetProfit)} (${fmtUsd(combinedNetProfit)}) • At-Risk SKUs: $atRiskSkuCount/${products.size}",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Black,
                             color = if (combinedNetProfit >= 0 && atRiskSkuCount == 0) MaterialTheme.colorScheme.primary else Color(0xFFDC2626)
@@ -11742,24 +11752,49 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
         }
 
         // ==========================================
-        // ADMIN PRICE BARGAIN SPECIAL OFFER CONTROL BOX (OPEN & LOCKABLE TYPE)
+        // ADMIN PRICE BARGAIN DEDUCTIBLE BRACKET CONTROL BOX (OPEN & LOCKABLE TYPE)
         // ==========================================
         item {
             val bargainConfig by viewModel.adminBargainConfig.collectAsState()
             val catalogProducts by viewModel.allProducts.collectAsState()
             var bargainActive by remember(bargainConfig.isActive) { mutableStateOf(bargainConfig.isActive) }
-            var defaultAmountInput by remember(bargainConfig.defaultBargainAmount) { mutableStateOf(bargainConfig.defaultBargainAmount.toLong().toString()) }
-            var selectedDesignatedCategory by remember(bargainConfig.designatedCategory) { mutableStateOf(bargainConfig.designatedCategory) }
-            var maxDiscountInput by remember(bargainConfig.maxBargainDiscountPercent) { mutableStateOf(bargainConfig.maxBargainDiscountPercent.toString()) }
-            var minThresholdInput by remember(bargainConfig.minCheckoutThreshold) { mutableStateOf(bargainConfig.minCheckoutThreshold.toLong().toString()) }
-            
-            // Lock state for editing inputs: By default, inputs are LOCKED until admin clicks "OPEN & UNLOCK"
+            var minDeductibleInput by remember(bargainConfig.minBargainDeductibleAmount) {
+                mutableStateOf(bargainConfig.minBargainDeductibleAmount.toLong().toString())
+            }
+            var maxDeductibleInput by remember(bargainConfig.maxBargainDeductibleAmount) {
+                mutableStateOf(bargainConfig.maxBargainDeductibleAmount.toLong().toString())
+            }
+            var stepAmountInput by remember(bargainConfig.bargainStepAmount) {
+                mutableStateOf(bargainConfig.bargainStepAmount.toLong().toString())
+            }
+            var selectedDesignatedCategory by remember(bargainConfig.designatedCategory) {
+                mutableStateOf(bargainConfig.designatedCategory)
+            }
+            var minThresholdInput by remember(bargainConfig.minCheckoutThreshold) {
+                mutableStateOf(bargainConfig.minCheckoutThreshold.toLong().toString())
+            }
+
+            // Lock state for editing inputs: LOCKED until admin clicks "OPEN & UNLOCK"
             var isEditingUnlocked by remember { mutableStateOf(false) }
 
             val nairaFormat = remember {
                 java.text.NumberFormat.getCurrencyInstance(java.util.Locale("en", "NG")).apply {
                     maximumFractionDigits = 0
                 }
+            }
+
+            val liveMinVal = minDeductibleInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: bargainConfig.minBargainDeductibleAmount
+            val liveMaxVal = maxDeductibleInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: bargainConfig.maxBargainDeductibleAmount
+            val liveStepVal = stepAmountInput.toDoubleOrNull()?.coerceAtLeast(1.0) ?: bargainConfig.bargainStepAmount
+            val normalizedMin = minOf(liveMinVal, liveMaxVal)
+            val normalizedMax = maxOf(liveMinVal, liveMaxVal)
+            val previewBracketSteps = remember(normalizedMin, normalizedMax, liveStepVal) {
+                com.example.util.BargainProfitAnalytics.generateBracketAmounts(
+                    minAmount = normalizedMin,
+                    maxAmount = normalizedMax,
+                    stepAmount = liveStepVal,
+                    maxChips = 20
+                )
             }
 
             Card(
@@ -11800,7 +11835,7 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
-                                    text = "PRICE BARGAIN OFFER CONTROL",
+                                    text = "PRICE BARGAIN BRACKET CONTROL",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Black,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -11811,7 +11846,7 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                                         color = if (isEditingUnlocked) SuccessGreen else if (bargainActive) CyberCyan else Color(0xFFEF4444)
                                     ) {
                                         Text(
-                                            text = if (isEditingUnlocked) "🔓 UNLOCKED FOR EDITING" else if (bargainActive) "🔒 BARGAIN ACTIVE (LIMIT LOCKED)" else "🔒 LOCKED & INACTIVE",
+                                            text = if (isEditingUnlocked) "UNLOCKED FOR EDITING" else if (bargainActive) "BRACKET ACTIVE (LOCKED)" else "LOCKED & INACTIVE",
                                             color = Color.White,
                                             fontSize = 9.5.sp,
                                             fontWeight = FontWeight.Black,
@@ -11820,9 +11855,10 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                                     }
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = if (isEditingUnlocked) "Editing limit active" else "Percentage limit locked",
+                                        text = "${nairaFormat.format(normalizedMin)} – ${nairaFormat.format(normalizedMax)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -11839,7 +11875,7 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                                 viewModel.toggleBargainActive(isOpen)
                                 Toast.makeText(
                                     context,
-                                    if (isOpen) "🔓 Price Bargain System OPENED!" else "🔒 Price Bargain Box LOCKED & DEACTIVATED!",
+                                    if (isOpen) "Price Bargain Bracket OPENED!" else "Price Bargain Box LOCKED & DEACTIVATED!",
                                     Toast.LENGTH_SHORT
                                 ).show()
                             },
@@ -11865,14 +11901,14 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                                 bargainActive = true
                                 isEditingUnlocked = true
                                 viewModel.toggleBargainActive(true)
-                                Toast.makeText(context, "🔓 Bargain Box OPENED & UNLOCKED for editing!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Bargain Box OPENED & UNLOCKED for editing!", Toast.LENGTH_SHORT).show()
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (isEditingUnlocked) SuccessGreen else MaterialTheme.colorScheme.surfaceVariant,
                                 contentColor = if (isEditingUnlocked) Color.White else MaterialTheme.colorScheme.onSurface
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).height(44.dp)
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -11884,14 +11920,14 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                                 bargainActive = false
                                 isEditingUnlocked = false
                                 viewModel.toggleBargainActive(false)
-                                Toast.makeText(context, "🔒 Bargain Box LOCKED & DEACTIVATED!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Bargain Box LOCKED & DEACTIVATED!", Toast.LENGTH_SHORT).show()
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (!bargainActive && !isEditingUnlocked) Color(0xFFEF4444) else MaterialTheme.colorScheme.surfaceVariant,
                                 contentColor = if (!bargainActive && !isEditingUnlocked) Color.White else MaterialTheme.colorScheme.onSurface
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).height(44.dp)
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -11903,7 +11939,6 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                     HorizontalDivider()
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Status banner when fields are locked
                     if (!isEditingUnlocked) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -11927,7 +11962,7 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "🔒 PERCENTAGE IS LOCKED & UNEDITABLE. Click 'OPEN & UNLOCK' above to edit limits.",
+                                    text = "BRACKET IS LOCKED & UNEDITABLE. Click 'OPEN & UNLOCK' above to adjust Min/Max deductible amounts.",
                                     color = Color(0xFFDC2626),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
@@ -11936,65 +11971,108 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                         }
                     }
 
-                    // 1. EDITABLE DEFAULT PRICE BARGAIN AMOUNT (₦)
+                    // 1. MINIMUM & MAXIMUM DEDUCTIBLE BRACKET (₦) + STEP
                     Text(
-                        text = "💵 Editable Default Price Bargain Amount (₦)",
+                        text = "1. Default Deductible Bracket (₦ Min – ₦ Max)",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Adjust the default bargain discount amount in Naira (e.g. ₦2,000, ₦5,000, ₦10,000, ₦20,000). The bargain box must be UNLOCKED before editing.",
+                        text = "Any customer proposal within this range gets instant approval and deducts from checkout total. Proposals below Min or beyond Max receive the lowest amount (${nairaFormat.format(normalizedMin)}) as a kind offer.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = minDeductibleInput,
+                            onValueChange = { minDeductibleInput = it.filter { ch -> ch.isDigit() } },
+                            enabled = isEditingUnlocked,
+                            label = { Text("Min Deduct (₦)", fontSize = 11.sp) },
+                            placeholder = { Text("10") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("bargain_min_deductible_input")
+                        )
+                        OutlinedTextField(
+                            value = maxDeductibleInput,
+                            onValueChange = { maxDeductibleInput = it.filter { ch -> ch.isDigit() } },
+                            enabled = isEditingUnlocked,
+                            label = { Text("Max Deduct (₦)", fontSize = 11.sp) },
+                            placeholder = { Text("100") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("bargain_max_deductible_input")
+                        )
+                        OutlinedTextField(
+                            value = stepAmountInput,
+                            onValueChange = { stepAmountInput = it.filter { ch -> ch.isDigit() } },
+                            enabled = isEditingUnlocked,
+                            label = { Text("Step (₦)", fontSize = 11.sp) },
+                            placeholder = { Text("5") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(0.75f)
+                                .testTag("bargain_step_amount_input")
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    OutlinedTextField(
-                        value = defaultAmountInput,
-                        onValueChange = { defaultAmountInput = it },
-                        enabled = isEditingUnlocked,
-                        label = { Text("Default Bargain Amount (₦)") },
-                        placeholder = { Text("e.g. 5000 or 10000") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        trailingIcon = {
-                            Icon(
-                                imageVector = if (isEditingUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
-                                contentDescription = if (isEditingUnlocked) "Unlocked" else "Locked",
-                                tint = if (isEditingUnlocked) SuccessGreen else Color(0xFFEF4444),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("bargain_default_amount_input")
+                    // Quick Bracket Preset Chips
+                    Text(
+                        text = "Quick Bracket Presets:",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Quick Preset Amount Chips
+                    Spacer(modifier = Modifier.height(4.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(1000L, 2000L, 5000L, 10000L, 15000L, 20000L, 50000L).forEach { amt ->
-                            val isChosen = defaultAmountInput == amt.toString()
+                        listOf(
+                            Triple(10L, 100L, 5L),
+                            Triple(50L, 500L, 50L),
+                            Triple(100L, 1000L, 100L),
+                            Triple(500L, 5000L, 500L),
+                            Triple(1000L, 10000L, 1000L)
+                        ).forEach { (presetMin, presetMax, presetStep) ->
+                            val isSelectedPreset = minDeductibleInput == presetMin.toString() &&
+                                maxDeductibleInput == presetMax.toString() &&
+                                stepAmountInput == presetStep.toString()
                             FilterChip(
-                                selected = isChosen,
+                                selected = isSelectedPreset,
                                 onClick = {
                                     if (isEditingUnlocked) {
-                                        defaultAmountInput = amt.toString()
+                                        minDeductibleInput = presetMin.toString()
+                                        maxDeductibleInput = presetMax.toString()
+                                        stepAmountInput = presetStep.toString()
                                     } else {
-                                        Toast.makeText(context, "Click 'OPEN & UNLOCK' to edit amount", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Click 'OPEN & UNLOCK' to change bracket", Toast.LENGTH_SHORT).show()
                                     }
                                 },
-                                label = { Text("₦${java.text.NumberFormat.getIntegerInstance().format(amt)}", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                label = {
+                                    Text(
+                                        text = "${nairaFormat.format(presetMin)}–${nairaFormat.format(presetMax)} (+${nairaFormat.format(presetStep)})",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = CyberCyan,
                                     selectedLabelColor = Color.Black
@@ -12004,23 +12082,53 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                         }
                     }
 
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Live Generated Bracket Preview Strip
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Customer Instant-Approval Options (${previewBracketSteps.size} shown):",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CyberCyan
+                            )
+                            Text(
+                                text = previewBracketSteps.joinToString("  •  ") { nairaFormat.format(it) },
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Kind Offer Fallback (below ${nairaFormat.format(normalizedMin)} or above ${nairaFormat.format(normalizedMax)}): ${nairaFormat.format(normalizedMin)}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AccentGold
+                            )
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(14.dp))
 
                     // 2. DESIGNATE OFFER TO ANY PRODUCT CATEGORY
                     Text(
-                        text = "🎯 Designate Offer to Product Category",
+                        text = "2. Designate Bracket to Product Category",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Designate this default bargain offer to ALL products or specifically to ANY single category at will. Active designation: '$selectedDesignatedCategory'.",
+                        text = "Apply this deductible bracket to ALL products or a single category. Active designation: '$selectedDesignatedCategory'.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
-
                     Spacer(modifier = Modifier.height(8.dp))
 
                     val allCategoryOptions = listOf("All") + com.example.data.model.ProductCategory.values().map { it.displayName }
@@ -12044,7 +12152,7 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                                 },
                                 label = {
                                     Text(
-                                        text = if (catName == "All") "🌟 All Categories" else catName,
+                                        text = if (catName == "All") "All Categories" else catName,
                                         fontSize = 11.sp,
                                         fontWeight = if (isSelectedCat) FontWeight.Black else FontWeight.Medium
                                     )
@@ -12065,107 +12173,29 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // 3. MAXIMUM DEFAULT PRICE BARGAIN LIMIT (%)
+                    // 3. MINIMUM CHECKOUT THRESHOLD (₦)
                     Text(
-                        text = "Maximum Default Price Bargain Limit (%)",
+                        text = "3. Minimum Checkout Threshold (₦)",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Set percentage cap limit (e.g. 5%, 10%, 15%, 20%). Prevents excessive discounts beyond profitability.",
+                        text = "Minimum checkout total required to unlock bargaining. Set to ₦0 to allow bargaining on ANY checkout total.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    OutlinedTextField(
-                        value = maxDiscountInput,
-                        onValueChange = { maxDiscountInput = it },
-                        enabled = isEditingUnlocked,
-                        label = { Text("Default Price Bargain Limit (%)") },
-                        placeholder = { Text("e.g. 10.0 or 15.0") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        trailingIcon = {
-                            Icon(
-                                imageVector = if (isEditingUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
-                                contentDescription = if (isEditingUnlocked) "Unlocked" else "Locked",
-                                tint = if (isEditingUnlocked) SuccessGreen else Color(0xFFEF4444),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("bargain_max_discount_input")
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Quick Preset Percentage Chips
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(5.0, 10.0, 15.0, 20.0, 25.0).forEach { pct ->
-                            val isChosen = maxDiscountInput == pct.toString()
-                            FilterChip(
-                                selected = isChosen,
-                                onClick = {
-                                    if (isEditingUnlocked) {
-                                        maxDiscountInput = pct.toString()
-                                    } else {
-                                        Toast.makeText(context, "Click 'OPEN & UNLOCK' to edit percentage", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                label = { Text("${pct.toInt()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = CyberCyan,
-                                    selectedLabelColor = Color.Black
-                                ),
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // 4. MINIMUM CHECKOUT THRESHOLD (₦)
-                    Text(
-                        text = "Default Price Bargaining Limit Threshold (₦)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Set minimum checkout total required to unlock price bargaining. Set to ₦0 to allow bargaining on ANY product without minimum restriction!",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp
-                    )
-
                     Spacer(modifier = Modifier.height(8.dp))
 
                     OutlinedTextField(
                         value = minThresholdInput,
-                        onValueChange = { minThresholdInput = it },
+                        onValueChange = { minThresholdInput = it.filter { ch -> ch.isDigit() } },
                         enabled = isEditingUnlocked,
-                        label = { Text("Price Bargain Limit Threshold (₦)") },
-                        placeholder = { Text("e.g. 0 or 200000") },
+                        label = { Text("Min Checkout Threshold (₦)") },
+                        placeholder = { Text("e.g. 0 or 50000") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        trailingIcon = {
-                            Icon(
-                                imageVector = if (isEditingUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
-                                contentDescription = if (isEditingUnlocked) "Unlocked" else "Locked",
-                                tint = if (isEditingUnlocked) SuccessGreen else Color(0xFFEF4444),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("bargain_min_threshold_input")
@@ -12173,14 +12203,13 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    // Quick Threshold Chips
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(0L, 50000L, 100000L, 200000L).forEach { th ->
+                        listOf(0L, 5000L, 25000L, 50000L, 100000L).forEach { th ->
                             val isChosen = minThresholdInput == th.toString()
                             FilterChip(
                                 selected = isChosen,
@@ -12191,7 +12220,13 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                                         Toast.makeText(context, "Click 'OPEN & UNLOCK' to edit threshold", Toast.LENGTH_SHORT).show()
                                     }
                                 },
-                                label = { Text(if (th == 0L) "₦0 (Any Order)" else "₦${java.text.NumberFormat.getIntegerInstance().format(th)}", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                label = {
+                                    Text(
+                                        text = if (th == 0L) "₦0 (Any Order)" else nairaFormat.format(th),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = CyberCyan,
                                     selectedLabelColor = Color.Black
@@ -12203,18 +12238,15 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // 5. LIVE PERCENTAGE ANALYTIC CONVERTER & PROFIT IMPACT
+                    // 4. LIVE DEDUCTIBLE BRACKET ANALYTICS & PROFIT IMPACT
                     com.example.ui.components.BargainPercentageAnalyticsCard(
-                        bargainPercent = maxDiscountInput.toDoubleOrNull() ?: bargainConfig.maxBargainDiscountPercent,
-                        defaultFixedAmount = defaultAmountInput.toDoubleOrNull() ?: bargainConfig.defaultBargainAmount,
+                        minDeductibleAmount = normalizedMin,
+                        maxDeductibleAmount = normalizedMax,
+                        stepAmount = liveStepVal,
                         minCheckoutThreshold = minThresholdInput.toDoubleOrNull() ?: bargainConfig.minCheckoutThreshold,
                         designatedCategory = selectedDesignatedCategory,
                         catalogProducts = catalogProducts,
-                        nairaFormat = nairaFormat,
-                        canApplyPercentToInput = isEditingUnlocked,
-                        onSelectSimulatedPercent = { selectedPct ->
-                            maxDiscountInput = selectedPct.toString()
-                        }
+                        nairaFormat = nairaFormat
                     )
 
                     Spacer(modifier = Modifier.height(20.dp))
@@ -12222,24 +12254,29 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                     Button(
                         onClick = {
                             if (!isEditingUnlocked) {
-                                Toast.makeText(context, "🔒 Please click 'OPEN & UNLOCK' first before saving or editing!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Please click 'OPEN & UNLOCK' first before saving or editing!", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
-                            val defAmt = defaultAmountInput.toDoubleOrNull() ?: 5000.0
-                            val maxPct = maxDiscountInput.toDoubleOrNull() ?: 10.0
-                            val threshold = minThresholdInput.toDoubleOrNull() ?: 0.0
+                            val parsedMin = minDeductibleInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 10.0
+                            val parsedMax = maxDeductibleInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 100.0
+                            val safeMin = minOf(parsedMin, parsedMax)
+                            val safeMax = maxOf(parsedMin, parsedMax)
+                            val parsedStep = stepAmountInput.toDoubleOrNull()?.coerceAtLeast(1.0) ?: 5.0
+                            val threshold = minThresholdInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
 
                             viewModel.updateBargainConfig(
                                 isActive = bargainActive,
-                                maxDiscountPercent = maxPct,
-                                defaultAmount = defAmt,
+                                defaultAmount = safeMin,
                                 designatedCategory = selectedDesignatedCategory,
-                                minThreshold = threshold
+                                minThreshold = threshold,
+                                minDeductibleAmount = safeMin,
+                                maxDeductibleAmount = safeMax,
+                                stepAmount = parsedStep
                             )
-                            isEditingUnlocked = false // Automatically lock after saving
+                            isEditingUnlocked = false
                             Toast.makeText(
                                 context,
-                                "🔒 Saved & Locked! Default amount of ${nairaFormat.format(defAmt)} designated to '$selectedDesignatedCategory' (Max ${maxPct}% cap, Min: ${nairaFormat.format(threshold)})",
+                                "Saved & Locked! Bracket ${nairaFormat.format(safeMin)}–${nairaFormat.format(safeMax)} (step ${nairaFormat.format(parsedStep)}) for '$selectedDesignatedCategory' (Min checkout: ${nairaFormat.format(threshold)})",
                                 Toast.LENGTH_LONG
                             ).show()
                         },
@@ -12250,7 +12287,7 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
+                            .heightIn(min = 52.dp)
                             .testTag("save_bargain_config_button")
                     ) {
                         Icon(
@@ -12261,7 +12298,7 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (isEditingUnlocked) "SAVE & LOCK BARGAIN CONFIG" else "🔒 BARGAIN CONFIG SAVED & LOCKED",
+                            text = if (isEditingUnlocked) "SAVE & LOCK BRACKET CONFIG" else "BRACKET CONFIG SAVED & LOCKED",
                             fontWeight = FontWeight.Bold
                         )
                     }

@@ -1567,7 +1567,7 @@ fun ProductDetailScreen(
                                             !bargainConfig.isActive -> "Bargain privilege is currently LOCKED by Admin"
                                             !isCategoryEligible -> "Offer designated exclusively for '${bargainConfig.designatedCategory}'"
                                             !isThresholdMet -> "Requires ${nairaFormat.format(bargainConfig.minCheckoutThreshold)} checkout total"
-                                            else -> "Active for ${product.category} (Default: ${nairaFormat.format(effectiveDefaultBargainAmount)} off)"
+                                            else -> "Deduct ${nairaFormat.format(bargainConfig.minBargainDeductibleAmount)} – ${nairaFormat.format(bargainConfig.maxBargainDeductibleAmount)} off (${product.category})"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         fontSize = 11.sp,
@@ -1685,29 +1685,32 @@ fun ProductDetailScreen(
                                 }
                             }
                         } else {
-                            // ACTIVE PRICE BARGAIN INPUT BOX
-                            val defaultDiscountedPrice = (calculatedUnitPrice - effectiveDefaultBargainAmount).coerceAtLeast(calculatedUnitPrice * 0.10)
+                            // ACTIVE PRICE BARGAIN INPUT BOX (MIN-MAX DEDUCTIBLE BRACKET)
+                            val minBracket = minOf(bargainConfig.minBargainDeductibleAmount, bargainConfig.maxBargainDeductibleAmount).coerceAtLeast(0.0)
+                            val maxBracket = maxOf(bargainConfig.minBargainDeductibleAmount, bargainConfig.maxBargainDeductibleAmount).coerceAtLeast(minBracket)
+                            val defaultDiscountedPrice = (calculatedUnitPrice - minBracket).coerceAtLeast(0.0)
 
-                            // Quick 1-Tap Apply Admin Default Offer Button
+                            // Quick 1-Tap Apply Lowest Bracket Deduction Button
                             Button(
                                 onClick = {
-                                    proposedBargainInput = defaultDiscountedPrice.toLong().toString()
-                                    val res = viewModel.evaluateBargain(calculatedUnitPrice, defaultDiscountedPrice, product.category)
+                                    proposedBargainInput = minBracket.toLong().toString()
+                                    val res = viewModel.evaluateBargainDeduction(calculatedUnitPrice, minBracket, product.category)
                                     appliedBargainPrice = res.approvedPrice
                                     bargainResultMsg = res.message
-                                    isCappedMsg = res.isCappedAtMax
-                                    Toast.makeText(context, "Applied Admin Default Bargain Offer!", Toast.LENGTH_SHORT).show()
+                                    isCappedMsg = res.isKindOfferFallback
+                                    Toast.makeText(context, "Applied ${nairaFormat.format(res.approvedDeductionAmount)} Instant Deduction!", Toast.LENGTH_SHORT).show()
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = Color.Black),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .height(48.dp)
                                     .testTag("apply_default_bargain_offer_button")
                             ) {
                                 Icon(Icons.Default.Sell, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "⚡ Apply Default Offer: Save ${nairaFormat.format(effectiveDefaultBargainAmount)} (Pay ${nairaFormat.format(defaultDiscountedPrice)})",
+                                    text = "Instant Deduction: -${nairaFormat.format(minBracket)} (Pay ${nairaFormat.format(defaultDiscountedPrice)})",
                                     fontWeight = FontWeight.Black,
                                     fontSize = 11.sp
                                 )
@@ -1716,7 +1719,7 @@ fun ProductDetailScreen(
                             Spacer(modifier = Modifier.height(10.dp))
 
                             Text(
-                                text = "Or propose your custom offer amount (₦):",
+                                text = "Propose a deductible amount (${nairaFormat.format(minBracket)} – ${nairaFormat.format(maxBracket)} for instant approval; outside gets ${nairaFormat.format(minBracket)} kind offer):",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -1729,9 +1732,9 @@ fun ProductDetailScreen(
                             ) {
                                 OutlinedTextField(
                                     value = proposedBargainInput,
-                                    onValueChange = { proposedBargainInput = it },
-                                    placeholder = { Text("e.g. ${defaultDiscountedPrice.toLong()}") },
-                                    label = { Text("Proposed Amount (₦)") },
+                                    onValueChange = { proposedBargainInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                                    placeholder = { Text("e.g. ${((minBracket + maxBracket) / 2).toLong()}") },
+                                    label = { Text("Deduct Amount (₦ off)") },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     modifier = Modifier
@@ -1741,16 +1744,20 @@ fun ProductDetailScreen(
 
                                 Button(
                                     onClick = {
-                                        val proposed = proposedBargainInput.toDoubleOrNull() ?: 0.0
-                                        if (proposed <= 0.0) {
-                                            Toast.makeText(context, "Please enter a valid amount", Toast.LENGTH_SHORT).show()
+                                        val proposedDeduction = proposedBargainInput.toDoubleOrNull()
+                                        if (proposedDeduction == null || proposedDeduction < 0.0) {
+                                            Toast.makeText(context, "Please enter a valid deductible amount", Toast.LENGTH_SHORT).show()
                                             return@Button
                                         }
-                                        val res = viewModel.evaluateBargain(calculatedUnitPrice, proposed, product.category)
+                                        val res = viewModel.evaluateBargainDeduction(calculatedUnitPrice, proposedDeduction, product.category)
                                         appliedBargainPrice = res.approvedPrice
                                         bargainResultMsg = res.message
-                                        isCappedMsg = res.isCappedAtMax
-                                        Toast.makeText(context, if (res.isCappedAtMax) "Bargain Approved at Max Limit!" else "Bargain Approved!", Toast.LENGTH_SHORT).show()
+                                        isCappedMsg = res.isKindOfferFallback
+                                        Toast.makeText(
+                                            context,
+                                            if (res.isKindOfferFallback) "Kind Offer Applied: -${nairaFormat.format(res.approvedDeductionAmount)}" else "Instant Approval: -${nairaFormat.format(res.approvedDeductionAmount)}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White),
                                     shape = RoundedCornerShape(12.dp),
@@ -1762,7 +1769,7 @@ fun ProductDetailScreen(
                                 }
                             }
 
-                            // DISPLAY RESULT MESSAGE / CAP WARNING
+                            // DISPLAY RESULT MESSAGE / KIND OFFER FALLBACK
                             if (bargainResultMsg.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Surface(
@@ -1780,7 +1787,7 @@ fun ProductDetailScreen(
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = if (isCappedMsg) "BARGAIN CAPPED AT MAX ADMIN LIMIT" else "BARGAIN APPROVED AUTOMATICALLY",
+                                                text = if (isCappedMsg) "KIND OFFER APPLIED (LOWEST BRACKET)" else "INSTANT APPROVAL",
                                                 fontWeight = FontWeight.Black,
                                                 fontSize = 11.sp,
                                                 color = if (isCappedMsg) AccentGold else SuccessGreen
