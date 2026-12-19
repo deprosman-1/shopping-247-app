@@ -274,10 +274,13 @@ class MerchantAppLauncherTest {
 
         // Confirm NO Google Play intent was auto-fired and 100% cashless channels render with zero receipt upload boxes
         assertNull(Shadows.shadowOf(app).nextStartedActivity)
+        // Pay Now Online is active by default: Mode A is visible and Mode B is strictly hidden
+        composeRule.onNodeWithTag("checkout_payment_group_online").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("checkout_mode_a_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_online_box_saved_cards").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("checkout_mode_a_virtual_account").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("checkout_mode_a_card_ussd").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("checkout_mode_b_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_b_section").assertDoesNotExist()
         composeRule.onNodeWithTag("checkout_cashless_summary_card").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("direct_portal_dialog").assertDoesNotExist()
@@ -287,6 +290,15 @@ class MerchantAppLauncherTest {
             .performScrollTo()
             .assertIsDisplayed()
             .assertTextContains("Get 1-Time Paystack Account", substring = true)
+
+        // Switch to Payment on Arrival: Mode B is visible and Mode A is strictly hidden
+        composeRule.onNodeWithTag("checkout_payment_group_arrival").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("checkout_mode_b_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_arrival_box_pickup_station").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_arrival_box_doorstep").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_a_section").assertDoesNotExist()
+        composeRule.onNodeWithTag("upload_receipt_picker_button").assertDoesNotExist()
     }
 
     @Test
