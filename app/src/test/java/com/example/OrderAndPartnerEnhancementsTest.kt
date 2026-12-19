@@ -1006,4 +1006,103 @@ class OrderAndPartnerEnhancementsTest {
         ) { ok, _, _ -> generateDoorstepWithOnlineOk = ok }
         assertFalse("generateDoorstepPaystackPayment must reject online modes", generateDoorstepWithOnlineOk)
     }
+
+    @Test
+    fun payOnArrival_coversLagosMainlandAndSouthWestExpress() {
+        val mainlandZone = com.example.util.DeliveryZoneHelper.zones.first { it.id == "zone_lagos_mainland" }
+        val southWestZone = com.example.util.DeliveryZoneHelper.zones.first { it.id == "zone_southwest" }
+        val intlZone = com.example.util.DeliveryZoneHelper.zones.first { it.id == "zone_intl" }
+
+        assertTrue("Lagos Mainland must be covered for Pay on Arrival", mainlandZone.isPayOnArrivalCovered)
+        assertTrue("South-West Express must be covered for Pay on Arrival", southWestZone.isPayOnArrivalCovered)
+        assertFalse("International zone must NOT be covered for Pay on Arrival", intlZone.isPayOnArrivalCovered)
+
+        val defaultCsv = com.example.data.model.PayOnArrivalEligibilityConfig.DEFAULT_ELIGIBLE_ZONES_CSV
+        assertTrue(defaultCsv.contains("Lagos Mainland", ignoreCase = true))
+        assertTrue(defaultCsv.contains("South-West Express", ignoreCase = true))
+
+        val (mainlandPoaOk, _) = viewModel.checkPayOnArrivalEligibility(25_000.0, mainlandZone.zoneName)
+        val (southWestPoaOk, _) = viewModel.checkPayOnArrivalEligibility(25_000.0, southWestZone.zoneName)
+        assertTrue("Lagos Mainland Same-Day must pass PoA check", mainlandPoaOk)
+        assertTrue("South-West Express must pass PoA check", southWestPoaOk)
+        assertTrue("Lagos Mainland must allow Doorstep Delivery", viewModel.isDoorstepDeliveryEligibleForZone(mainlandZone.zoneName))
+        assertTrue("South-West Express must allow Doorstep Delivery", viewModel.isDoorstepDeliveryEligibleForZone(southWestZone.zoneName))
+        assertFalse("International zone must NOT allow Doorstep Delivery", viewModel.isDoorstepDeliveryEligibleForZone(intlZone.zoneName))
+    }
+
+    @Test
+    fun nonPayOnArrivalZone_blocksDoorstepDelivery_allowsPickupExpressAndVip() = runBlocking {
+        // 1. Model-level delivery option filter
+        assertFalse(
+            "Doorstep Delivery must be blocked when zone is not covered for Pay on Arrival",
+            com.example.data.model.PayOnArrivalEligibilityConfig.isDeliveryOptionAllowedForZone("cond_doorstep", false)
+        )
+        assertTrue(
+            "Pickup Station must remain eligible for non-PoA zones",
+            com.example.data.model.PayOnArrivalEligibilityConfig.isDeliveryOptionAllowedForZone("cond_pickup", false)
+        )
+        assertTrue(
+            "Express Same-Day must remain eligible for non-PoA zones",
+            com.example.data.model.PayOnArrivalEligibilityConfig.isDeliveryOptionAllowedForZone("cond_express", false)
+        )
+        assertTrue(
+            "VIP Special Package must remain eligible for non-PoA zones",
+            com.example.data.model.PayOnArrivalEligibilityConfig.isDeliveryOptionAllowedForZone("cond_vip", false)
+        )
+
+        // 2. Disable a domestic zone for Pay on Arrival and confirm Doorstep is blocked too
+        val targetZone = viewModel.deliveryZones.value.first { it.id == "zone_north" }
+        val originalCoverage = targetZone.isPayOnArrivalCovered
+        viewModel.toggleDeliveryZonePayOnArrivalCoverage(targetZone.id, false)
+        try {
+            assertFalse(
+                "Disabling PoA coverage must disable Doorstep Delivery for that zone",
+                viewModel.isDoorstepDeliveryEligibleForZone(targetZone.zoneName)
+            )
+            // Also verify Doorstep submission is rejected in ViewModel even under Pay Now Online
+            viewModel.addToCart(
+                product = Product(
+                    id = "prod-doorstep-guard-1",
+                    title = "Leather Tote",
+                    category = "BAGS",
+                    brand = "ODIYA",
+                    availableSizes = listOf("One Size"),
+                    availableColors = listOf(ProductColor("Tan", "#D97706")),
+                    basePrice = 15_000.0,
+                    stockQuantity = 5,
+                    imageUrl = "",
+                    description = "Tote bag"
+                ),
+                quantity = 1
+            )
+            var doorstepOrderOk = true
+            var doorstepOrderMsg = ""
+            viewModel.startCashlessPaystackOrder(
+                customerName = "Bola",
+                customerEmail = "bola@example.com",
+                customerPhone = "08022223333",
+                deliveryAddress = "14 Ahmadu Bello Way, Kaduna",
+                deliveryZoneLabel = targetZone.zoneName,
+                cashlessMode = com.example.data.model.CashlessPaymentMode.ONLINE_CARD_USSD,
+                deliveryConditionTitle = "Standard Doorstep",
+                deliveryFeeAmount = 2500.0,
+                expectedPaymentGroup = com.example.data.model.CheckoutPaymentGroup.PAY_NOW_ONLINE
+            ) { ok, _, _, msg ->
+                doorstepOrderOk = ok
+                doorstepOrderMsg = msg
+            }
+            repeat(6) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                delay(25)
+            }
+            assertFalse("Doorstep Delivery order must be rejected for non-PoA zone", doorstepOrderOk)
+            assertTrue(
+                "Rejection message should mention Doorstep Delivery & eligible alternatives: $doorstepOrderMsg",
+                doorstepOrderMsg.contains("Doorstep", ignoreCase = true) &&
+                    doorstepOrderMsg.contains("Pickup Station", ignoreCase = true)
+            )
+        } finally {
+            viewModel.toggleDeliveryZonePayOnArrivalCoverage(targetZone.id, originalCoverage)
+        }
+    }
 }

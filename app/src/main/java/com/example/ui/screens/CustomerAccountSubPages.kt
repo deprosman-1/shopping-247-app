@@ -1437,6 +1437,10 @@ fun CustomerPartnershipPage(viewModel: MainViewModel) {
     val currentCustomer by viewModel.currentCustomer.collectAsState()
     val savedDeliveryInfo by viewModel.savedDeliveryInfo.collectAsState()
     val interestRequests by viewModel.partnershipInterestRequests.collectAsState()
+    val partnerOrganizations by viewModel.partnerOrganizations.collectAsState()
+    val partnerSubmissions by viewModel.partnerSubmissions.collectAsState()
+    val partnerTransactions by viewModel.partnerTransactions.collectAsState()
+    val partnershipChatMessages by viewModel.partnershipChatMessages.collectAsState()
 
     val myOffers = remember(interestRequests, currentCustomer) {
         val cust = currentCustomer
@@ -1717,5 +1721,44 @@ fun CustomerPartnershipPage(viewModel: MainViewModel) {
                 }
             }
         }
+
+        val resolvedCustId = currentCustomer?.id.orEmpty()
+        val resolvedCustPhone = phone.ifBlank { currentCustomer?.phoneNumber.orEmpty() }
+        val resolvedCustName = fullName.ifBlank { currentCustomer?.fullName.orEmpty() }
+        val matchedPartnerIds = remember(partnerOrganizations, resolvedCustId, resolvedCustPhone, resolvedCustName) {
+            val cleanPhone = resolvedCustPhone.filter { it.isDigit() }.takeLast(10)
+            partnerOrganizations.filter { org ->
+                (resolvedCustId.isNotBlank() && org.customerId == resolvedCustId) ||
+                    (resolvedCustName.length >= 3 && org.ownerName.equals(resolvedCustName, ignoreCase = true)) ||
+                    (cleanPhone.length >= 7 && org.ownerPhone.filter { it.isDigit() }.endsWith(cleanPhone))
+            }.map { it.id }.toSet()
+        }
+
+        com.example.ui.components.PartnershipHistoryAndChatPanel(
+            interestRequests = interestRequests,
+            partners = partnerOrganizations,
+            submissions = partnerSubmissions,
+            transactions = partnerTransactions,
+            chatMessages = partnershipChatMessages,
+            isAdminView = false,
+            scopedCustomerId = resolvedCustId,
+            scopedCustomerPhone = resolvedCustPhone,
+            scopedCustomerName = resolvedCustName,
+            scopedPartnerId = matchedPartnerIds.firstOrNull().orEmpty(),
+            allowGlobalPartnerFilter = false,
+            senderName = resolvedCustName.ifBlank { "Partner" },
+            onSendChatMessage = { threadKey, partnerId, custId, custPhone, text ->
+                viewModel.sendPartnershipChatMessage(
+                    threadKey = threadKey,
+                    partnerId = partnerId,
+                    customerId = custId,
+                    customerPhone = custPhone,
+                    senderName = resolvedCustName.ifBlank { "Partner" },
+                    senderRole = "PARTNER",
+                    text = text
+                )
+            },
+            onOpenLiveCallRoom = { viewModel.openLiveCallScreen() }
+        )
     }
 }

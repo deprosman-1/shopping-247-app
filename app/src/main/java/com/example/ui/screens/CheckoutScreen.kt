@@ -146,6 +146,7 @@ import androidx.compose.ui.draw.alpha
 import com.example.R
 import com.example.AppScreen
 import com.example.MainViewModel
+import com.example.data.model.ArrivalPaymentChannel
 import com.example.data.model.CashlessEscrowState
 import com.example.data.model.CashlessPaymentMode
 import com.example.data.model.CheckoutPaymentGroup
@@ -159,6 +160,7 @@ import com.example.data.model.EscrowStatus
 import com.example.data.model.Order
 import com.example.data.model.OrderStatus
 import com.example.data.model.PartnerOrganization
+import com.example.data.model.PayOnArrivalEligibilityConfig
 import com.example.data.model.PaymentMethod
 import com.example.data.model.SavedAddress
 import com.example.data.model.SavedPaymentCard
@@ -292,6 +294,7 @@ fun CheckoutScreen(
     val userWallet by viewModel.userWallet.collectAsState()
     val savedPaymentCards by viewModel.savedPaymentCards.collectAsState()
     var selectedPaymentGroup by rememberSaveable { mutableStateOf(CheckoutPaymentGroup.PAY_NOW_ONLINE) }
+    var selectedArrivalChannel by rememberSaveable { mutableStateOf(ArrivalPaymentChannel.DOORSTEP_DELIVERY) }
     var selectedCashlessMode by rememberSaveable { mutableStateOf(CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT) }
     val selectedPaymentMethod = remember(selectedCashlessMode) {
         when (selectedCashlessMode) {
@@ -414,17 +417,12 @@ fun CheckoutScreen(
     var couponCodeInput by rememberSaveable { mutableStateOf("") }
     var appliedCouponCode by rememberSaveable { mutableStateOf("") }
     var couponDiscountAmount by remember { mutableStateOf(0.0) }
-    var redeemLoyaltyPoints by rememberSaveable { mutableStateOf(false) }
-    val maxRedeemablePts = remember(loyaltyAccount.pointsBalance, subtotal, couponDiscountAmount) {
-        val remainingSub = (subtotal - couponDiscountAmount).coerceAtLeast(0.0)
-        kotlin.math.floor(remainingSub / 50.0).toInt().coerceAtMost(loyaltyAccount.pointsBalance).coerceAtLeast(0)
-    }
-    val appliedLoyaltyPoints = if (redeemLoyaltyPoints) maxRedeemablePts else 0
-    val loyaltyDiscountAmount = appliedLoyaltyPoints * 50.0
+    val appliedLoyaltyPoints = 0
+    val loyaltyDiscountAmount = 0.0
     val allOrders by viewModel.allOrders.collectAsState()
     val loyaltyOfferConfig by viewModel.adminLoyaltyOfferConfig.collectAsState()
     var claimSpecialLoyaltyOffer by rememberSaveable { mutableStateOf(false) }
-    val preSpecialLoyaltySubtotal = (subtotal - couponDiscountAmount - loyaltyDiscountAmount).coerceAtLeast(0.0)
+    val preSpecialLoyaltySubtotal = (subtotal - couponDiscountAmount).coerceAtLeast(0.0)
     val specialLoyaltyStatus = remember(
         loyaltyOfferConfig,
         allOrders,
@@ -449,7 +447,7 @@ fun CheckoutScreen(
     val specialLoyaltyDiscountAmount = if (claimSpecialLoyaltyOffer && specialLoyaltyStatus.isClaimBoxActivated) {
         specialLoyaltyStatus.claimableAmount.coerceAtMost(preSpecialLoyaltySubtotal)
     } else 0.0
-    val combinedLoyaltyDiscountAmount = loyaltyDiscountAmount + specialLoyaltyDiscountAmount
+    val combinedLoyaltyDiscountAmount = specialLoyaltyDiscountAmount
     val effectiveSpecialLoyaltyClaimed = specialLoyaltyDiscountAmount > 0.0
     val specialLoyaltyPriorOrderIds = if (effectiveSpecialLoyaltyClaimed) {
         specialLoyaltyStatus.qualifyingPriorOrderIds
@@ -633,14 +631,52 @@ fun CheckoutScreen(
                             },
                             deliveryZones = deliveryZones,
                             selectedZone = selectedDeliveryZone,
-                            onSelectZone = { viewModel.selectDeliveryZone(it) },
+                            onSelectZone = { newZone ->
+                                viewModel.selectDeliveryZone(newZone)
+                                val newZoneLabel = listOf(newZone.zoneName, newZone.statesSummary)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" • ")
+                                val doorstepOk = newZone.isPayOnArrivalCovered && viewModel.isDoorstepDeliveryEligibleForZone(newZoneLabel)
+                                if (!doorstepOk && selectedDeliveryOption != null &&
+                                    !PayOnArrivalEligibilityConfig.isDeliveryOptionAllowedForZone(selectedDeliveryOption!!.id, false)
+                                ) {
+                                    val fallback = deliveryOptions.firstOrNull {
+                                        it.id in PayOnArrivalEligibilityConfig.NON_POA_ELIGIBLE_DELIVERY_OPTION_IDS
+                                    }
+                                    if (fallback != null) {
+                                        selectedDeliveryOption = fallback
+                                        viewModel.selectDeliveryCondition(fallback.id)
+                                        Toast.makeText(
+                                            context,
+                                            "Doorstep Delivery is unavailable for ${newZone.zoneName}. Switched to ${fallback.title}.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                            },
                             savedAddresses = savedAddresses,
                             onQuickPickAddress = { addr ->
                                 hasManuallyEditedDelivery = true
                                 fullName = addr.recipientName
                                 phone = addr.phoneNumber
                                 address = addr.streetAddress
-                                viewModel.selectDeliveryZone(DeliveryZoneHelper.findByName(addr.stateZone, deliveryZones))
+                                val pickedZone = DeliveryZoneHelper.findByName(addr.stateZone, deliveryZones)
+                                viewModel.selectDeliveryZone(pickedZone)
+                                val pickedZoneLabel = listOf(pickedZone.zoneName, pickedZone.statesSummary)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" • ")
+                                    .ifBlank { addr.stateZone }
+                                val doorstepOk = pickedZone.isPayOnArrivalCovered && viewModel.isDoorstepDeliveryEligibleForZone(pickedZoneLabel)
+                                if (!doorstepOk && selectedDeliveryOption != null &&
+                                    !PayOnArrivalEligibilityConfig.isDeliveryOptionAllowedForZone(selectedDeliveryOption!!.id, false)
+                                ) {
+                                    deliveryOptions.firstOrNull {
+                                        it.id in PayOnArrivalEligibilityConfig.NON_POA_ELIGIBLE_DELIVERY_OPTION_IDS
+                                    }?.let { fallback ->
+                                        selectedDeliveryOption = fallback
+                                        viewModel.selectDeliveryCondition(fallback.id)
+                                    }
+                                }
                                 if (addr.pickupStationId.isNotBlank()) {
                                     pickupStations.firstOrNull { it.id == addr.pickupStationId && it.isActive }?.let {
                                         viewModel.selectPickupStation(it)
@@ -697,6 +733,13 @@ fun CheckoutScreen(
                                     .joinToString(" • ")
                                     .ifBlank { address }
                                 viewModel.checkPayOnArrivalEligibility(total, step1ZoneLabel).second
+                            },
+                            isDoorstepDeliveryEligible = run {
+                                val step1ZoneLabel = listOf(selectedDeliveryZone.zoneName, selectedDeliveryZone.statesSummary)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" • ")
+                                    .ifBlank { address }
+                                selectedDeliveryZone.isPayOnArrivalCovered && viewModel.isDoorstepDeliveryEligibleForZone(step1ZoneLabel)
                             }
                         )
                     }
@@ -740,12 +783,22 @@ fun CheckoutScreen(
                                     }
                                     CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL -> {
                                         useWalletBalance = false
+                                        selectedArrivalChannel = if (
+                                            selectedDeliveryOption?.id == "cond_pickup" ||
+                                            selectedDeliveryZone.id == "zone_pickup"
+                                        ) {
+                                            ArrivalPaymentChannel.PICKUP_STATION
+                                        } else {
+                                            ArrivalPaymentChannel.DOORSTEP_DELIVERY
+                                        }
                                         if (!selectedCashlessMode.isAllowedForGroup(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL)) {
                                             selectedCashlessMode = CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
                                         }
                                     }
                                 }
                             },
+                            selectedArrivalChannel = selectedArrivalChannel,
+                            onSelectArrivalChannel = { selectedArrivalChannel = it },
                             selectedCashlessMode = selectedCashlessMode,
                             onSelectCashlessMode = { mode ->
                                 if (mode.isAllowedForGroup(selectedPaymentGroup)) {
@@ -865,7 +918,11 @@ fun CheckoutScreen(
                                         deliveryAddress = address,
                                         deliveryZoneLabel = selectedDeliveryZone.zoneName,
                                         cashlessMode = selectedCashlessMode,
-                                        deliveryConditionTitle = "${selectedDeliveryOption?.title ?: "Standard Delivery"} (${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel})",
+                                        deliveryConditionTitle = if (isArrivalGroup) {
+                                            "${selectedArrivalChannel.label} — ${selectedDeliveryOption?.title ?: "Standard Delivery"} (${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel})"
+                                        } else {
+                                            "${selectedDeliveryOption?.title ?: "Standard Delivery"} (${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel})"
+                                        },
                                         deliveryFeeAmount = deliveryFee,
                                         vatAmount = vatAmount,
                                         customBargainTotal = customBargainTotalForSubmission,
@@ -960,10 +1017,10 @@ fun CheckoutScreen(
                                 appliedCouponCode = ""
                                 couponDiscountAmount = 0.0
                             },
-                            loyaltyPointsBalance = loyaltyAccount.pointsBalance,
-                            redeemLoyaltyPoints = redeemLoyaltyPoints,
-                            onToggleRedeemLoyalty = { redeemLoyaltyPoints = it },
-                            loyaltyPointsRedeemed = appliedLoyaltyPoints,
+                            loyaltyPointsBalance = 0,
+                            redeemLoyaltyPoints = false,
+                            onToggleRedeemLoyalty = {},
+                            loyaltyPointsRedeemed = 0,
                             loyaltyDiscountAmount = combinedLoyaltyDiscountAmount,
                             specialLoyaltyStatus = specialLoyaltyStatus,
                             claimSpecialLoyaltyOffer = claimSpecialLoyaltyOffer,
@@ -977,7 +1034,23 @@ fun CheckoutScreen(
                                 fullName = addr.recipientName
                                 phone = addr.phoneNumber
                                 address = addr.streetAddress
-                                viewModel.selectDeliveryZone(DeliveryZoneHelper.findByName(addr.stateZone, deliveryZones))
+                                val pickedZone = DeliveryZoneHelper.findByName(addr.stateZone, deliveryZones)
+                                viewModel.selectDeliveryZone(pickedZone)
+                                val pickedZoneLabel = listOf(pickedZone.zoneName, pickedZone.statesSummary)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" • ")
+                                    .ifBlank { addr.stateZone }
+                                val doorstepOk = pickedZone.isPayOnArrivalCovered && viewModel.isDoorstepDeliveryEligibleForZone(pickedZoneLabel)
+                                if (!doorstepOk && selectedDeliveryOption != null &&
+                                    !PayOnArrivalEligibilityConfig.isDeliveryOptionAllowedForZone(selectedDeliveryOption!!.id, false)
+                                ) {
+                                    deliveryOptions.firstOrNull {
+                                        it.id in PayOnArrivalEligibilityConfig.NON_POA_ELIGIBLE_DELIVERY_OPTION_IDS
+                                    }?.let { fallback ->
+                                        selectedDeliveryOption = fallback
+                                        viewModel.selectDeliveryCondition(fallback.id)
+                                    }
+                                }
                                 if (addr.pickupStationId.isNotBlank()) {
                                     pickupStations.firstOrNull { it.id == addr.pickupStationId && it.isActive }?.let {
                                         viewModel.selectPickupStation(it)
@@ -1012,19 +1085,12 @@ fun CheckoutScreen(
                             isResumingFailedOrder = isResumingSubmittedOrder,
                             onPayWithSavedCard = { card ->
                                 if (isPlacingOrder) return@UploadPaymentReceiptOrderConfirmationAndTotalStep
-                                if (selectedPaymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL) {
-                                    Toast.makeText(
-                                        context,
-                                        "Saved Card online payment is restricted during Payment on Arrival (Cashless). Switch to Pay Now Online to use saved cards.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                    return@UploadPaymentReceiptOrderConfirmationAndTotalStep
-                                }
                                 if (fullName.isBlank() || phone.isBlank() || address.isBlank()) {
                                     Toast.makeText(context, "Please enter Name, Phone & Delivery Address below first!", Toast.LENGTH_SHORT).show()
                                     return@UploadPaymentReceiptOrderConfirmationAndTotalStep
                                 }
                                 isPlacingOrder = true
+                                val isArrivalFallback = selectedPaymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL
                                 val restoredItems = viewModel.reloadPersistedCartIfEmpty()
                                 val pendingForResume = activePendingOrder?.takeIf {
                                     !it.isCreditAlertConfirmed &&
@@ -1035,7 +1101,7 @@ fun CheckoutScreen(
                                     viewModel.resumeSavedCardPaymentForSubmittedOrder(
                                         orderId = pendingForResume.orderId,
                                         savedCard = card,
-                                        useWalletBalance = useWalletBalance
+                                        useWalletBalance = !isArrivalFallback && useWalletBalance
                                     ) { ok, cardOrder, cardMsg ->
                                         isPlacingOrder = false
                                         if (cardOrder != null) {
@@ -1051,13 +1117,18 @@ fun CheckoutScreen(
                                     }
                                 } else {
                                     val pTotal = finalPayableTotal
-                                    val wAmt = if (useWalletBalance) minOf(userWallet.balanceNaira, pTotal).coerceAtLeast(0.0) else 0.0
+                                    val wAmt = if (!isArrivalFallback && useWalletBalance) minOf(userWallet.balanceNaira, pTotal).coerceAtLeast(0.0) else 0.0
+                                    val condTitle = if (isArrivalFallback) {
+                                        "${selectedArrivalChannel.label} (Saved Card Backup) — ${selectedDeliveryOption?.title ?: "Standard Delivery"} (${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel})"
+                                    } else {
+                                        "${selectedDeliveryOption?.title ?: "Standard Delivery"} (${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel})"
+                                    }
                                     viewModel.payWithSavedCardOneClick(
                                         savedCard = card,
                                         customerName = fullName,
                                         customerPhone = phone,
                                         deliveryAddress = address,
-                                        deliveryConditionTitle = "${selectedDeliveryOption?.title ?: "Standard Delivery"} (${selectedDeliveryZone.zoneName} • ${selectedDeliveryZone.etaLabel})",
+                                        deliveryConditionTitle = condTitle,
                                         deliveryFeeAmount = deliveryFee,
                                         vatAmount = vatAmount,
                                         customBargainTotal = customBargainTotalForSubmission,
@@ -1307,7 +1378,8 @@ private fun SelectDeliveryConditionStep(
     onOpenChangeLocation: () -> Unit = {},
     deliveryAmountsRevealed: Boolean = false,
     poaEligible: Boolean = true,
-    poaEligibilityMsg: String = ""
+    poaEligibilityMsg: String = "",
+    isDoorstepDeliveryEligible: Boolean = true
 ) {
     var zoneDropdownExpanded by remember { mutableStateOf(false) }
     val combinedDeliveryFee = if (flatShippingConfig.isActive) {
@@ -1316,6 +1388,16 @@ private fun SelectDeliveryConditionStep(
         (selectedOption?.price ?: 0.0) + selectedZone.fee
     }
     val estimatedTotal = subtotal + combinedDeliveryFee
+
+    LaunchedEffect(isDoorstepDeliveryEligible, selectedOption?.id, deliveryOptions) {
+        if (!isDoorstepDeliveryEligible && selectedOption != null &&
+            !PayOnArrivalEligibilityConfig.isDeliveryOptionAllowedForZone(selectedOption.id, false)
+        ) {
+            deliveryOptions.firstOrNull {
+                it.id in PayOnArrivalEligibilityConfig.NON_POA_ELIGIBLE_DELIVERY_OPTION_IDS
+            }?.let { onSelectOption(it) }
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1571,20 +1653,62 @@ private fun SelectDeliveryConditionStep(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
+            if (!isDoorstepDeliveryEligible) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFDC2626).copy(alpha = 0.09f),
+                    border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("step1_doorstep_ineligible_notice")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Doorstep delivery unavailable",
+                            tint = Color(0xFFDC2626),
+                            modifier = Modifier.size(16.dp).padding(top = 1.dp)
+                        )
+                        Text(
+                            text = "Doorstep Delivery is unavailable for '${selectedZone.zoneName}' (not covered for Pay on Arrival). Eligible options: Pickup Station Delivery, Express Same-Day Delivery & VIP Special Package (Gifts & Souvenirs).",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF991B1B)
+                        )
+                    }
+                }
+            }
             deliveryOptions.forEach { option ->
-                val isSelected = selectedOption?.id == option.id
+                val isOptionAllowed = PayOnArrivalEligibilityConfig.isDeliveryOptionAllowedForZone(
+                    optionId = option.id,
+                    isZonePayOnArrivalCovered = isDoorstepDeliveryEligible
+                )
+                val isSelected = selectedOption?.id == option.id && isOptionAllowed
                 Card(
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface
+                        containerColor = when {
+                            !isOptionAllowed -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                            else -> MaterialTheme.colorScheme.surface
+                        }
                     ),
                     border = BorderStroke(
                         width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                        color = when {
+                            !isOptionAllowed -> Color(0xFFDC2626).copy(alpha = 0.35f)
+                            isSelected -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                        }
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onSelectOption(option) }
+                        .alpha(if (isOptionAllowed) 1f else 0.62f)
+                        .clickable(enabled = isOptionAllowed) { onSelectOption(option) }
                         .testTag("delivery_option_${option.id}")
                 ) {
                     Row(
@@ -1593,15 +1717,47 @@ private fun SelectDeliveryConditionStep(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RadioButton(selected = isSelected, onClick = { onSelectOption(option) })
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = if (isOptionAllowed) ({ onSelectOption(option) }) else null,
+                            enabled = isOptionAllowed
+                        )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = option.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (!isOptionAllowed) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = "Unavailable delivery option",
+                                        tint = Color(0xFFDC2626),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Text(
+                                    text = option.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isOptionAllowed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (!isOptionAllowed) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFFDC2626).copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.4f))
+                                ) {
+                                    Text(
+                                        text = "UNAVAILABLE • Not covered for Pay on Arrival",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFFDC2626),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             val subSummary = listOf(option.description, option.rules.takeIf { it.isNotBlank() }?.let { "Rule: $it" })
                                 .filterNotNull()
                                 .filter { it.isNotBlank() }
@@ -1618,10 +1774,14 @@ private fun SelectDeliveryConditionStep(
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (option.price == 0.0) "FREE" else nairaFormat.format(option.price),
+                            text = if (!isOptionAllowed) "LOCKED" else if (option.price == 0.0) "FREE" else nairaFormat.format(option.price),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Black,
-                            color = if (option.price == 0.0) SuccessGreen else MaterialTheme.colorScheme.primary
+                            color = when {
+                                !isOptionAllowed -> Color(0xFFDC2626)
+                                option.price == 0.0 -> SuccessGreen
+                                else -> MaterialTheme.colorScheme.primary
+                            }
                         )
                     }
                 }
@@ -1890,20 +2050,29 @@ private fun PaymentConfirmedStatusStep(
             }
 
             // Dedicated Outcome Page Banner: Payment Completed vs Payment Inconclusive vs Failed Transaction
+            val isPickupOrder = remember(order) {
+                val hay = "${order?.deliveryAddress.orEmpty()} ${order?.paymentAccount.orEmpty()} ${order?.verificationNote.orEmpty()}".lowercase(Locale.US)
+                hay.contains("pickup station") || hay.contains("pickup hub") || hay.contains("cond_pickup") || hay.contains("zone_pickup")
+            }
+            val arrivalDestinationLabel = if (isPickupOrder) "Pickup Station" else "Doorstep Delivery"
             val outcomeBannerTag = when (paymentOutcome.outcome) {
                 CheckoutPaymentOutcome.PAYMENT_COMPLETED -> "payment_completed_page"
                 CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE -> "payment_inconclusive_page"
                 CheckoutPaymentOutcome.FAILED_TRANSACTION -> "payment_failed_transaction_page"
                 CheckoutPaymentOutcome.AWAITING_PAYMENT -> "payment_awaiting_page"
             }
-            val outcomeHeaderTitle = when (paymentOutcome.outcome) {
-                CheckoutPaymentOutcome.PAYMENT_COMPLETED -> "Payment Completed"
-                CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE -> "Payment Inconclusive"
-                CheckoutPaymentOutcome.FAILED_TRANSACTION -> "Failed Transaction"
-                CheckoutPaymentOutcome.AWAITING_PAYMENT -> when {
-                    isDoorstep -> "Pay on Arrival — Awaiting Doorstep Payment"
-                    else -> "Awaiting Paystack Instant Transfer"
-                }
+            val outcomeHeaderTitle = when {
+                isConfirmed -> "ORDER AND PAYMENT CONFIRMED"
+                isDoorstep && !isFailedOutcome && !isInconclusiveOutcome -> "ORDER SUBMISSION RECEIVED AND CONFIRMED"
+                paymentOutcome.outcome == CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE -> "Payment Inconclusive"
+                paymentOutcome.outcome == CheckoutPaymentOutcome.FAILED_TRANSACTION -> "Failed Transaction"
+                else -> "Order Submitted — Awaiting Paystack Payment"
+            }
+            val outcomeSubHeadline = when {
+                isConfirmed -> "Paystack has received and confirmed both your order and payment."
+                isDoorstep && !isFailedOutcome && !isInconclusiveOutcome ->
+                    "(Awaiting digital payment at $arrivalDestinationLabel)"
+                else -> paymentOutcome.headline
             }
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -1926,7 +2095,7 @@ private fun PaymentConfirmedStatusStep(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = when {
-                                    isConfirmed -> Icons.Default.Verified
+                                    isConfirmed || (isDoorstep && !isFailedOutcome && !isInconclusiveOutcome) -> Icons.Default.Verified
                                     isFailedOutcome || isFailedUncredited -> Icons.Default.Warning
                                     else -> Icons.Default.Schedule
                                 },
@@ -1942,21 +2111,23 @@ private fun PaymentConfirmedStatusStep(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Black,
                         textAlign = TextAlign.Center,
-                        color = themeColor
+                        color = themeColor,
+                        modifier = Modifier.testTag("confirmation_categorical_title")
                     )
 
                     Text(
-                        text = paymentOutcome.headline,
-                        fontSize = 12.sp,
+                        text = outcomeSubHeadline,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("confirmation_categorical_subtitle")
                     )
 
                     Text(
                         text = when {
                             isConfirmed ->
-                                "Paystack & ${storeProfile.storeName} have received and processed both your order and exact payment (${nairaFormat.format(order?.totalAmount ?: paymentOutcome.expectedNaira)}). Funds are locked in 1-Hour Product Inspection Escrow."
+                                "ORDER AND PAYMENT CONFIRMED: Paystack & ${storeProfile.storeName} have received both your order and exact payment (${nairaFormat.format(order?.totalAmount ?: paymentOutcome.expectedNaira)}). Funds are locked in 1-Hour Product Inspection Escrow."
                             paymentOutcome.outcome == CheckoutPaymentOutcome.FAILED_TRANSACTION ->
                                 paymentOutcome.detailMessage.ifBlank {
                                     if (paymentOutcome.isNetworkDisruption) {
@@ -1970,9 +2141,9 @@ private fun PaymentConfirmedStatusStep(
                                     "Paystack has received your order request and payment confirmation is still processing / inconclusive. Tap 'Re-Verify Paystack Payment' below to check live gateway confirmation."
                                 }
                             isDoorstep ->
-                                "Order reserved as awaiting_arrival_payment. When your rider arrives, inspect the sealed parcel and pay the exact amount via 1-Time Virtual Account or Doorstep QR / SMS Link."
+                                "ORDER SUBMISSION RECEIVED AND CONFIRMED. Awaiting digital payment at $arrivalDestinationLabel (Zero Cash) via Paystack One-Time Account or QR / SMS Link. Saved Card (1-Click Paystack) is available as a backup option if there is any network failure or glitch."
                             else ->
-                                "Transfer the exact Naira amount (${nairaFormat.format(order?.totalAmount ?: 0.0)}) into the 1-Time Paystack Account within 30:00. Payments below or above the stated payable amount are automatically declined."
+                                "Transfer the exact Naira amount (${nairaFormat.format(order?.totalAmount ?: 0.0)}) into the 1-Time Paystack Account within 30:00. Once Paystack receives both your order and payment, this page updates to ORDER AND PAYMENT CONFIRMED."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2763,6 +2934,8 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
     onAddressChange: (String) -> Unit,
     selectedPaymentGroup: CheckoutPaymentGroup = CheckoutPaymentGroup.PAY_NOW_ONLINE,
     onSelectPaymentGroup: (CheckoutPaymentGroup) -> Unit = {},
+    selectedArrivalChannel: ArrivalPaymentChannel = ArrivalPaymentChannel.DOORSTEP_DELIVERY,
+    onSelectArrivalChannel: (ArrivalPaymentChannel) -> Unit = {},
     selectedCashlessMode: CashlessPaymentMode = CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT,
     onSelectCashlessMode: (CashlessPaymentMode) -> Unit = {},
     selectedPaymentMethod: PaymentMethod,
@@ -2836,7 +3009,6 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
     } else {
         (effectiveMerchandiseAfterPromoAndLoyalty - safeBargainDiscount + deliveryFee + vatAmount).coerceAtLeast(0.0)
     }
-    val pointsOnlyDiscountAmount = (loyaltyDiscountAmount - specialLoyaltyDiscountAmount).coerceAtLeast(0.0)
     val baseConditionFee = selectedDeliveryOption?.price ?: 0.0
     val zoneFee = selectedDeliveryZone?.fee ?: 0.0
     val stageCtx = LocalContext.current
@@ -2895,9 +3067,16 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
     val (podEligible, podEligibilityMsg) = remember(grossPayableBeforeWallet, zoneCheckLabel, storeProfile, selectedDeliveryZone) {
         viewModel.checkPayOnArrivalEligibility(grossPayableBeforeWallet, zoneCheckLabel)
     }
+    val isDoorstepZoneEligible = remember(zoneCheckLabel, storeProfile, selectedDeliveryZone) {
+        (selectedDeliveryZone?.isPayOnArrivalCovered != false) &&
+            viewModel.isDoorstepDeliveryEligibleForZone(zoneCheckLabel)
+    }
     val isOnlineGroupActive = selectedPaymentGroup == CheckoutPaymentGroup.PAY_NOW_ONLINE
     val isArrivalGroupActive = selectedPaymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL && podEligible
-    LaunchedEffect(podEligible, selectedPaymentGroup, selectedCashlessMode) {
+    LaunchedEffect(podEligible, isDoorstepZoneEligible, selectedPaymentGroup, selectedCashlessMode, selectedArrivalChannel) {
+        if (!isDoorstepZoneEligible && selectedArrivalChannel == ArrivalPaymentChannel.DOORSTEP_DELIVERY) {
+            onSelectArrivalChannel(ArrivalPaymentChannel.PICKUP_STATION)
+        }
         if (!podEligible && (selectedPaymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL || selectedCashlessMode.isDoorstep)) {
             onSelectPaymentGroup(CheckoutPaymentGroup.PAY_NOW_ONLINE)
             onSelectCashlessMode(CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT)
@@ -3086,15 +3265,15 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                 Text("-${nairaFormat.format(couponDiscountAmount)}", fontWeight = FontWeight.Black, color = SuccessGreen, fontSize = 12.sp)
                             }
                         }
-                        if (pointsOnlyDiscountAmount > 0.0 && loyaltyPointsRedeemed > 0) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Loyalty Points ($loyaltyPointsRedeemed pts)", fontSize = 12.sp, color = AccentGold, fontWeight = FontWeight.Bold)
-                                Text("-${nairaFormat.format(pointsOnlyDiscountAmount)}", fontWeight = FontWeight.Black, color = AccentGold, fontSize = 12.sp)
-                            }
-                        }
                         if (specialLoyaltyDiscountAmount > 0.0) {
+                            val offerVisitCount = specialLoyaltyStatus?.config?.minPatronages ?: 5
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Loyalty Reward", fontSize = 12.sp, color = SuccessGreen, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Regular Customer Loyalty (${offerVisitCount}x Offer)",
+                                    fontSize = 12.sp,
+                                    color = SuccessGreen,
+                                    fontWeight = FontWeight.Bold
+                                )
                                 Text("-${nairaFormat.format(specialLoyaltyDiscountAmount)}", fontWeight = FontWeight.Black, color = SuccessGreen, fontSize = 12.sp)
                             }
                         }
@@ -3324,41 +3503,20 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                 }
             }
 
-            if (loyaltyPointsBalance > 0) {
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = AccentGold.copy(alpha = 0.08f)),
-                    border = BorderStroke(1.dp, if (redeemLoyaltyPoints) SuccessGreen else AccentGold.copy(alpha = 0.55f)),
-                    modifier = Modifier.fillMaxWidth().testTag("checkout_loyalty_card")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Loyalty, contentDescription = null, tint = AccentGold, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text("Redeem Loyalty Points", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = AccentGold)
-                                Text(
-                                    text = "$loyaltyPointsBalance pts (${nairaFormat.format(loyaltyPointsBalance * 50.0)})",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Switch(checked = redeemLoyaltyPoints, onCheckedChange = onToggleRedeemLoyalty)
-                    }
-                }
-            }
-
             if (specialLoyaltyStatus != null && specialLoyaltyStatus.config.isActive) {
                 val cfg = specialLoyaltyStatus.config
+                val scopeLabel = if (cfg.designatedCategory.equals("All", ignoreCase = true)) {
+                    "All Categories"
+                } else {
+                    cfg.designatedCategory
+                }
                 val progressFraction = if (cfg.claimableTotalReward > 0.0) {
                     (specialLoyaltyStatus.earnedProgressAmount / cfg.claimableTotalReward).toFloat().coerceIn(0f, 1f)
                 } else 0f
                 val loyaltyCtx = LocalContext.current
+                val visitsCountingCurrent = specialLoyaltyStatus.qualifyingPriorVisitsInWindow +
+                    if (specialLoyaltyStatus.currentCartEligibleForVisit) 1 else 0
+                val cappedVisits = visitsCountingCurrent.coerceAtMost(cfg.minPatronages)
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(
@@ -3370,21 +3528,55 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                     ),
                     modifier = Modifier.fillMaxWidth().testTag("checkout_special_loyalty_offer_card")
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = cfg.title.ifBlank { "Regular Customer Loyalty Offer" },
-                                fontWeight = FontWeight.Black,
-                                fontSize = 12.5.sp,
-                                color = if (specialLoyaltyStatus.isClaimBoxActivated) AccentGold else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Loyalty, contentDescription = null, tint = AccentGold, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = cfg.title.ifBlank { "Regular Customer Loyalty Offer" },
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.5.sp,
+                                    color = if (specialLoyaltyStatus.isClaimBoxActivated) AccentGold else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "${nairaFormat.format(specialLoyaltyStatus.earnedProgressAmount)} / ${nairaFormat.format(cfg.claimableTotalReward)}",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AccentGold
                             )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth().testTag("checkout_loyalty_rules_breakdown")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = "Admin Loyalty Rule: ${nairaFormat.format(cfg.rewardPerPatronage)}/visit (${cfg.minPatronages}x in ${cfg.windowDays}d = ${nairaFormat.format(cfg.claimableTotalReward)})",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Min Checkout: ${nairaFormat.format(cfg.minRecurrentCheckoutAmount)} • Category: $scopeLabel",
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Progress: $cappedVisits / ${cfg.minPatronages} visits × ${nairaFormat.format(cfg.rewardPerPatronage)} = ${nairaFormat.format(specialLoyaltyStatus.earnedProgressAmount)}",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (specialLoyaltyStatus.isClaimBoxActivated) SuccessGreen else AccentGold
+                                )
+                            }
                         }
                         LinearProgressIndicator(
                             progress = { progressFraction },
@@ -3417,9 +3609,8 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                 )
                             }
                         } else {
-                            val visitsCountingCurrent = specialLoyaltyStatus.qualifyingPriorVisitsInWindow + if (specialLoyaltyStatus.currentCartEligibleForVisit) 1 else 0
                             Text(
-                                text = "${specialLoyaltyStatus.statusHeadline} ($visitsCountingCurrent/${cfg.minPatronages} qualifying visits)",
+                                text = specialLoyaltyStatus.statusDetail,
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -3688,14 +3879,14 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
         // ============================================================
         // 5. PAYMENT OPTIONS & PAY BUTTON (SINGLE CLEAN ESCROW SECTION)
         // ============================================================
-        Column(modifier = Modifier.bringIntoViewRequester(paySectionRequester), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.bringIntoViewRequester(paySectionRequester), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 text = "Payment Method",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
 
-            // STRICT PAYMENT TIMING SELECTOR: PAY NOW ONLINE vs PAYMENT ON ARRIVAL (CASHLESS)
+            // STRICT TOP-LEVEL CHOICE: PAY NOW ONLINE vs PAYMENT ON ARRIVAL (PICKUP STATION & DOORSTEP)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3711,7 +3902,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable { onSelectPaymentGroup(CheckoutPaymentGroup.PAY_NOW_ONLINE) }
                         .testTag("checkout_payment_group_online")
@@ -3737,7 +3928,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Virtual Acct / Card / USSD",
+                                text = "Saved Card • Acct • USSD",
                                 fontSize = 9.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -3756,7 +3947,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 52.dp)
                         .alpha(if (podEligible) 1f else 0.55f)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
@@ -3789,7 +3980,7 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (podEligible) "Doorstep Acct / QR Link" else "Not eligible",
+                                text = if (podEligible) "Pickup • Doorstep" else "Not eligible",
                                 fontSize = 9.5.sp,
                                 color = if (podEligible) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFDC2626),
                                 maxLines = 1,
@@ -3798,28 +3989,6 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         }
                     }
                 }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (isArrivalGroupActive) SuccessGreen.copy(alpha = 0.08f) else PaystackTeal.copy(alpha = 0.08f),
-                border = BorderStroke(
-                    1.dp,
-                    if (isArrivalGroupActive) SuccessGreen.copy(alpha = 0.4f) else PaystackTeal.copy(alpha = 0.4f)
-                ),
-                modifier = Modifier.fillMaxWidth().testTag("checkout_payment_group_rule_banner")
-            ) {
-                Text(
-                    text = if (isArrivalGroupActive) {
-                        "Payment on Arrival active: ONLY Doorstep One-Time Paystack Account and Doorstep QR Code / SMS Paystack Link are eligible. Pay Now Online options are restricted."
-                    } else {
-                        "Pay Now Online active: ONLY Paystack One-Time Virtual Account and Paystack Card / Bank / USSD are eligible. Payment on Arrival options are restricted."
-                    },
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isArrivalGroupActive) SuccessGreen else PaystackTeal,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
             }
 
             val partnerCartItems = remember(cartItems) { cartItems.filter { it.product.partnerId.isNotBlank() } }
@@ -3869,315 +4038,675 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                 }
             }
 
-            if (userWallet.balanceNaira > 0.0 || userWallet.lockedEscrowNaira > 0.0) {
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (useWalletBalance && isOnlineGroupActive) CyberCyan.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isOnlineGroupActive) 0.45f else 0.28f)
-                    ),
-                    border = BorderStroke(1.dp, if (useWalletBalance && isOnlineGroupActive) CyberCyan else MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .alpha(if (isOnlineGroupActive) 1f else 0.52f)
-                        .testTag("checkout_wallet_balance_card")
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Shoppapp Wallet (${nairaFormat.format(userWallet.balanceNaira)} avail)", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = CyberCyan)
-                                if (!isOnlineGroupActive) {
-                                    Text(
-                                        text = "RESTRICTED • Unavailable during Payment on Arrival (Cashless)",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = Color(0xFFDC2626)
-                                    )
-                                } else if (useWalletBalance) {
-                                    Text(
-                                        text = "Applied: -${nairaFormat.format(walletCreditAppliedNow)} • Due: ${nairaFormat.format(remainingDueAfterWallet)}",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SuccessGreen
-                                    )
+            if (isOnlineGroupActive) {
+                // ==========================================================
+                // INSTANT (PAY NOW ONLINE) — ONLY ONLINE BOXES VISIBLE
+                // ==========================================================
+                if (userWallet.balanceNaira > 0.0 || userWallet.lockedEscrowNaira > 0.0) {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (useWalletBalance) CyberCyan.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        ),
+                        border = BorderStroke(1.dp, if (useWalletBalance) CyberCyan else MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth().testTag("checkout_wallet_balance_card")
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Shoppapp Wallet (${nairaFormat.format(userWallet.balanceNaira)} avail)", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = CyberCyan)
+                                    if (useWalletBalance) {
+                                        Text(
+                                            text = "Applied: -${nairaFormat.format(walletCreditAppliedNow)} • Due: ${nairaFormat.format(remainingDueAfterWallet)}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SuccessGreen
+                                        )
+                                    }
                                 }
-                            }
-                            if (userWallet.balanceNaira > 0.0) {
-                                Checkbox(
-                                    checked = useWalletBalance && isOnlineGroupActive,
-                                    enabled = isOnlineGroupActive,
-                                    onCheckedChange = { checked ->
-                                        if (isOnlineGroupActive) {
+                                if (userWallet.balanceNaira > 0.0) {
+                                    Checkbox(
+                                        checked = useWalletBalance,
+                                        onCheckedChange = { checked ->
                                             onToggleUseWalletBalance(checked)
                                             if (checked && userWallet.balanceNaira >= grossPayableBeforeWallet - 0.5) {
                                                 onSelectPaymentMethod(PaymentMethod.WALLET)
                                             }
-                                        }
+                                        },
+                                        modifier = Modifier.testTag("checkout_use_wallet_checkbox")
+                                    )
+                                }
+                            }
+                            if (userWallet.balanceNaira >= grossPayableBeforeWallet - 0.5 && grossPayableBeforeWallet > 0.0) {
+                                Button(
+                                    enabled = !isPlacingOrder,
+                                    onClick = {
+                                        onToggleUseWalletBalance(true)
+                                        onSelectPaymentMethod(PaymentMethod.WALLET)
+                                        onSubmitOrder()
                                     },
-                                    modifier = Modifier.testTag("checkout_use_wallet_checkbox")
+                                    colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("checkout_pay_with_wallet_button")
+                                ) {
+                                    Text("1-Click Pay ${nairaFormat.format(grossPayableBeforeWallet)} with Wallet", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "PAY NOW ONLINE • CHOOSE ONE OPTION",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    color = PaystackTeal,
+                    modifier = Modifier.testTag("checkout_mode_a_section")
+                )
+
+                // 3 RECTANGULAR BOXES ARRANGED SIDE BY SIDE (ONE-CLICK OPEN)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("checkout_online_boxes_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val savedSelected = selectedCashlessMode == CashlessPaymentMode.SAVED_CARD
+                    val virtualSelected = selectedCashlessMode == CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT
+                    val cardUssdSelected = selectedCashlessMode == CashlessPaymentMode.ONLINE_CARD_USSD
+
+                    // (1) SAVED CARDS (1-CLICK PAYSTACK)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (savedSelected) AccentGold.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(
+                            width = if (savedSelected) 2.dp else 1.dp,
+                            color = if (savedSelected) AccentGold else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 84.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectCashlessMode(CashlessPaymentMode.SAVED_CARD) }
+                            .testTag("checkout_online_box_saved_cards")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CreditCard,
+                                contentDescription = "Saved Cards 1-Click Paystack",
+                                tint = if (savedSelected) AccentGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Saved Cards",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Black,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                lineHeight = 12.sp,
+                                color = if (savedSelected) AccentGold else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "1-Click Paystack",
+                                fontSize = 9.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                lineHeight = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    // (2) PAYSTACK ONE-TIME VIRTUAL ACCOUNT
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (virtualSelected) PaystackTeal.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(
+                            width = if (virtualSelected) 2.dp else 1.dp,
+                            color = if (virtualSelected) PaystackTeal else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 84.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectCashlessMode(CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT) }
+                            .testTag("checkout_mode_a_virtual_account")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AccountBalance,
+                                contentDescription = "Paystack One-Time Virtual Account",
+                                tint = if (virtualSelected) PaystackTeal else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "One-Time Virtual Acct",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Black,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                lineHeight = 12.sp,
+                                color = if (virtualSelected) PaystackTeal else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Paystack Transfer",
+                                fontSize = 9.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                lineHeight = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    // (3) PAYSTACK CARD / BANK / USSD
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (cardUssdSelected) CyberCyan.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(
+                            width = if (cardUssdSelected) 2.dp else 1.dp,
+                            color = if (cardUssdSelected) CyberCyan else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 84.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectCashlessMode(CashlessPaymentMode.ONLINE_CARD_USSD) }
+                            .testTag("checkout_mode_a_card_ussd")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PhoneAndroid,
+                                contentDescription = "Paystack Card Bank USSD",
+                                tint = if (cardUssdSelected) CyberCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Card / Bank / USSD",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Black,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                lineHeight = 12.sp,
+                                color = if (cardUssdSelected) CyberCyan else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Paystack Portal",
+                                fontSize = 9.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                lineHeight = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // ONE-CLICK OPENED DETAILS FOR THE SELECTED PAY NOW ONLINE BOX
+                when (selectedCashlessMode) {
+                    CashlessPaymentMode.SAVED_CARD -> {
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = AccentGold.copy(alpha = 0.08f)),
+                            border = BorderStroke(1.2.dp, AccentGold.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth().testTag("checkout_saved_cards_section")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "SAVED CARDS (1-CLICK PAYSTACK)",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = AccentGold
+                                )
+                                if (savedPaymentCards.isEmpty()) {
+                                    Text(
+                                        text = "No saved card yet. Pay once with Paystack Card / Bank / USSD and toggle 'Save card token' to unlock 1-click Paystack checkout here.",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    savedPaymentCards.forEach { card ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("${card.cardBrand.uppercase()} •••• ${card.last4}", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                if (card.bankName.isNotBlank()) {
+                                                    Text(card.bankName, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                            Button(
+                                                enabled = !isPlacingOrder,
+                                                onClick = { onPayWithSavedCard(card) },
+                                                colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier.heightIn(min = 48.dp).testTag("saved_card_one_click_${card.id}")
+                                            ) {
+                                                Text("Pay ${nairaFormat.format(remainingDueAfterWallet)}", fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                            }
+                                            IconButton(
+                                                onClick = { viewModel.deleteSavedPaymentCard(card.id) },
+                                                modifier = Modifier.testTag("delete_saved_card_${card.id}")
+                                            ) {
+                                                Icon(Icons.Default.Delete, contentDescription = "Remove saved card", tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    CashlessPaymentMode.ONLINE_CARD_USSD -> {
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = CyberCyan.copy(alpha = 0.08f)),
+                            border = BorderStroke(1.2.dp, CyberCyan.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth().testTag("checkout_online_card_ussd_detail")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "PAYSTACK CARD / BANK / USSD",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = CyberCyan
+                                )
+                                Text(
+                                    text = "Visa • Mastercard • Verve • Bank Transfer • USSD via hosted 2FA Paystack Checkout.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Save card token via Paystack for 1-click checkout",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Switch(
+                                        checked = saveCardForFuture,
+                                        onCheckedChange = onToggleSaveCardForFuture,
+                                        modifier = Modifier.testTag("paystack_save_card_switch")
+                                    )
+                                }
+                                if (paystackSplitPlan.hasPartnerItems) {
+                                    Text(
+                                        text = "Auto-Split: Admin ${nairaFormat.format(paystackSplitPlan.shoppappTotalShareNaira)} • Partner ${nairaFormat.format(paystackSplitPlan.allocations.sumOf { it.partnerNetNaira })}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PaystackTeal,
+                                        modifier = Modifier.testTag("paystack_split_breakdown_card")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        Card(
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = PaystackTeal.copy(alpha = 0.08f)),
+                            border = BorderStroke(1.2.dp, PaystackTeal.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth().testTag("checkout_online_virtual_acct_detail")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "PAYSTACK ONE-TIME VIRTUAL ACCOUNT",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = PaystackTeal
+                                )
+                                Text(
+                                    text = "Generates a single-use Paystack virtual NUBAN with exact amount lock & 1-hour inspection escrow.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                checkoutOneTimeAccount?.takeIf { it.accountNumber.isNotBlank() }?.let { oneTime ->
+                                    CustomerOneTimeVirtualAccountCard(
+                                        bankName = oneTime.bankName,
+                                        accountNumber = oneTime.accountNumber,
+                                        accountName = oneTime.accountName,
+                                        amountNaira = remainingDueAfterWallet,
+                                        expiresAtMs = oneTime.expiresAtMs.takeIf { it > 0L }
+                                            ?: (System.currentTimeMillis() + MainViewModel.ONE_TIME_VIRTUAL_ACCOUNT_MS),
+                                        reference = oneTime.reference,
+                                        isPaymentConfirmed = paystackUiState.isVerifiedPaid,
+                                        storeName = storeProfile.storeName,
+                                        onCheckStatus = {
+                                            if (oneTime.reference.isNotBlank()) {
+                                                viewModel.verifyPaystackPayment(oneTime.reference, activePendingOrder?.orderId) { _, msg ->
+                                                    Toast.makeText(paystackContext, msg, Toast.LENGTH_LONG).show()
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // =========================================================================
+                // PAYMENT ON ARRIVAL (PICKUP STATION & DOORSTEP) — ONLY ARRIVAL BOXES VISIBLE
+                // =========================================================================
+                Text(
+                    text = "PAYMENT ON ARRIVAL (PICKUP STATION & DOORSTEP)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    color = SuccessGreen,
+                    modifier = Modifier.testTag("checkout_mode_b_section")
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (podEligible) SuccessGreen.copy(alpha = 0.09f) else Color(0xFFDC2626).copy(alpha = 0.09f),
+                    border = BorderStroke(1.dp, if (podEligible) SuccessGreen.copy(alpha = 0.5f) else Color(0xFFDC2626).copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth().testTag("pay_on_arrival_eligibility_banner")
+                ) {
+                    Text(
+                        text = podEligibilityMsg,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (podEligible) SuccessGreen else Color(0xFFDC2626),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+
+                // 2 RECTANGULAR BOXES ARRANGED HORIZONTALLY SIDE BY SIDE
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("checkout_arrival_boxes_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val pickupSelected = selectedArrivalChannel == ArrivalPaymentChannel.PICKUP_STATION
+                    val doorstepSelected = selectedArrivalChannel == ArrivalPaymentChannel.DOORSTEP_DELIVERY
+
+                    // (1) PICKUP STATION
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (pickupSelected) CyberCyan.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(
+                            width = if (pickupSelected) 2.dp else 1.dp,
+                            color = if (pickupSelected) CyberCyan else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 90.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectArrivalChannel(ArrivalPaymentChannel.PICKUP_STATION) }
+                            .testTag("checkout_arrival_box_pickup_station")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = "Pickup Station Payment on Arrival",
+                                    tint = if (pickupSelected) CyberCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Pickup Station",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (pickupSelected) CyberCyan else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = "(a) Paystack 1-Time Acct & QR/SMS Link",
+                                fontSize = 9.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "(b) Saved Card backup (network glitch)",
+                                fontSize = 9.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    // (2) DOORSTEP DELIVERY PAYMENT
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = when {
+                            !isDoorstepZoneEligible -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
+                            doorstepSelected -> SuccessGreen.copy(alpha = 0.14f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        },
+                        border = BorderStroke(
+                            width = if (doorstepSelected && isDoorstepZoneEligible) 2.dp else 1.dp,
+                            color = when {
+                                !isDoorstepZoneEligible -> Color(0xFFDC2626).copy(alpha = 0.35f)
+                                doorstepSelected -> SuccessGreen
+                                else -> MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 90.dp)
+                            .alpha(if (isDoorstepZoneEligible) 1f else 0.55f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = isDoorstepZoneEligible) {
+                                onSelectArrivalChannel(ArrivalPaymentChannel.DOORSTEP_DELIVERY)
+                            }
+                            .testTag("checkout_arrival_box_doorstep")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isDoorstepZoneEligible) Icons.Default.LocalShipping else Icons.Default.Lock,
+                                    contentDescription = if (isDoorstepZoneEligible) "Doorstep Delivery Payment on Arrival" else "Doorstep Delivery unavailable for this zone",
+                                    tint = when {
+                                        !isDoorstepZoneEligible -> Color(0xFFDC2626)
+                                        doorstepSelected -> SuccessGreen
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Doorstep Delivery",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = when {
+                                        !isDoorstepZoneEligible -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        doorstepSelected -> SuccessGreen
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            }
+                            if (isDoorstepZoneEligible) {
+                                Text(
+                                    text = "(a) Paystack 1-Time Acct & QR/SMS Link",
+                                    fontSize = 9.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "(b) Saved Card backup (network glitch)",
+                                    fontSize = 9.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Text(
+                                    text = "Unavailable — zone not covered for Pay on Arrival",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFDC2626)
                                 )
                             }
                         }
-                        if (isOnlineGroupActive && userWallet.balanceNaira >= grossPayableBeforeWallet - 0.5 && grossPayableBeforeWallet > 0.0) {
-                            Button(
-                                enabled = !isPlacingOrder && isOnlineGroupActive,
-                                onClick = {
-                                    onToggleUseWalletBalance(true)
-                                    onSelectPaymentMethod(PaymentMethod.WALLET)
-                                    onSubmitOrder()
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("checkout_pay_with_wallet_button")
-                            ) {
-                                Text("1-Click Pay ${nairaFormat.format(grossPayableBeforeWallet)} with Wallet", fontWeight = FontWeight.Black, fontSize = 12.sp)
-                            }
-                        }
                     }
                 }
-            }
 
-            if (savedPaymentCards.isNotEmpty()) {
+                // ONE-CLICK OPENED SUB-OPTIONS (a) & (b) FOR SELECTED ARRIVAL BOX
+                val arrivalAccent = if (selectedArrivalChannel == ArrivalPaymentChannel.PICKUP_STATION) CyberCyan else SuccessGreen
                 Card(
                     shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = PaystackTeal.copy(alpha = if (isOnlineGroupActive) 0.08f else 0.04f)),
-                    border = BorderStroke(1.dp, if (isOnlineGroupActive) PaystackTeal.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .alpha(if (isOnlineGroupActive) 1f else 0.52f)
-                        .testTag("checkout_saved_cards_section")
+                    colors = CardDefaults.cardColors(containerColor = arrivalAccent.copy(alpha = 0.08f)),
+                    border = BorderStroke(1.2.dp, arrivalAccent.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth().testTag("checkout_arrival_selected_options_card")
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("SAVED CARDS (1-CLICK PAYSTACK)", fontSize = 11.sp, fontWeight = FontWeight.Black, color = PaystackTeal)
-                        if (!isOnlineGroupActive) {
-                            Text(
-                                text = "RESTRICTED • Unavailable during Payment on Arrival (Cashless)",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Black,
-                                color = Color(0xFFDC2626)
-                            )
-                        }
-                        savedPaymentCards.forEach { card ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("${card.cardBrand.uppercase()} •••• ${card.last4}", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    if (card.bankName.isNotBlank()) {
-                                        Text(card.bankName, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                                Button(
-                                    enabled = !isPlacingOrder && isOnlineGroupActive,
-                                    onClick = { onPayWithSavedCard(card) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.heightIn(min = 48.dp).testTag("saved_card_one_click_${card.id}")
-                                ) {
-                                    Text("Pay ${nairaFormat.format(remainingDueAfterWallet)}", fontSize = 11.sp, fontWeight = FontWeight.Black)
-                                }
-                                IconButton(
-                                    onClick = { viewModel.deleteSavedPaymentCard(card.id) },
-                                    modifier = Modifier.testTag("delete_saved_card_${card.id}")
-                                ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Remove saved card", tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // MODE A: PAY NOW ONLINE
-            Text(
-                text = if (isOnlineGroupActive) {
-                    "MODE A • PAY NOW ONLINE (ELIGIBLE)"
-                } else {
-                    "MODE A • PAY NOW ONLINE (RESTRICTED)"
-                },
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Black,
-                color = if (isOnlineGroupActive) PaystackTeal else Color(0xFFDC2626),
-                modifier = Modifier.testTag("checkout_mode_a_section")
-            )
-
-            PaymentOptionCard(
-                title = "Paystack One-Time Virtual Account",
-                subtitle = "Any Bank App • Exact Naira Match • Instant Escrow",
-                brandColor = PaystackTeal,
-                icon = Icons.Default.AccountBalance,
-                isSelected = selectedCashlessMode == CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT,
-                isEnabled = isOnlineGroupActive,
-                restrictedBadgeText = if (!isOnlineGroupActive) "RESTRICTED • Payment on Arrival selected" else null,
-                onSelect = { onSelectCashlessMode(CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT) },
-                modifier = Modifier.testTag("checkout_mode_a_virtual_account")
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Generates a single-use Paystack virtual NUBAN with exact amount lock & 1-hour inspection escrow.",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    checkoutOneTimeAccount?.takeIf { it.accountNumber.isNotBlank() }?.let { oneTime ->
-                        CustomerOneTimeVirtualAccountCard(
-                            bankName = oneTime.bankName,
-                            accountNumber = oneTime.accountNumber,
-                            accountName = oneTime.accountName,
-                            amountNaira = remainingDueAfterWallet,
-                            expiresAtMs = oneTime.expiresAtMs.takeIf { it > 0L }
-                                ?: (System.currentTimeMillis() + MainViewModel.ONE_TIME_VIRTUAL_ACCOUNT_MS),
-                            reference = oneTime.reference,
-                            isPaymentConfirmed = paystackUiState.isVerifiedPaid,
-                            storeName = storeProfile.storeName,
-                            onCheckStatus = {
-                                if (oneTime.reference.isNotBlank()) {
-                                    viewModel.verifyPaystackPayment(oneTime.reference, activePendingOrder?.orderId) { _, msg ->
-                                        Toast.makeText(paystackContext, msg, Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-
-            PaymentOptionCard(
-                title = "Paystack Card / Bank / USSD",
-                subtitle = "Visa • Mastercard • Verve • Hosted 2FA Checkout",
-                brandColor = CyberCyan,
-                icon = Icons.Default.CreditCard,
-                isSelected = selectedCashlessMode == CashlessPaymentMode.ONLINE_CARD_USSD,
-                isEnabled = isOnlineGroupActive,
-                restrictedBadgeText = if (!isOnlineGroupActive) "RESTRICTED • Payment on Arrival selected" else null,
-                onSelect = { onSelectCashlessMode(CashlessPaymentMode.ONLINE_CARD_USSD) },
-                modifier = Modifier.testTag("checkout_mode_a_card_ussd")
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Save card token via Paystack for 1-click checkout",
+                            text = "${selectedArrivalChannel.label.uppercase()} • PAYMENT OPTIONS",
                             fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
+                            fontWeight = FontWeight.Black,
+                            color = arrivalAccent
                         )
-                        Switch(
-                            checked = saveCardForFuture,
-                            enabled = isOnlineGroupActive,
-                            onCheckedChange = onToggleSaveCardForFuture,
-                            modifier = Modifier.testTag("paystack_save_card_switch")
-                        )
-                    }
-                    if (paystackSplitPlan.hasPartnerItems) {
                         Text(
-                            text = "Auto-Split: Admin ${nairaFormat.format(paystackSplitPlan.shoppappTotalShareNaira)} • Partner ${nairaFormat.format(paystackSplitPlan.allocations.sumOf { it.partnerNetNaira })}",
+                            text = "(a) Paystack One-Time Account & QR / SMS Link (Zero Cash)",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = PaystackTeal,
-                            modifier = Modifier.testTag("paystack_split_breakdown_card")
+                            color = MaterialTheme.colorScheme.onSurface
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val acctSelected = selectedCashlessMode == CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
+                            val qrSelected = selectedCashlessMode == CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (acctSelected) SuccessGreen.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(if (acctSelected) 2.dp else 1.dp, if (acctSelected) SuccessGreen else MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 52.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSelectCashlessMode(CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT) }
+                                    .testTag("checkout_mode_b_virtual_account")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "1-Time Paystack Acct",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = if (acctSelected) SuccessGreen else MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Transfer digitally before inspection",
+                                        fontSize = 9.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (qrSelected) AccentGold.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(if (qrSelected) 2.dp else 1.dp, if (qrSelected) AccentGold else MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 52.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSelectCashlessMode(CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK) }
+                                    .testTag("checkout_mode_b_qr_link")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "QR / SMS Paystack Link",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = if (qrSelected) AccentGold else MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = "Scan QR or tap SMS link on arrival",
+                                        fontSize = 9.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                        // (b) SAVED CARD (1-CLICK PAYSTACK) ALTERNATIVE OPTION FOR NETWORK FAILURE / GLITCH
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.testTag("checkout_arrival_saved_card_fallback")
+                        ) {
+                            Text(
+                                text = "(b) Saved Card (1-Click Paystack) — Alternative option in case of network failure or glitch",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (savedPaymentCards.isEmpty()) {
+                                Text(
+                                    text = "No saved card on file yet. Save a card during Paystack Card checkout to have an instant network-failure backup option at ${selectedArrivalChannel.label}.",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                savedPaymentCards.forEach { card ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("${card.cardBrand.uppercase()} •••• ${card.last4}", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                                            if (card.bankName.isNotBlank()) {
+                                                Text(card.bankName, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                        Button(
+                                            enabled = !isPlacingOrder,
+                                            onClick = { onPayWithSavedCard(card) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("arrival_saved_card_backup_${card.id}")
+                                        ) {
+                                            Text("Backup Pay ${nairaFormat.format(remainingDueAfterWallet)}", fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-            }
-
-            // MODE B: PAY ON ARRIVAL CASHLESS
-            Text(
-                text = when {
-                    !podEligible -> "MODE B • PAY ON ARRIVAL (INELIGIBLE)"
-                    isArrivalGroupActive -> "MODE B • PAY ON ARRIVAL (CASHLESS • ELIGIBLE)"
-                    else -> "MODE B • PAY ON ARRIVAL (RESTRICTED • PAY NOW ACTIVE)"
-                },
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Black,
-                color = if (isArrivalGroupActive) SuccessGreen else if (!podEligible) Color(0xFFDC2626) else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("checkout_mode_b_section")
-            )
-
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (podEligible) SuccessGreen.copy(alpha = 0.09f) else Color(0xFFDC2626).copy(alpha = 0.09f),
-                border = BorderStroke(1.dp, if (podEligible) SuccessGreen.copy(alpha = 0.5f) else Color(0xFFDC2626).copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth().testTag("pay_on_arrival_eligibility_banner")
-            ) {
-                Text(
-                    text = podEligibilityMsg,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (podEligible) SuccessGreen else Color(0xFFDC2626),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
-
-            PaymentOptionCard(
-                title = "Doorstep One-Time Paystack Account",
-                subtitle = "Transfer digitally on arrival (Zero Cash) before product inspection",
-                brandColor = SuccessGreen,
-                icon = Icons.Default.LocalShipping,
-                isSelected = selectedCashlessMode == CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
-                isEnabled = isArrivalGroupActive,
-                restrictedBadgeText = when {
-                    !podEligible -> "INELIGIBLE • ${podEligibilityMsg.take(64)}"
-                    !isArrivalGroupActive -> "RESTRICTED • Switch to Payment on Arrival to enable"
-                    else -> null
-                },
-                onSelect = {
-                    if (isArrivalGroupActive) {
-                        onSelectCashlessMode(CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT)
-                    } else {
-                        Toast.makeText(
-                            paystackContext,
-                            if (!podEligible) podEligibilityMsg else "Switch to Payment on Arrival to use Doorstep One-Time Paystack Account.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                },
-                modifier = Modifier.testTag("checkout_mode_b_virtual_account")
-            ) {
-                Text(
-                    text = "Reserves order until doorstep transfer via single-use 10-digit Paystack NUBAN + 4-digit Delivery OTP.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            PaymentOptionCard(
-                title = "Doorstep QR Code / SMS Paystack Link",
-                subtitle = "Scan rider's QR or tap SMS Paystack link upon arrival",
-                brandColor = AccentGold,
-                icon = Icons.Default.PhoneAndroid,
-                isSelected = selectedCashlessMode == CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK,
-                isEnabled = isArrivalGroupActive,
-                restrictedBadgeText = when {
-                    !podEligible -> "INELIGIBLE • ${podEligibilityMsg.take(64)}"
-                    !isArrivalGroupActive -> "RESTRICTED • Switch to Payment on Arrival to enable"
-                    else -> null
-                },
-                onSelect = {
-                    if (isArrivalGroupActive) {
-                        onSelectCashlessMode(CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK)
-                    } else {
-                        Toast.makeText(
-                            paystackContext,
-                            if (!podEligible) podEligibilityMsg else "Switch to Payment on Arrival to use Doorstep QR Code / SMS Paystack Link.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                },
-                modifier = Modifier.testTag("checkout_mode_b_qr_link")
-            ) {
-                Text(
-                    text = "Rider presents your Doorstep QR / SMS link on delivery; Paystack webhook unlocks 4-digit OTP + 1-hour inspection.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
 
             // ONE CONCISE ESCROW & WEBHOOK VERIFICATION CARD
@@ -4251,13 +4780,15 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         } else {
                             when (selectedCashlessMode) {
                                 CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT ->
-                                    "Place Pay-on-Arrival Order — Doorstep 1-Time Acct ($formattedTotal)"
+                                    "Submit Order — ${selectedArrivalChannel.label} 1-Time Acct ($formattedTotal)"
                                 CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK ->
-                                    "Place Pay-on-Arrival Order — Doorstep QR / Link ($formattedTotal)"
+                                    "Submit Order — ${selectedArrivalChannel.label} QR / SMS Link ($formattedTotal)"
                                 CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT ->
                                     "Get 1-Time Paystack Account & Pay $formattedTotal"
-                                CashlessPaymentMode.ONLINE_CARD_USSD, CashlessPaymentMode.SAVED_CARD ->
-                                    "Pay Card / USSD via Paystack Portal ($formattedTotal)"
+                                CashlessPaymentMode.ONLINE_CARD_USSD ->
+                                    "Pay Card / Bank / USSD via Paystack ($formattedTotal)"
+                                CashlessPaymentMode.SAVED_CARD ->
+                                    "Pay with Saved Card (1-Click Paystack • $formattedTotal)"
                                 CashlessPaymentMode.WALLET ->
                                     "Pay $formattedTotal from Wallet (Escrow Locked)"
                             }

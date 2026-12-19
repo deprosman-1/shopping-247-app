@@ -124,6 +124,18 @@ data class PartnershipInterestRequest(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+data class PartnershipChatMessage(
+    val id: String = "PMSG-${UUID.randomUUID().toString().take(8).uppercase()}",
+    val threadKey: String,
+    val partnerId: String = "",
+    val customerId: String = "",
+    val customerPhone: String = "",
+    val senderName: String = "",
+    val senderRole: String = "PARTNER", // "PARTNER" or "ADMIN"
+    val text: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
 data class PartnerProductSubmission(
     val id: String = "PSUB-${UUID.randomUUID().toString().take(8).uppercase()}",
     val partnerId: String,

@@ -50,6 +50,7 @@ import com.example.data.model.PartnerOrganization
 import com.example.data.model.PartnerProductSubmission
 import com.example.data.model.PartnerSubmissionStatus
 import com.example.data.model.PartnerTransactionType
+import com.example.data.model.PartnershipChatMessage
 import com.example.data.model.PartnershipInterestRequest
 import com.example.data.model.PartnershipInterestStatus
 import com.example.data.model.PaymentMethod
@@ -4109,7 +4110,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             !cfg.isActive -> "Offer currently inactive."
             isClaimReady -> "You completed ${cfg.minPatronages} qualifying checkouts (≥ ₦${cfg.minRecurrentCheckoutAmount.toInt()} each) within ${cfg.windowDays} days! Tap 'Click & Claim' to deduct ₦${cfg.claimableTotalReward.toInt()} from your payable checkout total."
             !categoryMatched -> "Applies to ${cfg.designatedCategory} items. Add any eligible item (≥ ₦${cfg.minRecurrentCheckoutAmount.toInt()}) to advance your ${cfg.windowDays}-day cycle."
-            !minAmountMet -> "Checkout subtotal must be at least ₦${cfg.minRecurrentCheckoutAmount.toInt()} to earn ₦${cfg.rewardPerPatronage.toInt()} toward your ₦${cfg.claimableTotalReward.toInt()} 5th-visit claim."
+            !minAmountMet -> "Checkout subtotal must be at least ₦${cfg.minRecurrentCheckoutAmount.toInt()} to earn ₦${cfg.rewardPerPatronage.toInt()} toward your ₦${cfg.claimableTotalReward.toInt()} (${cfg.minPatronages}-visit) claim."
             else -> "$remaining more qualifying checkout(s) of ≥ ₦${cfg.minRecurrentCheckoutAmount.toInt()} within ${cfg.windowDays} days to unlock the ₦${cfg.claimableTotalReward.toInt()} claim box."
         }
 
@@ -5473,7 +5474,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else ""
             val loyaltyNoteSuffix = when {
                 specialLoyaltyOfferClaimed && safeLoyaltyDiscount > 0.0 ->
-                    " [Regular Customer 5th-Patronage Loyalty Claim (-₦${safeLoyaltyDiscount.toInt()})]"
+                    " [Regular Customer ${_adminLoyaltyOfferConfig.value.minPatronages}-Patronage Loyalty Claim (-₦${safeLoyaltyDiscount.toInt()})]"
                 loyaltyPointsRedeemed > 0 && safeLoyaltyDiscount > 0.0 ->
                     " [Loyalty: -$loyaltyPointsRedeemed pts (-₦${safeLoyaltyDiscount.toInt()})]"
                 else -> ""
@@ -8928,6 +8929,108 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _pendingPartnershipDraft = MutableStateFlow<PartnershipInterestRequest?>(null)
     val pendingPartnershipDraft: StateFlow<PartnershipInterestRequest?> = _pendingPartnershipDraft.asStateFlow()
+
+    private fun loadPartnershipChatMessages(): List<PartnershipChatMessage> {
+        val raw = adminPrefs.getString("partnership_chat_messages_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                val text = obj.optString("text", "").trim()
+                if (text.isBlank()) return@mapNotNull null
+                PartnershipChatMessage(
+                    id = obj.optString("id", "PMSG-${UUID.randomUUID().toString().take(8).uppercase()}"),
+                    threadKey = obj.optString("threadKey", "global"),
+                    partnerId = obj.optString("partnerId", ""),
+                    customerId = obj.optString("customerId", ""),
+                    customerPhone = obj.optString("customerPhone", ""),
+                    senderName = obj.optString("senderName", ""),
+                    senderRole = obj.optString("senderRole", "PARTNER"),
+                    text = text,
+                    timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+                )
+            }.sortedBy { it.timestamp }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun persistPartnershipChatMessages(list: List<PartnershipChatMessage>) {
+        val trimmed = list.distinctBy { it.id }.sortedBy { it.timestamp }.takeLast(300)
+        val arr = JSONArray()
+        trimmed.forEach { m ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", m.id)
+                    put("threadKey", m.threadKey)
+                    put("partnerId", m.partnerId)
+                    put("customerId", m.customerId)
+                    put("customerPhone", m.customerPhone)
+                    put("senderName", m.senderName)
+                    put("senderRole", m.senderRole)
+                    put("text", m.text)
+                    put("timestamp", m.timestamp)
+                }
+            )
+        }
+        adminPrefs.edit().putString("partnership_chat_messages_json", arr.toString()).apply()
+    }
+
+    private val _partnershipChatMessages = MutableStateFlow(loadPartnershipChatMessages())
+    val partnershipChatMessages: StateFlow<List<PartnershipChatMessage>> = _partnershipChatMessages.asStateFlow()
+
+    fun sendPartnershipChatMessage(
+        threadKey: String,
+        partnerId: String = "",
+        customerId: String = "",
+        customerPhone: String = "",
+        senderName: String = "",
+        senderRole: String = "PARTNER",
+        text: String,
+        onComplete: ((Boolean, String) -> Unit)? = null
+    ) {
+        val cleanText = text.trim()
+        if (cleanText.isBlank()) {
+            onComplete?.invoke(false, "Please type a message.")
+            return
+        }
+        val cleanRole = if (senderRole.equals("ADMIN", ignoreCase = true)) "ADMIN" else "PARTNER"
+        val resolvedSender = senderName.trim().ifBlank {
+            if (cleanRole == "ADMIN") "Shoppapp Admin"
+            else _currentCustomer.value?.fullName?.takeIf { it.isNotBlank() } ?: "Partner"
+        }
+        val msg = PartnershipChatMessage(
+            threadKey = threadKey.ifBlank { "global" },
+            partnerId = partnerId.trim(),
+            customerId = customerId.trim(),
+            customerPhone = customerPhone.trim(),
+            senderName = resolvedSender,
+            senderRole = cleanRole,
+            text = cleanText,
+            timestamp = System.currentTimeMillis()
+        )
+        val updated = (_partnershipChatMessages.value + msg).distinctBy { it.id }.sortedBy { it.timestamp }.takeLast(300)
+        _partnershipChatMessages.value = updated
+        persistPartnershipChatMessages(updated)
+
+        startLiveCallSignalingIfConfigured()
+        liveCallClient.sendSignal(
+            "PARTNERSHIP_CHAT",
+            "global_partnerships",
+            JSONObject().apply {
+                put("id", msg.id)
+                put("threadKey", msg.threadKey)
+                put("partnerId", msg.partnerId)
+                put("customerId", msg.customerId)
+                put("customerPhone", msg.customerPhone)
+                put("senderName", msg.senderName)
+                put("senderRole", msg.senderRole)
+                put("text", msg.text)
+                put("timestamp", msg.timestamp)
+            }
+        )
+        onComplete?.invoke(true, "Message sent and recorded in partnership history.")
+    }
 
     fun notifyPartnershipInterestClicked() {
         val cust = _currentCustomer.value
@@ -12454,6 +12557,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+            "PARTNERSHIP_CHAT" -> {
+                val msgId = ev.payload.optString("id", "").trim()
+                val text = ev.payload.optString("text", "").trim()
+                if (msgId.isNotBlank() && text.isNotBlank() && _partnershipChatMessages.value.none { it.id == msgId }) {
+                    val incoming = PartnershipChatMessage(
+                        id = msgId,
+                        threadKey = ev.payload.optString("threadKey", "global"),
+                        partnerId = ev.payload.optString("partnerId", ""),
+                        customerId = ev.payload.optString("customerId", ""),
+                        customerPhone = ev.payload.optString("customerPhone", ""),
+                        senderName = ev.payload.optString("senderName", "Partner"),
+                        senderRole = ev.payload.optString("senderRole", "PARTNER"),
+                        text = text,
+                        timestamp = ev.payload.optLong("timestamp", System.currentTimeMillis())
+                    )
+                    val updated = (_partnershipChatMessages.value + incoming)
+                        .distinctBy { it.id }
+                        .sortedBy { it.timestamp }
+                        .takeLast(300)
+                    _partnershipChatMessages.value = updated
+                    persistPartnershipChatMessages(updated)
+                }
+            }
             "APP_UPDATE" -> {
                 val remoteCode = ev.payload.optInt("versionCode", 1).coerceAtLeast(1)
                 val remoteName = ev.payload.optString("versionName", "1.0").trim().ifBlank { "1.0" }
@@ -15978,17 +16104,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private fun findMatchingDeliveryZone(zoneOrAddress: String): DeliveryZoneOption? {
+        val cleanLabel = zoneOrAddress.trim()
+        if (cleanLabel.isBlank()) return null
+        return _deliveryZones.value.firstOrNull { z ->
+            cleanLabel.equals(z.zoneName, ignoreCase = true) ||
+                cleanLabel.startsWith(z.zoneName, ignoreCase = true) ||
+                cleanLabel.equals(z.id, ignoreCase = true) ||
+                (cleanLabel.contains("Lagos Mainland", ignoreCase = true) && z.id == "zone_lagos_mainland") ||
+                (cleanLabel.contains("South-West Express", ignoreCase = true) && z.id == "zone_southwest") ||
+                (cleanLabel.contains("Southwest Express", ignoreCase = true) && z.id == "zone_southwest")
+        }
+    }
+
+    /**
+     * States/zones NOT covered for Pay on Arrival are ALSO NOT eligible for Doorstep Delivery.
+     * Those zones may only use Pickup Station Delivery, Express Same-Day Delivery, and VIP Special Package.
+     */
+    fun isDoorstepDeliveryEligibleForZone(zoneOrAddress: String): Boolean {
+        val cleanLabel = zoneOrAddress.trim()
+        if (cleanLabel.isBlank()) return true
+        val matchedZone = findMatchingDeliveryZone(cleanLabel)
+        if (matchedZone != null) {
+            return matchedZone.isPayOnArrivalCovered
+        }
+        val config = getPayOnArrivalEligibilityConfig()
+        if (config.eligibleZones.isEmpty()) return true
+        return config.eligibleZones.any { token ->
+            PayOnArrivalEligibilityConfig.matchesZoneOrAddress(cleanLabel, token)
+        }
+    }
+
     fun checkPayOnArrivalEligibility(totalNaira: Double, zoneOrAddress: String): Pair<Boolean, String> {
         val cleanLabel = zoneOrAddress.trim()
         val config = getPayOnArrivalEligibilityConfig()
-        val matchedZone = _deliveryZones.value.firstOrNull { z ->
-            cleanLabel.equals(z.zoneName, ignoreCase = true) ||
-                cleanLabel.startsWith(z.zoneName, ignoreCase = true) ||
-                cleanLabel.equals(z.id, ignoreCase = true)
-        }
+        val matchedZone = findMatchingDeliveryZone(cleanLabel)
         if (matchedZone != null) {
             if (!matchedZone.isPayOnArrivalCovered) {
-                return false to "Delivery zone '${matchedZone.zoneName}' is outside Pay-on-Arrival coverage (Admin disabled). Use Mode A: Pay Now."
+                return false to "Delivery zone '${matchedZone.zoneName}' is outside Pay-on-Arrival coverage (Doorstep Delivery unavailable; Pickup Station, Express Same-Day & VIP Special Package only). Use Pay Now Online."
             }
             return config.evaluateAmountOnly(totalNaira)
         }
@@ -16043,8 +16196,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val safeVat = vatAmount.coerceAtLeast(0.0)
             val expectedTotal = customBargainTotal ?: ((subtotal - safeCoupon - safeLoyalty).coerceAtLeast(0.0) + deliveryFeeAmount.coerceAtLeast(0.0) + safeVat)
 
+            val zoneCheckTarget = deliveryZoneLabel.ifBlank { deliveryAddress }
+            val isStandardDoorstepSelected = deliveryConditionTitle.contains("Standard Doorstep", ignoreCase = true) ||
+                deliveryConditionTitle.contains("Doorstep Delivery", ignoreCase = true)
+            if (isStandardDoorstepSelected &&
+                !deliveryConditionTitle.contains("Pickup Station", ignoreCase = true) &&
+                !deliveryConditionTitle.contains("Express Same-Day", ignoreCase = true) &&
+                !deliveryConditionTitle.contains("VIP Special Package", ignoreCase = true) &&
+                !isDoorstepDeliveryEligibleForZone(zoneCheckTarget)
+            ) {
+                onResult(
+                    false,
+                    null,
+                    null,
+                    "Doorstep Delivery is not eligible for '$zoneCheckTarget' (outside Pay-on-Arrival coverage). Please select Pickup Station Delivery, Express Same-Day Delivery, or VIP Special Package."
+                )
+                return@launch
+            }
+
             if (cashlessMode.isDoorstep) {
-                val (eligible, reason) = checkPayOnArrivalEligibility(expectedTotal, deliveryZoneLabel.ifBlank { deliveryAddress })
+                val (eligible, reason) = checkPayOnArrivalEligibility(expectedTotal, zoneCheckTarget)
                 if (!eligible) {
                     onResult(false, null, null, reason)
                     return@launch

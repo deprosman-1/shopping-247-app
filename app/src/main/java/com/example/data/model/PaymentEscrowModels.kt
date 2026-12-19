@@ -6,12 +6,17 @@ import java.util.UUID
 enum class CheckoutPaymentGroup(val title: String, val subtitle: String) {
     PAY_NOW_ONLINE(
         title = "Pay Now Online",
-        subtitle = "Paystack One-Time Virtual Account or Paystack Card / Bank / USSD"
+        subtitle = "Saved Cards, Paystack One-Time Virtual Account or Card / Bank / USSD"
     ),
     PAYMENT_ON_ARRIVAL(
         title = "Payment on Arrival (Cashless)",
-        subtitle = "Doorstep One-Time Paystack Account or Doorstep QR Code / SMS Paystack Link"
+        subtitle = "Pickup Station or Doorstep Delivery digital payment options"
     )
+}
+
+enum class ArrivalPaymentChannel(val label: String) {
+    PICKUP_STATION("Pickup Station"),
+    DOORSTEP_DELIVERY("Doorstep Delivery Payment")
 }
 
 enum class CashlessPaymentMode(val title: String, val subtitle: String, val isDoorstep: Boolean) {
@@ -226,7 +231,18 @@ data class PayOnArrivalEligibilityConfig(
 
     companion object {
         const val DEFAULT_ELIGIBLE_ZONES_CSV: String =
-            "All Nigerian States, Pickup Station, Lagos, Abuja, Rivers, Port Harcourt, Ogun, Oyo, Osun, Ondo, Ekiti, Kwara, Delta, Edo, Anambra, Enugu, Abia, Imo, Akwa Ibom, Cross River, Bayelsa, Ebonyi, Kano, Kaduna, Plateau, Bauchi, Borno, Niger, Benue, Sokoto, Katsina, Kogi, Adamawa, Taraba, Nasarawa, Gombe, Jigawa, Kebbi, Yobe, Zamfara"
+            "All Nigerian States, Pickup Station, Lagos Mainland Same-Day, Lagos Mainland, South-West Express, South-West, Lagos, Abuja, Rivers, Port Harcourt, Ogun, Oyo, Osun, Ondo, Ekiti, Kwara, Delta, Edo, Anambra, Enugu, Abia, Imo, Akwa Ibom, Cross River, Bayelsa, Ebonyi, Kano, Kaduna, Plateau, Bauchi, Borno, Niger, Benue, Sokoto, Katsina, Kogi, Adamawa, Taraba, Nasarawa, Gombe, Jigawa, Kebbi, Yobe, Zamfara"
+
+        val NON_POA_ELIGIBLE_DELIVERY_OPTION_IDS: Set<String> = setOf(
+            "cond_pickup",
+            "cond_express",
+            "cond_vip"
+        )
+
+        fun isDeliveryOptionAllowedForZone(optionId: String, isZonePayOnArrivalCovered: Boolean): Boolean {
+            if (isZonePayOnArrivalCovered) return true
+            return optionId != "cond_doorstep" && optionId in NON_POA_ELIGIBLE_DELIVERY_OPTION_IDS
+        }
 
         val DEFAULT_ELIGIBLE_ZONES: List<String> =
             DEFAULT_ELIGIBLE_ZONES_CSV.split(",").map { it.trim() }.filter { it.isNotBlank() }
@@ -310,6 +326,14 @@ data class PayOnArrivalEligibilityConfig(
             val compactTarget = cleanTarget.replace(" ", "")
             val compactTok = cleanTok.replace(" ", "")
             if (compactTok.length >= 4 && compactTarget.contains(compactTok)) return true
+
+            // Keep Lagos Mainland vs Lagos Island distinct when an admin restricts one of them
+            if (cleanTok.contains("lagos mainland") && cleanTarget.contains("lagos island") && !cleanTarget.contains("lagos mainland")) {
+                return false
+            }
+            if (cleanTok.contains("lagos island") && cleanTarget.contains("lagos mainland") && !cleanTarget.contains("lagos island")) {
+                return false
+            }
 
             // Resolve city <-> state aliases in both directions (e.g., "Port Harcourt" <-> "Rivers")
             NIGERIA_STATE_CITY_ALIASES.forEach { (state, aliases) ->

@@ -2847,6 +2847,36 @@ private fun CustomerFileModal(
                                             }
                                         }
                                     }
+                                    val folderPartnerSubmissions by viewModel.partnerSubmissions.collectAsState()
+                                    val folderPartnerTransactions by viewModel.partnerTransactions.collectAsState()
+                                    val folderPartnerChatMessages by viewModel.partnershipChatMessages.collectAsState()
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    com.example.ui.components.PartnershipHistoryAndChatPanel(
+                                        interestRequests = partnershipOffers,
+                                        partners = partnerOrgs,
+                                        submissions = folderPartnerSubmissions,
+                                        transactions = folderPartnerTransactions,
+                                        chatMessages = folderPartnerChatMessages,
+                                        isAdminView = true,
+                                        scopedCustomerId = customer.id,
+                                        scopedCustomerPhone = customer.phoneNumber,
+                                        scopedCustomerName = customer.fullName,
+                                        scopedPartnerId = matchedPartner?.id.orEmpty(),
+                                        allowGlobalPartnerFilter = false,
+                                        senderName = "Shoppapp Admin",
+                                        onSendChatMessage = { threadKey, partnerId, custId, custPhone, text ->
+                                            viewModel.sendPartnershipChatMessage(
+                                                threadKey = threadKey,
+                                                partnerId = partnerId,
+                                                customerId = custId,
+                                                customerPhone = custPhone,
+                                                senderName = "Shoppapp Admin",
+                                                senderRole = "ADMIN",
+                                                text = text
+                                            )
+                                        },
+                                        onOpenLiveCallRoom = { viewModel.openLiveCallScreen() }
+                                    )
                                 }
                             }
                         }
@@ -11716,6 +11746,7 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
         // ==========================================
         item {
             val bargainConfig by viewModel.adminBargainConfig.collectAsState()
+            val catalogProducts by viewModel.allProducts.collectAsState()
             var bargainActive by remember(bargainConfig.isActive) { mutableStateOf(bargainConfig.isActive) }
             var defaultAmountInput by remember(bargainConfig.defaultBargainAmount) { mutableStateOf(bargainConfig.defaultBargainAmount.toLong().toString()) }
             var selectedDesignatedCategory by remember(bargainConfig.designatedCategory) { mutableStateOf(bargainConfig.designatedCategory) }
@@ -12169,6 +12200,22 @@ private fun PromoActivationTab(viewModel: MainViewModel) {
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // 5. LIVE PERCENTAGE ANALYTIC CONVERTER & PROFIT IMPACT
+                    com.example.ui.components.BargainPercentageAnalyticsCard(
+                        bargainPercent = maxDiscountInput.toDoubleOrNull() ?: bargainConfig.maxBargainDiscountPercent,
+                        defaultFixedAmount = defaultAmountInput.toDoubleOrNull() ?: bargainConfig.defaultBargainAmount,
+                        minCheckoutThreshold = minThresholdInput.toDoubleOrNull() ?: bargainConfig.minCheckoutThreshold,
+                        designatedCategory = selectedDesignatedCategory,
+                        catalogProducts = catalogProducts,
+                        nairaFormat = nairaFormat,
+                        canApplyPercentToInput = isEditingUnlocked,
+                        onSelectSimulatedPercent = { selectedPct ->
+                            maxDiscountInput = selectedPct.toString()
+                        }
+                    )
 
                     Spacer(modifier = Modifier.height(20.dp))
 

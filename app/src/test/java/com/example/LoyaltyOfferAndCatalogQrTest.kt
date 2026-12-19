@@ -207,4 +207,55 @@ class LoyaltyOfferAndCatalogQrTest {
         assertEquals(AppScreen.AUTH, viewModel.currentScreen.value)
         assertEquals(CustomerAccountDestination.PRE_ORDER, viewModel.customerAccountDestination.value)
     }
+
+    @Test
+    fun regularCustomerLoyaltyOffer_reflectsCustomAdminRulesDynamicallyInCheckoutStatus() = runBlocking {
+        val sampleProduct = Product(
+            id = "prod-dyn-loyalty-1",
+            title = "Classic Linen Shirt",
+            category = ProductCategory.CLOTHES.displayName,
+            brand = "ODIYA",
+            availableSizes = listOf("L"),
+            availableColors = listOf(ProductColor("White", "#FFFFFF")),
+            basePrice = 40_000.0,
+            costPrice = 20_000.0,
+            stockQuantity = 10,
+            imageUrl = "",
+            description = "Linen shirt"
+        )
+        viewModel.updateAdminLoyaltyOfferConfig(
+            isActive = true,
+            title = "VIP Clothes Loyalty",
+            designatedCategory = ProductCategory.CLOTHES.displayName,
+            minPatronages = 3,
+            windowDays = 30,
+            minRecurrentCheckoutAmount = 50_000.0,
+            rewardPerPatronage = 1_000.0,
+            claimableTotalReward = 3_000.0
+        )
+
+        val cartItems = listOf(
+            CartItem(
+                product = sampleProduct,
+                selectedBrand = "ODIYA",
+                selectedSize = "L",
+                selectedColor = ProductColor("White", "#FFFFFF"),
+                quantity = 1,
+                unitPrice = 40_000.0
+            )
+        )
+        val belowMinStatus = viewModel.evaluateCustomerLoyaltyOffer(
+            customerPhone = "08055556666",
+            customerName = "Kemi",
+            cartItems = cartItems,
+            currentCheckoutSubtotalBeforeLoyalty = 40_000.0
+        )
+        assertFalse(belowMinStatus.minAmountMet)
+        assertFalse(belowMinStatus.isClaimBoxActivated)
+        assertTrue(belowMinStatus.statusDetail.contains("50000"))
+        assertTrue(belowMinStatus.statusDetail.contains("1000"))
+        assertTrue(belowMinStatus.statusDetail.contains("3000"))
+        assertTrue(belowMinStatus.statusDetail.contains("3-visit"))
+        assertFalse(belowMinStatus.statusDetail.contains("5th-visit"))
+    }
 }

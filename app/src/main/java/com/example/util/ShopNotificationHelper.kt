@@ -243,7 +243,9 @@ object ShopNotificationHelper {
                     item.dedupKey.startsWith("ord_mod_${cleanOrderId}_") ||
                     (item.referenceId == cleanOrderId && (
                         item.title.startsWith("Order Submitted: $cleanOrderId") ||
+                            item.title.startsWith("ORDER SUBMISSION RECEIVED AND CONFIRMED: $cleanOrderId") ||
                             item.title.startsWith("Order & Payment Confirmed: $cleanOrderId") ||
+                            item.title.startsWith("ORDER AND PAYMENT CONFIRMED: $cleanOrderId") ||
                             item.title.startsWith("ORDER & PAYMENT CONFIRMED ($cleanOrderId)") ||
                             item.title.startsWith("Order Confirmed ($cleanOrderId)") ||
                             item.title.startsWith("Updated Order Receipt: $cleanOrderId") ||
@@ -536,7 +538,7 @@ object ShopNotificationHelper {
         refundNote: String = ""
     ): Pair<String, String> {
         val statusPrefix = statusHeaderOverride.ifBlank {
-            if (isConfirmedPaid) "Order & Payment Confirmed" else "Order Submitted"
+            if (isConfirmedPaid) "ORDER AND PAYMENT CONFIRMED" else "ORDER SUBMISSION RECEIVED AND CONFIRMED"
         }
         val title = "$statusPrefix: $orderId"
         val cleanStreet = extractCleanStreetAddress(deliveryAddress)
@@ -878,8 +880,9 @@ object ShopNotificationHelper {
         } else {
             " Your Paystack One-Time Account for exact payment ($amountText) is being delivered to your inbox."
         }
-        val title = "Order Confirmed ($orderId)"
-        val body = "$deliveryMode order $orderId confirmed!$acctPart Rider / station agent confirms payment on arrival, and funds remain protected in 1-Hour Escrow."
+        val destinationLabel = if (isPickupStation) "Pickup Station" else "Doorstep Delivery"
+        val title = "ORDER SUBMISSION RECEIVED AND CONFIRMED: $orderId"
+        val body = "ORDER SUBMISSION RECEIVED AND CONFIRMED (Awaiting digital payment at $destinationLabel). $deliveryMode order $orderId!$acctPart Rider / station agent confirms payment on arrival, and funds remain protected in 1-Hour Escrow."
         recordCustomerNotification(
             context = context,
             dedupKey = "pod_order_confirmed_${orderId}_${paystackOneTimeAccount}",

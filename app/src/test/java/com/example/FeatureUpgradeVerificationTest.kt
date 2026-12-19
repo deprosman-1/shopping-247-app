@@ -1352,19 +1352,18 @@ class FeatureUpgradeVerificationTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("checkout_mode_a_section").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("checkout_mode_a_virtual_account").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("checkout_mode_a_card_ussd").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("checkout_mode_b_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_online_boxes_row").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_online_box_saved_cards").assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_a_virtual_account").assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_mode_a_card_ussd").assertIsDisplayed()
+        // Mode B must NOT be visible while Pay Now Online is selected
+        composeRule.onNodeWithTag("checkout_mode_b_section").assertDoesNotExist()
+        composeRule.onNodeWithTag("checkout_arrival_boxes_row").assertDoesNotExist()
         composeRule.onNodeWithTag("checkout_cashless_summary_card").performScrollTo().assertIsDisplayed()
 
         // Zero manual transfer receipt upload controls
         composeRule.onNodeWithTag("upload_receipt_picker_button").assertDoesNotExist()
         composeRule.onNodeWithTag("upload_receipt_pdf_button").assertDoesNotExist()
-
-        // Mode B is restricted while Pay Now Online is selected
-        composeRule.onNodeWithTag("checkout_mode_b_virtual_account")
-            .performScrollTo()
-            .assertIsNotEnabled()
 
         // Switch to Payment on Arrival (Tunde Ade is in Lagos & cart qualifies)
         composeRule.onNodeWithTag("checkout_payment_group_arrival")
@@ -1372,13 +1371,14 @@ class FeatureUpgradeVerificationTest {
             .performClick()
         composeRule.waitForIdle()
 
-        // Pay Now Online options must now be restricted
-        composeRule.onNodeWithTag("checkout_mode_a_virtual_account")
-            .performScrollTo()
-            .assertIsNotEnabled()
-        composeRule.onNodeWithTag("checkout_mode_a_card_ussd")
-            .performScrollTo()
-            .assertIsNotEnabled()
+        // Pay Now Online boxes must now be hidden
+        composeRule.onNodeWithTag("checkout_mode_a_section").assertDoesNotExist()
+        composeRule.onNodeWithTag("checkout_online_boxes_row").assertDoesNotExist()
+        // Only Pickup Station & Doorstep Delivery boxes shown side by side
+        composeRule.onNodeWithTag("checkout_arrival_boxes_row").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_arrival_box_pickup_station").assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_arrival_box_doorstep").assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_arrival_saved_card_fallback").performScrollTo().assertIsDisplayed()
 
         // Select Mode B Doorstep One-Time Virtual Account
         composeRule.onNodeWithTag("checkout_mode_b_virtual_account")
@@ -1394,6 +1394,10 @@ class FeatureUpgradeVerificationTest {
         runBlocking { pumpLooper(8) }
 
         composeRule.onNodeWithText("ORDER DECLINED").assertDoesNotExist()
+        composeRule.onNodeWithTag("confirmation_categorical_title")
+            .assertTextContains("ORDER SUBMISSION RECEIVED AND CONFIRMED", substring = true)
+        composeRule.onNodeWithTag("confirmation_categorical_subtitle")
+            .assertTextContains("Awaiting digital payment at Pickup Station", substring = true)
         assertTrue(viewModel.allOrders.value.any {
             it.paymentMethod == PaymentMethod.CASH_ON_DELIVERY &&
                 it.cashlessPaymentMode == com.example.data.model.CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT &&
@@ -1739,6 +1743,14 @@ class FeatureUpgradeVerificationTest {
         composeRule.onNodeWithTag("direct_portal_dialog").assertDoesNotExist()
         composeRule.onNodeWithTag("checkout_upload_receipt_box").assertDoesNotExist()
 
+        composeRule.onNodeWithTag("checkout_online_box_saved_cards")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("checkout_saved_cards_section")
+            .performScrollTo()
+            .assertIsDisplayed()
+
         composeRule.onNodeWithTag("checkout_mode_a_card_ussd")
             .performScrollTo()
             .performClick()
@@ -1749,19 +1761,22 @@ class FeatureUpgradeVerificationTest {
             .performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("pay_on_arrival_eligibility_banner")
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeRule.onNodeWithTag("checkout_mode_b_qr_link")
-            .performScrollTo()
-            .assertIsNotEnabled()
+        // Mode B is hidden while Pay Now Online is selected
+        composeRule.onNodeWithTag("checkout_mode_b_qr_link").assertDoesNotExist()
+
         composeRule.onNodeWithTag("checkout_payment_group_arrival")
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("checkout_mode_a_card_ussd")
+        // Mode A is hidden while Payment on Arrival is selected
+        composeRule.onNodeWithTag("checkout_mode_a_card_ussd").assertDoesNotExist()
+        composeRule.onNodeWithTag("pay_on_arrival_eligibility_banner")
             .performScrollTo()
-            .assertIsNotEnabled()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("checkout_arrival_box_pickup_station")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("checkout_mode_b_qr_link")
             .performScrollTo()
             .assertIsEnabled()
@@ -1770,7 +1785,7 @@ class FeatureUpgradeVerificationTest {
 
         composeRule.onNodeWithTag("send_orders_and_receipt_button")
             .performScrollTo()
-            .assertTextContains("Doorstep QR / Link", substring = true)
+            .assertTextContains("Pickup Station QR / SMS Link", substring = true)
     }
 
     @Test

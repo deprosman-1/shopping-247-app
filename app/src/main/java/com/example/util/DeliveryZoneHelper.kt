@@ -21,28 +21,32 @@ object DeliveryZoneHelper {
             zoneName = "Shoppapp Pickup Station Delivery",
             statesSummary = "All Nigerian States & FCT Hubs (5 Working Days Hold + Paystack One-Time Acct)",
             fee = 0.0,
-            etaLabel = "Pickup Station Notification"
+            etaLabel = "Pickup Station Notification",
+            isPayOnArrivalCovered = true
         ),
         DeliveryZoneOption(
             id = "zone_lagos_mainland",
             zoneName = "Lagos Mainland Same-Day",
             statesSummary = "Ikeja, Yaba, Surulere, Festac, Oshodi, Agege",
             fee = 2500.0,
-            etaLabel = "Same-Day (2–6 Hours)"
+            etaLabel = "Same-Day (2–6 Hours)",
+            isPayOnArrivalCovered = true
         ),
         DeliveryZoneOption(
             id = "zone_lagos_island",
             zoneName = "Lagos Island & Lekki Corridor",
             statesSummary = "VI, Ikoyi, Lekki, Ajah, Chevron",
             fee = 3000.0,
-            etaLabel = "Same-Day (3–8 Hours)"
+            etaLabel = "Same-Day (3–8 Hours)",
+            isPayOnArrivalCovered = true
         ),
         DeliveryZoneOption(
             id = "zone_southwest",
             zoneName = "South-West Express",
             statesSummary = "Ogun, Oyo (Ibadan), Osun, Ondo, Ekiti, Kwara",
             fee = 3500.0,
-            etaLabel = "24–48 Hours"
+            etaLabel = "24–48 Hours",
+            isPayOnArrivalCovered = true
         ),
         DeliveryZoneOption(
             id = "zone_abuja",

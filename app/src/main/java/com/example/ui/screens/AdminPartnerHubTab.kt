@@ -140,6 +140,7 @@ fun AdminPartnerHubTab(
     val storeProfile by viewModel.storeProfile.collectAsState()
     val isSupabaseBusy by viewModel.isSupabaseBusy.collectAsState()
     val interestOffers by viewModel.partnershipInterestRequests.collectAsState()
+    val partnershipChatMessages by viewModel.partnershipChatMessages.collectAsState()
     val usdToNgnRate by viewModel.usdToNgnRate.collectAsState()
     val usdRateSource by viewModel.usdRateSource.collectAsState()
     val isFetchingUsdRate by viewModel.isFetchingUsdRate.collectAsState()
@@ -251,6 +252,20 @@ fun AdminPartnerHubTab(
                 label = { Text("Folders & Analytics (${partners.size})", fontWeight = FontWeight.Bold, fontSize = 11.5.sp) },
                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SuccessGreen, selectedLabelColor = Color.Black),
                 modifier = Modifier.testTag("admin_partner_section_folders")
+            )
+            FilterChip(
+                selected = section == 3,
+                onClick = { section = 3 },
+                leadingIcon = { Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                label = {
+                    Text(
+                        text = "History & Live Chat (${partnershipChatMessages.size})",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = CyberCyan, selectedLabelColor = Color.Black),
+                modifier = Modifier.testTag("admin_partner_section_history")
             )
         }
 
@@ -586,6 +601,32 @@ fun AdminPartnerHubTab(
                         paystackState = viewModel.paystackCheckoutState.collectAsState().value
                     )
                 }
+            }
+
+            3 -> {
+                com.example.ui.components.PartnershipHistoryAndChatPanel(
+                    interestRequests = interestOffers,
+                    partners = partners,
+                    submissions = submissions,
+                    transactions = transactions,
+                    chatMessages = partnershipChatMessages,
+                    isAdminView = true,
+                    scopedPartnerId = selectedFolderId.orEmpty(),
+                    allowGlobalPartnerFilter = true,
+                    senderName = storeProfile.storeName.ifBlank { "Shoppapp Admin" },
+                    onSendChatMessage = { threadKey, partnerId, custId, custPhone, text ->
+                        viewModel.sendPartnershipChatMessage(
+                            threadKey = threadKey,
+                            partnerId = partnerId,
+                            customerId = custId,
+                            customerPhone = custPhone,
+                            senderName = storeProfile.storeName.ifBlank { "Shoppapp Admin" },
+                            senderRole = "ADMIN",
+                            text = text
+                        )
+                    },
+                    onOpenLiveCallRoom = { viewModel.openLiveCallScreen() }
+                )
             }
         }
         Spacer(modifier = Modifier.height(24.dp))
