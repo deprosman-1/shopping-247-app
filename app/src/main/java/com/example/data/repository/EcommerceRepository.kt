@@ -97,6 +97,10 @@ class EcommerceRepository(
         dao.getProductById(id)?.toDomain()
     }
 
+    suspend fun getOrderById(orderId: String): Order? = withContext(Dispatchers.IO) {
+        dao.getOrderById(orderId)?.toDomain()
+    }
+
     private fun persistUriToInternalFileAndCompress(
         subFolder: String,
         filePrefix: String,
@@ -1462,6 +1466,9 @@ class EcommerceRepository(
         val parsedIdTag = Regex("""\[PartnerID:([^|\]]*)\|([^\]]+)]""").find(description)
         val parsedIdIcon = parsedIdTag?.groupValues?.getOrNull(1)?.trim().orEmpty()
         val parsedIdLabel = parsedIdTag?.groupValues?.getOrNull(2)?.trim().orEmpty()
+        val parsedSourcingTag = Regex("""\[Sourcing:([^\]]+)]""", RegexOption.IGNORE_CASE).find(description)
+        val resolvedSourcing = com.example.data.model.ProductSourcingOrigin.fromRaw(parsedSourcingTag?.groupValues?.getOrNull(1))
+        val visibleDesc = description.replace(Regex("""\n?\[Sourcing:[^\]]*]""", RegexOption.IGNORE_CASE), "").trim()
         return Product(
             id = id,
             title = title,
@@ -1477,7 +1484,7 @@ class EcommerceRepository(
             imageUrl = imageUrl,
             galleryUrls = parsedGallery,
             model3dType = model3dType,
-            description = description,
+            description = visibleDesc,
             rating = rating,
             reviewCount = reviewCount,
             sku = sku,
@@ -1490,16 +1497,23 @@ class EcommerceRepository(
             isCatalogLocked = isCatalogLocked,
             variantPrices = ProductVariantPrice.decodeListFromJson(variantPricesJson),
             partnerIdentifierLabel = parsedIdLabel,
-            partnerIdentifierIcon = parsedIdIcon
+            partnerIdentifierIcon = parsedIdIcon,
+            sourcingOrigin = resolvedSourcing
         )
     }
 
     private fun Product.toEntity(): ProductEntity {
         val colorsStr = availableColors.joinToString(";") { "${it.name}|${it.hex}" }
-        val cleanBaseDesc = description.replace(Regex("""\n?\[PartnerID:[^\]]*]"""), "").trim()
-        val encodedDesc = if (partnerIdentifierLabel.isNotBlank()) {
+        val cleanBaseDesc = description
+            .replace(Regex("""\n?\[PartnerID:[^\]]*]"""), "")
+            .replace(Regex("""\n?\[Sourcing:[^\]]*]""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val withPartnerTag = if (partnerIdentifierLabel.isNotBlank()) {
             "$cleanBaseDesc\n[PartnerID:${partnerIdentifierIcon.trim()}|${partnerIdentifierLabel.trim()}]".trim()
-        } else description
+        } else cleanBaseDesc
+        val encodedDesc = if (sourcingOrigin == com.example.data.model.ProductSourcingOrigin.OVERSEAS_SOURCED) {
+            "$withPartnerTag\n[Sourcing:${sourcingOrigin.name}]".trim()
+        } else withPartnerTag
         return ProductEntity(
             id = id,
             title = title,
@@ -1551,6 +1565,15 @@ class EcommerceRepository(
                 )
             } else null
         }
+        val rawSourcingMatch = Regex("""\[Sourcing:([^\]]+)]""", RegexOption.IGNORE_CASE).find(itemsSummary)
+        val rawSourcingVal = rawSourcingMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val resolvedOrderSourcing = if (rawSourcingVal.startsWith("MIXED", ignoreCase = true) ||
+            rawSourcingVal.equals("OVERSEAS_SOURCED", ignoreCase = true)
+        ) {
+            com.example.data.model.ProductSourcingOrigin.OVERSEAS_SOURCED
+        } else {
+            com.example.data.model.ProductSourcingOrigin.LOCAL_SOURCED
+        }
         return Order(
             orderId = orderId,
             customerId = customerId,
@@ -1574,12 +1597,19 @@ class EcommerceRepository(
             partnerId = partnerId,
             partnerName = partnerName,
             partnerCommissionAmount = partnerCommissionAmount,
-            partnerNetPayout = partnerNetPayout
+            partnerNetPayout = partnerNetPayout,
+            sourcingOrigin = resolvedOrderSourcing
         )
     }
 
     private fun Order.toEntity(): OrderEntity {
         val updatesStr = statusUpdates.joinToString(";") { "${it.status.name}|${it.timestamp}|${it.note}" }
+        val encodedSummary = when {
+            itemsSummary.contains("[Sourcing:", ignoreCase = true) -> itemsSummary
+            sourcingOrigin == com.example.data.model.ProductSourcingOrigin.OVERSEAS_SOURCED ->
+                "$itemsSummary\n[Sourcing:OVERSEAS_SOURCED]".trim()
+            else -> itemsSummary
+        }
         return OrderEntity(
             orderId = orderId,
             customerId = customerId,
@@ -1587,7 +1617,7 @@ class EcommerceRepository(
             customerEmail = customerEmail,
             customerPhone = customerPhone,
             deliveryAddress = deliveryAddress,
-            itemsSummary = itemsSummary,
+            itemsSummary = encodedSummary,
             totalAmount = totalAmount,
             profit = profit,
             paymentMethod = paymentMethod.name,

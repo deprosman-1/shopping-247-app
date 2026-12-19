@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,7 +24,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
@@ -60,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ActiveWorkspace
 import com.example.MainViewModel
+import com.example.data.model.ArrivalPaymentChannel
 import com.example.data.model.CashlessEscrowState
 import com.example.data.model.CashlessPaymentMode
 import com.example.data.model.EscrowStatus
@@ -68,6 +72,7 @@ import com.example.data.model.OrderPickupBatch
 import com.example.data.model.OrderStatus
 import com.example.data.model.PickupMilestoneStage
 import com.example.ui.theme.AccentGold
+import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.PrimaryBlue
 import com.example.ui.theme.SuccessGreen
 
@@ -141,6 +146,8 @@ fun StaffPosWorkspaceScreen(viewModel: MainViewModel) {
     var selectedFilter by rememberSaveable { mutableStateOf("ALL") } // ALL, AWAITING_POS, OTP_HANDOVER, PICKUP_HUBS
     var visibleLimit by rememberSaveable { mutableIntStateOf(15) }
     var staffNameInput by rememberSaveable { mutableStateOf(currentCustomer?.fullName ?: "Hub / Dispatch Staff") }
+    var arrivalOrderIdInput by rememberSaveable { mutableStateOf("") }
+    var selectedActivationModeName by rememberSaveable { mutableStateOf("AUTO") } // AUTO, PICKUP_STATION, DOORSTEP_DELIVERY
     var feedbackMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     val activeOrders = remember(allOrders, searchQuery, selectedFilter) {
@@ -241,6 +248,89 @@ fun StaffPosWorkspaceScreen(viewModel: MainViewModel) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = CyberCyan.copy(alpha = 0.08f)),
+                    border = BorderStroke(1.2.dp, CyberCyan.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("staff_arrival_order_activation_card")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "ACTIVATE PAYMENT ON ARRIVAL (BY ORDER ID)",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = CyberCyan
+                        )
+                        Text(
+                            text = "Enter Customer Order ID when customer reaches Pickup Station or Rider arrives at Doorstep to generate a fresh Paystack 1-Time Account & QR/SMS Link batch and unlock Saved Card.",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = arrivalOrderIdInput,
+                            onValueChange = { arrivalOrderIdInput = it },
+                            label = { Text("Enter Customer Order ID (or Name)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("staff_activation_order_id_input")
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val options = listOf(
+                                "AUTO" to "Auto (Customer Choice)",
+                                "PICKUP_STATION" to "Pickup Station",
+                                "DOORSTEP_DELIVERY" to "Doorstep Delivery"
+                            )
+                            items(options, key = { it.first }) { (key, label) ->
+                                FilterChip(
+                                    selected = selectedActivationModeName == key,
+                                    onClick = { selectedActivationModeName = key },
+                                    label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("staff_activation_channel_${key.lowercase()}")
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val overrideChannel = when (selectedActivationModeName) {
+                                    "PICKUP_STATION" -> ArrivalPaymentChannel.PICKUP_STATION
+                                    "DOORSTEP_DELIVERY" -> ArrivalPaymentChannel.DOORSTEP_DELIVERY
+                                    else -> null
+                                }
+                                val actor = when (overrideChannel) {
+                                    ArrivalPaymentChannel.PICKUP_STATION -> "PICKUP_STATION"
+                                    ArrivalPaymentChannel.DOORSTEP_DELIVERY -> "DOORSTEP_RIDER"
+                                    null -> "STAFF_POS"
+                                }
+                                viewModel.activateArrivalPaymentByOrderIdOrCustomer(
+                                    orderIdOrCustomerQuery = arrivalOrderIdInput,
+                                    channelOverride = overrideChannel,
+                                    actorRole = actor
+                                ) { ok, _, _, msg ->
+                                    feedbackMessage = ok to msg
+                                }
+                            },
+                            enabled = arrivalOrderIdInput.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color.Black),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("staff_activate_order_id_button")
+                        ) {
+                            Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Activate Batch: 1-Time Acct + QR/SMS + Saved Card", fontWeight = FontWeight.Black, fontSize = 11.5.sp)
+                        }
+                    }
+                }
             }
 
             item {
@@ -414,6 +504,14 @@ private fun StaffPosOrderCard(
             }
 
             if (!order.isCreditAlertConfirmed && order.cashlessState == CashlessEscrowState.UNPAID) {
+                val deliveryLabel = viewModel.resolveOrderDeliveryMethodLabel(order)
+                val arrivalChannel = viewModel.resolveOrderArrivalChannel(order)
+                Text(
+                    text = "Delivery: $deliveryLabel • Saved Card: ${if (order.arrivalSavedCardUnlocked) "UNLOCKED (Batch #${order.arrivalActivationBatchCount.coerceAtLeast(1)})" else "LOCKED"}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (order.arrivalSavedCardUnlocked) SuccessGreen else AccentGold
+                )
                 OutlinedTextField(
                     value = posRefInput,
                     onValueChange = { posRefInput = it },
@@ -421,6 +519,39 @@ private fun StaffPosOrderCard(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedButton(
+                    onClick = {
+                        val role = if (arrivalChannel == ArrivalPaymentChannel.PICKUP_STATION) "PICKUP_STATION" else "DOORSTEP_RIDER"
+                        viewModel.activateArrivalPaymentByOrderIdOrCustomer(
+                            orderIdOrCustomerQuery = order.orderId,
+                            channelOverride = arrivalChannel,
+                            actorRole = role
+                        ) { ok, updatedOrd, res, msg ->
+                            if (res?.reference?.isNotBlank() == true) {
+                                posRefInput = res.reference
+                            } else if (updatedOrd?.paymentReference?.isNotBlank() == true) {
+                                posRefInput = updatedOrd.paymentReference
+                            }
+                            onFeedback(ok, msg)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("staff_activate_card_batch_${order.orderId}")
+                ) {
+                    Icon(Icons.Default.CreditCard, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (order.arrivalPaymentActivated) {
+                            "Generate Next Batch (#${order.arrivalActivationBatchCount + 1}) • ${arrivalChannel.label}"
+                        } else {
+                            "Activate ${arrivalChannel.label} Batch & Unlock Saved Card"
+                        },
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -437,7 +568,7 @@ private fun StaffPosOrderCard(
                                 onFeedback(true, msg)
                             }
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -532,6 +663,25 @@ private fun StaffPickupBatchCard(
                 fontSize = 11.5.sp,
                 color = AccentGold
             )
+            OutlinedButton(
+                onClick = {
+                    viewModel.activateArrivalPaymentByOrderIdOrCustomer(
+                        orderIdOrCustomerQuery = batch.parentOrderId,
+                        channelOverride = ArrivalPaymentChannel.PICKUP_STATION,
+                        actorRole = "PICKUP_STATION"
+                    ) { ok, _, _, msg ->
+                        onFeedback(ok, msg)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("staff_pickup_activate_${batch.batchOrderId}")
+            ) {
+                Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Activate Pickup Account, QR/SMS & Unlock Saved Card", fontSize = 11.sp, fontWeight = FontWeight.Black)
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -550,7 +700,7 @@ private fun StaffPickupBatchCard(
                             onFeedback(ok, msg)
                         }
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 ) {
                     Text("Advance Hub Stage", fontSize = 11.5.sp)
                 }
@@ -562,7 +712,7 @@ private fun StaffPickupBatchCard(
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                     ) {
                         Text("Confirm Paystack POS", fontSize = 11.5.sp)
                     }

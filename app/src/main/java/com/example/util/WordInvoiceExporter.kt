@@ -38,6 +38,7 @@ object WordInvoiceExporter {
             maximumFractionDigits = 0
         }
         val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(order.createdAt))
+        val arrivalEstimate = com.example.data.model.OrderArrivalEstimator.resolveArrivalEstimate(order)
         val parsed = OrderSlipFormatter.parseOrderSlipDetails(order)
         val itemRowsHtml = if (parsed.items.isNotEmpty()) {
             parsed.items.joinToString("\n") { item ->
@@ -48,7 +49,7 @@ object WordInvoiceExporter {
                 </tr>"""
             }
         } else {
-            val fallback = order.itemsSummary.replace(Regex("""\s*\[Sold:[^\]]+\]"""), "").trim()
+            val fallback = order.itemsSummary.replace(Regex("""\s*\[(?:Sold|Sourcing):[^\]]+\]""", RegexOption.IGNORE_CASE), "").trim()
             "<tr><td colspan=\"3\">${escapeHtml(fallback).replace("\n", "<br/>")}</td></tr>"
         }
         val shippingRowHtml = if (parsed.deliveryConditionAndFee.isNotBlank()) {
@@ -96,6 +97,7 @@ object WordInvoiceExporter {
               <table>
                 <tr><td class="lbl">Order Reference:</td><td>${escapeHtml(order.orderId)}</td></tr>
                 <tr><td class="lbl">Date &amp; Time:</td><td>$dateStr</td></tr>
+                <tr><td class="lbl">Order Arrival Date (${escapeHtml(arrivalEstimate.sourcingLabel)}):</td><td><b>${escapeHtml(arrivalEstimate.arrivalWindowSummary)}</b></td></tr>
                 <tr><td class="lbl">Order Status:</td><td><b>${escapeHtml(order.status.label)}</b></td></tr>
                 <tr><td class="lbl">Payment Portal:</td><td><b>${escapeHtml(order.paymentMethod.title)}</b></td></tr>
                 <tr><td class="lbl">Target Recipient Account:</td><td><b>${escapeHtml(order.paymentAccount)} ($storeTitle)</b></td></tr>

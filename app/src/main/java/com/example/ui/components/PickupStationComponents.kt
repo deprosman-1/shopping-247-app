@@ -178,7 +178,12 @@ fun PickupStationConditionsAndReturnPolicyCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "• 5 working days free (daily alerts) + 3 extended days (${nairaFmt.format(lateFeeNaira)} holding fee) -> auto-cancelled if uncollected.",
+                        text = "• POA orders: 5 working days free + extra 3-day holding fee (${nairaFmt.format(lateFeeNaira)}) auto-captured -> auto-cancelled after 8 working days.",
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "• Instant Online Payment orders: 5 working days pickup window -> auto-cancelled after 5 working days if uncollected.",
                         fontSize = 10.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -352,7 +357,8 @@ fun PickupStationSelectorSection(
 fun CustomerActivePickupBatchesSection(
     batches: List<OrderPickupBatch>,
     lateFeeNaira: Double,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isPaymentOnArrivalLookup: (String) -> Boolean = { true }
 ) {
     if (batches.isEmpty()) return
     val context = LocalContext.current
@@ -373,8 +379,16 @@ fun CustomerActivePickupBatchesSection(
             color = CyberCyan
         )
         batches.forEach { batch ->
-            val deadline = remember(batch, lateFeeNaira) {
-                PickupStationPolicy.evaluateDeadline(batch, System.currentTimeMillis(), lateFeeNaira)
+            val isPoaOrder = remember(batch.parentOrderId, isPaymentOnArrivalLookup) {
+                isPaymentOnArrivalLookup(batch.parentOrderId)
+            }
+            val deadline = remember(batch, lateFeeNaira, isPoaOrder) {
+                PickupStationPolicy.evaluateDeadline(
+                    batch = batch,
+                    nowMillis = System.currentTimeMillis(),
+                    adminLateFeeNaira = lateFeeNaira,
+                    isPaymentOnArrival = isPoaOrder
+                )
             }
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -438,11 +452,29 @@ fun CustomerActivePickupBatchesSection(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = when {
-                            deadline.shouldAutoCancel -> Color(0xFFDC2626)
+                            deadline.shouldAutoCancel -> MaterialTheme.colorScheme.error
                             deadline.inAdditionalGracePeriod -> AccentGold
                             else -> SuccessGreen
                         }
                     )
+                    if (batch.holdingFeeCaptured && batch.lateFeeAppliedNaira > 0.0) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = AccentGold.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("customer_pickup_holding_fee_badge_${batch.batchOrderId}")
+                        ) {
+                            Text(
+                                text = "3-Day Holding Fee Auto-Captured (POA): ${nairaFmt.format(batch.lateFeeAppliedNaira)} added after 5 working days.",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = AccentGold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
 
                     if (batch.paystackOneTimeAccountNumber.isNotBlank()) {
                         Surface(
@@ -568,7 +600,7 @@ fun AdminPickupStationsManagementSection(
                     }
                 }
                 Text(
-                    text = "Applied automatically when customer enters the additional 3-day grace window after 5 free working days.",
+                    text = "Auto-captured for Payment-on-Arrival orders entering the extra 3-day grace window after 5 free working days. Instant Online Payment orders auto-cancel after 5 working days.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1093,8 +1125,16 @@ fun AdminOrderPickupBatchControlsCard(
             }
 
             batches.forEach { batch ->
-                val eval = remember(batch, lateFeeNaira) {
-                    PickupStationPolicy.evaluateDeadline(batch, System.currentTimeMillis(), lateFeeNaira)
+                val isPoaOrder = remember(order, order.chosenPaymentGroup) {
+                    viewModel.isOrderPaymentOnArrival(order)
+                }
+                val eval = remember(batch, lateFeeNaira, isPoaOrder) {
+                    PickupStationPolicy.evaluateDeadline(
+                        batch = batch,
+                        nowMillis = System.currentTimeMillis(),
+                        adminLateFeeNaira = lateFeeNaira,
+                        isPaymentOnArrival = isPoaOrder
+                    )
                 }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -1114,6 +1154,14 @@ fun AdminOrderPickupBatchControlsCard(
                             fontSize = 10.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (batch.holdingFeeCaptured && batch.lateFeeAppliedNaira > 0.0) {
+                            Text(
+                                text = "Holding Fee Auto-Captured (POA): ${nairaFmt.format(batch.lateFeeAppliedNaira)}",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = AccentGold
+                            )
+                        }
                         if (batch.paystackOneTimeAccountNumber.isNotBlank()) {
                             Text(
                                 text = "One-Time Paystack Acct: ${batch.paystackOneTimeAccountNumber} (${batch.paystackOneTimeBankName})",

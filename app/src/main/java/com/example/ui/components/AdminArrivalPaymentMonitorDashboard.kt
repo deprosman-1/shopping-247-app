@@ -1,0 +1,706 @@
+package com.example.ui.components
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.MainViewModel
+import com.example.data.model.ArrivalPaymentChannel
+import com.example.data.model.CashlessEscrowState
+import com.example.data.model.CashlessPaymentMode
+import com.example.data.model.CheckoutPaymentGroup
+import com.example.data.model.Order
+import com.example.data.model.OrderStatus
+import com.example.ui.theme.AccentGold
+import com.example.ui.theme.CyberCyan
+import com.example.ui.theme.PaystackNavy
+import com.example.ui.theme.PaystackTeal
+import com.example.ui.theme.SuccessGreen
+import java.text.NumberFormat
+import java.util.Locale
+
+@Composable
+fun AdminArrivalPaymentMonitorDashboard(
+    viewModel: MainViewModel,
+    orders: List<Order>,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val podAccounts by viewModel.podGeneratedAccounts.collectAsState()
+    val nairaFormat = remember {
+        NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
+    }
+
+    var activationInput by rememberSaveable { mutableStateOf("") }
+    var channelModeKey by rememberSaveable { mutableStateOf("AUTO") } // AUTO, PICKUP_STATION, DOORSTEP_DELIVERY
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedFilter by rememberSaveable { mutableStateOf("ALL") }
+    var actionFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    val nonCancelledOrders = remember(orders) {
+        orders.filter { it.status != OrderStatus.CANCELLED }.sortedByDescending { it.createdAt }
+    }
+
+    val matchedPreviewOrder = remember(activationInput, nonCancelledOrders) {
+        if (activationInput.isBlank()) null else viewModel.findOrderForArrivalActivation(activationInput)
+    }
+
+    val totalArrivalOrders = remember(nonCancelledOrders) {
+        nonCancelledOrders.count { viewModel.resolveOrderPaymentGroup(it) == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL }
+    }
+    val totalOnlineOrders = remember(nonCancelledOrders) {
+        nonCancelledOrders.count { viewModel.resolveOrderPaymentGroup(it) == CheckoutPaymentGroup.PAY_NOW_ONLINE }
+    }
+    val pickupOrdersCount = remember(nonCancelledOrders) {
+        nonCancelledOrders.count { viewModel.resolveOrderArrivalChannel(it) == ArrivalPaymentChannel.PICKUP_STATION }
+    }
+    val doorstepOrdersCount = remember(nonCancelledOrders) {
+        nonCancelledOrders.count { viewModel.resolveOrderArrivalChannel(it) == ArrivalPaymentChannel.DOORSTEP_DELIVERY }
+    }
+    val pendingArrivalActivationCount = remember(nonCancelledOrders) {
+        nonCancelledOrders.count {
+            viewModel.resolveOrderPaymentGroup(it) == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL &&
+                !it.isCreditAlertConfirmed &&
+                !it.arrivalPaymentActivated
+        }
+    }
+    val unlockedSavedCardCount = remember(nonCancelledOrders) {
+        nonCancelledOrders.count { it.arrivalPaymentActivated && it.arrivalSavedCardUnlocked }
+    }
+
+    val filteredOrders = remember(nonCancelledOrders, searchQuery, selectedFilter) {
+        val q = searchQuery.trim().lowercase(Locale.US)
+        nonCancelledOrders.filter { ord ->
+            val group = viewModel.resolveOrderPaymentGroup(ord)
+            val channel = viewModel.resolveOrderArrivalChannel(ord)
+            val matchesFilter = when (selectedFilter) {
+                "PENDING_ACTIVATION" -> group == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL && !ord.isCreditAlertConfirmed && !ord.arrivalPaymentActivated
+                "ACTIVATED" -> ord.arrivalPaymentActivated || ord.arrivalSavedCardUnlocked
+                "PICKUP_STATION" -> channel == ArrivalPaymentChannel.PICKUP_STATION
+                "DOORSTEP_DELIVERY" -> channel == ArrivalPaymentChannel.DOORSTEP_DELIVERY
+                "PAY_NOW_ONLINE" -> group == CheckoutPaymentGroup.PAY_NOW_ONLINE
+                else -> true
+            }
+            val matchesQuery = q.isBlank() ||
+                ord.orderId.lowercase(Locale.US).contains(q) ||
+                ord.customerName.lowercase(Locale.US).contains(q) ||
+                ord.customerPhone.lowercase(Locale.US).contains(q) ||
+                ord.paymentReference.lowercase(Locale.US).contains(q) ||
+                ord.deliveryAddress.lowercase(Locale.US).contains(q) ||
+                viewModel.resolveOrderDeliveryMethodLabel(ord).lowercase(Locale.US).contains(q)
+            matchesFilter && matchesQuery
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(14.dp)
+            .testTag("admin_arrival_payment_monitor_dashboard"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Header + KPI Summary
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+            border = BorderStroke(1.2.dp, CyberCyan.copy(alpha = 0.55f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.LocalShipping, contentDescription = null, tint = CyberCyan, modifier = Modifier.size(20.dp))
+                    Text(
+                        text = "CUSTOMER DELIVERY, PAYMENT & ARRIVAL ACTIVATION MONITOR",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Black,
+                        color = CyberCyan
+                    )
+                }
+                Text(
+                    text = "Track every customer's chosen Delivery Method & Payment Option. Saved Card 1-Click remains locked on Payment on Arrival until Order ID / Customer Name activation generates a fresh Paystack 1-Time Account & QR/SMS batch.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AdminMonitorKpiTile("Pay on Arrival", "$totalArrivalOrders", AccentGold, Modifier.weight(1f))
+                    AdminMonitorKpiTile("Pay Now Online", "$totalOnlineOrders", PaystackTeal, Modifier.weight(1f))
+                    AdminMonitorKpiTile("Pending Activation", "$pendingArrivalActivationCount", Color(0xFFF59E0B), Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AdminMonitorKpiTile("Pickup Station", "$pickupOrdersCount", CyberCyan, Modifier.weight(1f))
+                    AdminMonitorKpiTile("Doorstep Delivery", "$doorstepOrdersCount", SuccessGreen, Modifier.weight(1f))
+                    AdminMonitorKpiTile("Cards Unlocked", "$unlockedSavedCardCount", SuccessGreen, Modifier.weight(1f))
+                }
+            }
+        }
+
+        // Order ID / Customer Name Quick Activation & Batch Control Card
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.3.dp, PaystackTeal.copy(alpha = 0.6f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("admin_monitor_quick_activation_card")
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "ACTIVATE PAYMENT ACCOUNT, QR/SMS & SAVED CARD BY ORDER ID OR CUSTOMER NAME",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Black,
+                    color = PaystackTeal
+                )
+
+                OutlinedTextField(
+                    value = activationInput,
+                    onValueChange = { activationInput = it },
+                    label = { Text("Enter Customer Order ID or Customer Name") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_monitor_order_or_customer_input")
+                )
+
+                if (matchedPreviewOrder != null) {
+                    val matchedGroup = viewModel.resolveOrderPaymentGroup(matchedPreviewOrder)
+                    val matchedDelivery = viewModel.resolveOrderDeliveryMethodLabel(matchedPreviewOrder)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CyberCyan.copy(alpha = 0.09f),
+                        border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_monitor_matched_preview")
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Matched: ${matchedPreviewOrder.orderId} • ${matchedPreviewOrder.customerName} (${nairaFormat.format(matchedPreviewOrder.totalAmount)})",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Delivery: $matchedDelivery • Payment: ${matchedGroup.title} (${matchedPreviewOrder.cashlessPaymentMode.title})",
+                                fontSize = 10.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val modes = listOf(
+                        "AUTO" to "Auto (Customer's Choice)",
+                        "PICKUP_STATION" to "Pickup Station Batch",
+                        "DOORSTEP_DELIVERY" to "Doorstep Delivery Batch"
+                    )
+                    modes.forEach { (key, label) ->
+                        FilterChip(
+                            selected = channelModeKey == key,
+                            onClick = { channelModeKey = key },
+                            label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_monitor_channel_${key.lowercase()}")
+                        )
+                    }
+                }
+
+                val overrideChannel = when (channelModeKey) {
+                    "PICKUP_STATION" -> ArrivalPaymentChannel.PICKUP_STATION
+                    "DOORSTEP_DELIVERY" -> ArrivalPaymentChannel.DOORSTEP_DELIVERY
+                    else -> null
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            viewModel.activateArrivalPaymentByOrderIdOrCustomer(
+                                orderIdOrCustomerQuery = activationInput,
+                                channelOverride = overrideChannel,
+                                actorRole = "ADMIN",
+                                doorstepMode = CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
+                            ) { ok, updatedOrd, _, msg ->
+                                actionFeedback = ok to msg
+                                if (ok && updatedOrd != null) {
+                                    activationInput = updatedOrd.orderId
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        enabled = activationInput.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_monitor_activate_btn")
+                    ) {
+                        Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Activate Acct + QR/SMS + Card", fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.activateArrivalPaymentByOrderIdOrCustomer(
+                                orderIdOrCustomerQuery = activationInput,
+                                channelOverride = overrideChannel,
+                                actorRole = "ADMIN",
+                                doorstepMode = CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK
+                            ) { ok, updatedOrd, _, msg ->
+                                actionFeedback = ok to msg
+                                if (ok && updatedOrd != null) {
+                                    activationInput = updatedOrd.orderId
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        enabled = activationInput.isNotBlank(),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_monitor_qr_batch_btn")
+                    ) {
+                        Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("New QR / SMS Batch", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (matchedPreviewOrder != null && matchedPreviewOrder.arrivalSavedCardUnlocked && !matchedPreviewOrder.isCreditAlertConfirmed) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.revokeArrivalPaymentActivation(matchedPreviewOrder.orderId) { ok, msg ->
+                                actionFeedback = ok to msg
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        border = BorderStroke(1.dp, Color(0xFFDC2626)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_monitor_lock_btn")
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Lock Saved Card for ${matchedPreviewOrder.orderId}", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    }
+                }
+
+                actionFeedback?.let { (ok, msg) ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (ok) SuccessGreen.copy(alpha = 0.12f) else Color(0xFFDC2626).copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, if (ok) SuccessGreen else Color(0xFFDC2626)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_monitor_feedback_banner")
+                    ) {
+                        Text(
+                            text = msg,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (ok) SuccessGreen else Color(0xFFDC2626),
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Monitoring Search & Filters
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            label = { Text("Filter monitored orders by ID, Customer, Phone or Delivery Zone") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("admin_monitor_search_input")
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val filters = listOf(
+                "ALL" to "All (${nonCancelledOrders.size})",
+                "PENDING_ACTIVATION" to "Pending Arrival ($pendingArrivalActivationCount)",
+                "ACTIVATED" to "Unlocked / Batch Ready ($unlockedSavedCardCount)",
+                "PICKUP_STATION" to "Pickup Station ($pickupOrdersCount)",
+                "DOORSTEP_DELIVERY" to "Doorstep ($doorstepOrdersCount)",
+                "PAY_NOW_ONLINE" to "Pay Now Online ($totalOnlineOrders)"
+            )
+            filters.forEach { (key, label) ->
+                FilterChip(
+                    selected = selectedFilter == key,
+                    onClick = { selectedFilter = key },
+                    label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_monitor_filter_${key.lowercase()}")
+                )
+            }
+        }
+
+        if (filteredOrders.isEmpty()) {
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "No customer orders match the selected delivery / payment filter.",
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(18.dp)
+                )
+            }
+        } else {
+            filteredOrders.forEach { ord ->
+                val paymentGroup = viewModel.resolveOrderPaymentGroup(ord)
+                val deliveryLabel = viewModel.resolveOrderDeliveryMethodLabel(ord)
+                val arrivalChannel = viewModel.resolveOrderArrivalChannel(ord)
+                val podAcct = podAccounts[ord.orderId]
+                val acctNum = ord.virtualAccountNumber.ifBlank { podAcct?.accountNumber.orEmpty() }
+                val bankName = ord.virtualBankName.ifBlank { podAcct?.bankName.orEmpty() }
+                val qrOrLink = ord.doorstepPaymentUrl.ifBlank { ord.doorstepQrPayload.ifBlank { podAcct?.authorizationUrl.orEmpty() } }
+
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(
+                        1.2.dp,
+                        when {
+                            ord.isCreditAlertConfirmed -> SuccessGreen.copy(alpha = 0.55f)
+                            ord.arrivalPaymentActivated -> PaystackTeal.copy(alpha = 0.65f)
+                            paymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL -> AccentGold.copy(alpha = 0.6f)
+                            else -> MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_monitor_order_card_${ord.orderId}")
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${ord.orderId} • ${ord.customerName}",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${ord.customerPhone} • ${viewModel.formatYmdHm(ord.createdAt)}",
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = nairaFormat.format(ord.totalAmount),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                color = PaystackTeal
+                            )
+                        }
+
+                        // Chosen Delivery & Payment Method Badges
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            MonitorPill(
+                                text = "Delivery: $deliveryLabel",
+                                color = if (arrivalChannel == ArrivalPaymentChannel.PICKUP_STATION) CyberCyan else SuccessGreen
+                            )
+                            MonitorPill(
+                                text = "Payment: ${paymentGroup.title}",
+                                color = if (paymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL) AccentGold else PaystackTeal
+                            )
+                            MonitorPill(
+                                text = if (ord.isCreditAlertConfirmed) {
+                                    "Settled (${ord.cashlessState.label})"
+                                } else if (paymentGroup == CheckoutPaymentGroup.PAY_NOW_ONLINE) {
+                                    "1-Click Card: Online"
+                                } else if (ord.arrivalSavedCardUnlocked) {
+                                    "1-Click Card: UNLOCKED (Batch #${ord.arrivalActivationBatchCount.coerceAtLeast(1)})"
+                                } else {
+                                    "1-Click Card: LOCKED UNTIL ARRIVAL"
+                                },
+                                color = when {
+                                    ord.isCreditAlertConfirmed -> SuccessGreen
+                                    ord.arrivalSavedCardUnlocked -> SuccessGreen
+                                    paymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL -> Color(0xFFDC2626)
+                                    else -> CyberCyan
+                                }
+                            )
+                        }
+
+                        Text(
+                            text = "Channel Mode: ${ord.cashlessPaymentMode.title}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (ord.deliveryAddress.isNotBlank()) {
+                            Text(
+                                text = "Address / Station: ${ord.deliveryAddress}",
+                                fontSize = 10.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (acctNum.isNotBlank() || qrOrLink.isNotBlank() || ord.arrivalPaymentActivated) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    if (ord.arrivalPaymentActivated) {
+                                        Text(
+                                            text = "Batch #${ord.arrivalActivationBatchCount.coerceAtLeast(1)} Activated by ${ord.arrivalActivatedByRole.ifBlank { "STAFF" }} • Ref: ${ord.paymentReference}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = PaystackTeal
+                                        )
+                                    }
+                                    if (acctNum.isNotBlank()) {
+                                        Text(
+                                            text = "1-Time Account: $bankName $acctNum",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    if (qrOrLink.isNotBlank()) {
+                                        Text(
+                                            text = "QR / SMS Payload: ${qrOrLink.take(72)}",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!ord.isCreditAlertConfirmed && ord.cashlessState == CashlessEscrowState.UNPAID) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        activationInput = ord.orderId
+                                        viewModel.activateArrivalPaymentByOrderIdOrCustomer(
+                                            orderIdOrCustomerQuery = ord.orderId,
+                                            channelOverride = arrivalChannel,
+                                            actorRole = "ADMIN"
+                                        ) { ok, _, _, msg ->
+                                            actionFeedback = ok to msg
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_monitor_activate_${ord.orderId}")
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (ord.arrivalPaymentActivated) {
+                                            "New Batch #${ord.arrivalActivationBatchCount + 1}"
+                                        } else {
+                                            "Activate ${arrivalChannel.label}"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (ord.arrivalSavedCardUnlocked) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.revokeArrivalPaymentActivation(ord.orderId) { ok, msg ->
+                                                actionFeedback = ok to msg
+                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        border = BorderStroke(1.dp, Color(0xFFDC2626)),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("admin_monitor_revoke_${ord.orderId}")
+                                    ) {
+                                        Icon(Icons.Default.Lock, contentDescription = "Lock Saved Card", tint = Color(0xFFDC2626), modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Lock Card", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.confirmPaystackWebhookSettlement(
+                                            orderId = ord.orderId,
+                                            reference = ord.paymentReference,
+                                            paidAmountNaira = ord.totalAmount,
+                                            channelLabel = "admin_control_room"
+                                        ) { ok, otp, msg ->
+                                            val text = if (ok) "Escrow Confirmed ($otp) • $msg" else msg
+                                            actionFeedback = ok to text
+                                            Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_monitor_settle_${ord.orderId}")
+                                ) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = "Confirm Settlement", tint = SuccessGreen, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Settle", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = SuccessGreen)
+                                }
+                            }
+                        } else if (ord.isCreditAlertConfirmed) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Default.Verified, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(15.dp))
+                                Text(
+                                    text = "Settled & Locked in Escrow (${ord.cashlessState.label})",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SuccessGreen
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminMonitorKpiTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = accent.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(value, fontSize = 16.sp, fontWeight = FontWeight.Black, color = accent)
+            Text(label, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun MonitorPill(
+    text: String,
+    color: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = color.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.45f))
+    ) {
+        Text(
+            text = text,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Black,
+            color = color,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}

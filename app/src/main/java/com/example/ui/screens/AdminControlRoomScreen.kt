@@ -120,6 +120,7 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.automirrored.filled.Send
 import com.example.ui.components.AdminActionPinSecurityCard
+import com.example.ui.components.AdminArrivalPaymentMonitorDashboard
 import com.example.ui.components.AdminEscrowLedgerSection
 import com.example.ui.components.AdminOrderPickupBatchControlsCard
 import com.example.ui.components.AdminPickupStationsManagementSection
@@ -339,6 +340,7 @@ fun AdminControlRoomScreen(
         12 -> "Expiry & Low Stock ($totalExpiryAndLowStockCount)"
         13 -> "Add New Products"
         14 -> "Escrow Ledger"
+        15 -> "Delivery & Payment Monitor (${orders.size})"
         else -> "Control Room"
     }
 
@@ -783,7 +785,7 @@ fun AdminControlRoomScreen(
 
             // Tabs Bar — Single click on ANY horizontally scrollable form or button opens Full Screen immediately
             ScrollableTabRow(
-                selectedTabIndex = selectedTab.coerceIn(0, 14),
+                selectedTabIndex = selectedTab.coerceIn(0, 15),
                 edgePadding = 16.dp,
                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 modifier = Modifier.testTag("admin_scrollable_tabs_bar")
@@ -979,6 +981,31 @@ fun AdminControlRoomScreen(
                     icon = { Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("admin_escrow_ledger_tab")
                 )
+                val pendingArrivalCount = remember(orders) {
+                    orders.count { order ->
+                        viewModel.resolveOrderPaymentGroup(order) == com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL &&
+                            !order.arrivalPaymentActivated
+                    }
+                }
+                Tab(
+                    selected = selectedTab == 15,
+                    onClick = {
+                        selectedTab = 15
+                        viewModel.selectAdminTab(15)
+                        isSectionFullScreen = true
+                    },
+                    text = {
+                        Text(
+                            if (pendingArrivalCount > 0) {
+                                "Delivery & Payment Monitor ($pendingArrivalCount Pending)"
+                            } else {
+                                "Delivery & Payment Monitor (${orders.size})"
+                            }
+                        )
+                    },
+                    icon = { Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("admin_delivery_payment_monitor_tab")
+                )
             }
             }
 
@@ -1041,6 +1068,10 @@ fun AdminControlRoomScreen(
                         viewModel = viewModel,
                         orders = orders,
                         onRequestFullScreen = { isSectionFullScreen = true }
+                    )
+                    15 -> AdminArrivalPaymentMonitorDashboard(
+                        viewModel = viewModel,
+                        orders = orders
                     )
                 }
             }
@@ -2954,6 +2985,7 @@ private fun ProductManagementTab(
     var variantPrices by remember { mutableStateOf<List<com.example.data.model.ProductVariantPrice>>(emptyList()) }
     var model3dType by remember { mutableStateOf("SNEAKER") }
     var description by remember { mutableStateOf("") }
+    var sourcingOrigin by remember { mutableStateOf(com.example.data.model.ProductSourcingOrigin.LOCAL_SOURCED) }
     var formResetNonce by remember { mutableIntStateOf(0) }
 
     val partnerOrganizations by viewModel.partnerOrganizations.collectAsState()
@@ -3013,6 +3045,7 @@ private fun ProductManagementTab(
         galleryUrls = emptyList()
         variantPrices = emptyList()
         description = ""
+        sourcingOrigin = com.example.data.model.ProductSourcingOrigin.LOCAL_SOURCED
         formResetNonce += 1
     }
 
@@ -4144,6 +4177,42 @@ private fun ProductManagementTab(
                         modifier = Modifier.fillMaxWidth()
                     )
 
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = "Product Sourcing & Arrival Timeline",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        com.example.data.model.ProductSourcingOrigin.entries.forEach { origin ->
+                            val isSelected = sourcingOrigin == origin
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { sourcingOrigin = origin },
+                                label = {
+                                    Text(
+                                        text = origin.shortBadge,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = if (origin == com.example.data.model.ProductSourcingOrigin.OVERSEAS_SOURCED) CyberCyan.copy(alpha = 0.22f) else SuccessGreen.copy(alpha = 0.20f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("admin_product_sourcing_${origin.name}")
+                            )
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(14.dp))
 
                     fun buildValidatedDraftProduct(): Product? {
@@ -4230,7 +4299,8 @@ private fun ProductManagementTab(
                             partnerCommissionPercent = linkedPartner?.stipulatedCommissionPercent ?: 0.0,
                             variantPrices = variantPrices,
                             partnerIdentifierLabel = resolvedIdLabel,
-                            partnerIdentifierIcon = resolvedIdIcon
+                            partnerIdentifierIcon = resolvedIdIcon,
+                            sourcingOrigin = sourcingOrigin
                         )
                     }
 
@@ -4918,6 +4988,7 @@ private fun ProductManagementTab(
                         customPartnerIdentifierLabel = item.partnerIdentifierLabel
                         customPartnerIdentifierIcon = item.partnerIdentifierIcon.ifBlank { "🏷️" }
                         description = item.description
+                        sourcingOrigin = item.sourcingOrigin
                         coroutineScope.launch { listState.animateScrollToItem(0) }
                         Toast.makeText(context, "Loaded '${item.title}' into Edit Form at top", Toast.LENGTH_SHORT).show()
                     },
@@ -5015,6 +5086,7 @@ private fun ProductManagementTab(
                         galleryUrls = item.galleryUrls
                         variantPrices = item.variantPrices
                         description = item.description
+                        sourcingOrigin = item.sourcingOrigin
 
                         // Smooth scroll to top form
                         coroutineScope.launch {
@@ -5078,6 +5150,7 @@ private fun ProductManagementTab(
                         galleryUrls = item.galleryUrls
                         variantPrices = item.variantPrices
                         description = item.description
+                        sourcingOrigin = item.sourcingOrigin
 
                         coroutineScope.launch {
                             listState.animateScrollToItem(0)
@@ -10416,7 +10489,7 @@ private fun DeliveryOptionsTab(viewModel: MainViewModel) {
                                 color = if (flatShippingConfig.isActive) SuccessGreen else AccentGold
                             )
                             Text(
-                                text = "Edit flat shipping rate anytime & activate to override delivery condition & distance fees at Cart & Checkout.",
+                                text = "Edit flat shipping rate anytime & activate to override delivery fees at Cart & Checkout. Setting ₦0 & activating hides shipping/estimated shipping from customer payment breakdown lists.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -1138,6 +1138,11 @@ class FeatureUpgradeVerificationTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("step1_confirm_order_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithText("Proceed with Delivery", substring = true)
             .performScrollTo()
             .performClick()
@@ -1344,6 +1349,11 @@ class FeatureUpgradeVerificationTest {
                 com.example.ui.screens.CheckoutScreen(viewModel = viewModel)
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("step1_confirm_order_button")
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Proceed with Delivery", substring = true)
@@ -1735,6 +1745,11 @@ class FeatureUpgradeVerificationTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("step1_confirm_order_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
         composeRule.onNodeWithText("Proceed with Delivery", substring = true)
             .performScrollTo()
             .performClick()
@@ -1940,6 +1955,11 @@ class FeatureUpgradeVerificationTest {
                 com.example.ui.screens.CheckoutScreen(viewModel = viewModel)
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("step1_confirm_order_button")
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Proceed with Delivery", substring = true)

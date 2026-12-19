@@ -63,6 +63,8 @@ class BargainBracketRuleTest {
         assertEquals(25.0, midRes.approvedDeductionAmount, 0.01)
         assertEquals(4_975.0, midRes.approvedPrice, 0.01)
         assertTrue(midRes.message.contains("Instant Approval"))
+        assertFalse(midRes.message.contains("admin bracket"))
+        assertFalse(midRes.message.contains("100"))
 
         // Exact lower boundary (₦10) -> instant approval
         val minRes = viewModel.evaluateBargainDeduction(checkoutTotal = 5_000.0, proposedDeductionAmount = 10.0)
@@ -84,6 +86,8 @@ class BargainBracketRuleTest {
         assertEquals(4_990.0, belowRes.approvedPrice, 0.01)
         assertTrue(belowRes.message.contains("below"))
         assertTrue(belowRes.message.contains("kind offer"))
+        assertFalse(belowRes.message.contains("admin bracket"))
+        assertFalse(belowRes.message.contains("100"))
 
         // Beyond maximum (₦500) -> kind offer of lowest bracket amount (₦10)
         val beyondRes = viewModel.evaluateBargainDeduction(checkoutTotal = 5_000.0, proposedDeductionAmount = 500.0)
@@ -93,6 +97,7 @@ class BargainBracketRuleTest {
         assertEquals(4_990.0, beyondRes.approvedPrice, 0.01)
         assertTrue(beyondRes.message.contains("beyond"))
         assertTrue(beyondRes.message.contains("kind offer"))
+        assertFalse(beyondRes.message.contains("admin bracket"))
     }
 
     @Test

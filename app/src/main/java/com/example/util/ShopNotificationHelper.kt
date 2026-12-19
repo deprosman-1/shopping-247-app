@@ -906,17 +906,19 @@ object ShopNotificationHelper {
         batchLabel: String = "",
         deliveryCondition: String = "",
         arrivedAtMillis: Long = 0L,
-        stationAddress: String = ""
+        stationAddress: String = "",
+        holdingFeeCaptured: Boolean = false
     ) {
         val batchSuffix = if (batchLabel.isNotBlank()) " ($batchLabel)" else ""
         val title = if (inGracePeriod) {
-            "Extended Pickup Grace ($daysRemaining day(s) left) • $batchOrderId$batchSuffix"
+            "Extended 3-Day Window • Holding Fee Captured ($daysRemaining day(s) left) • $batchOrderId$batchSuffix"
         } else {
             "Pickup Reminder: $daysRemaining Working Day(s) Left • $batchOrderId$batchSuffix"
         }
         val extraLines = buildList {
             if (inGracePeriod) {
-                add("5 working days have elapsed for Package $batchOrderId$batchSuffix at $stationName. Additional 3-day grace window active with $lateFeeText holding fee. Remaining: $daysRemaining day(s) before automatic cancellation.")
+                val captureWord = if (holdingFeeCaptured) "automatically captured" else "applied"
+                add("5 working days have elapsed for Payment-on-Arrival Package $batchOrderId$batchSuffix at $stationName. Additional 3-day pickup window active with $lateFeeText holding fee $captureWord. Remaining: $daysRemaining day(s) before automatic cancellation.")
             } else {
                 add("Package $batchOrderId$batchSuffix is waiting at $stationName. $daysRemaining working day(s) remaining inside your 5-working-day pickup window. Present Package ID $batchOrderId & pay via Paystack one-time account before inspection.")
             }
@@ -942,10 +944,15 @@ object ShopNotificationHelper {
     fun notifyPickupAutoCancelled(
         context: Context,
         batchOrderId: String,
-        stationName: String
+        stationName: String,
+        isInstantOnlinePayment: Boolean = false
     ) {
         val title = "Order Cancelled, reorder products"
-        val body = "Order Cancelled, reorder products — Package $batchOrderId was not picked up at $stationName after 5 working days and the additional 3-day holding window."
+        val body = if (isInstantOnlinePayment) {
+            "Order Cancelled, reorder products — Instant-paid Package $batchOrderId was not picked up at $stationName after 5 working days."
+        } else {
+            "Order Cancelled, reorder products — Package $batchOrderId was not picked up at $stationName after 5 working days and the additional 3-day holding window."
+        }
         recordCustomerNotification(
             context = context,
             dedupKey = "pickup_cancel_$batchOrderId",

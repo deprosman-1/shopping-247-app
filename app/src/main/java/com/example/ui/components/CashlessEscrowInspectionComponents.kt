@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -79,6 +80,7 @@ import com.example.data.model.EscrowStatus
 import com.example.data.model.Order
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
+import com.example.data.model.SavedPaymentCard
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.PaystackNavy
@@ -635,11 +637,20 @@ fun DoorstepCashlessPaymentSheet(
     onCheckPaymentStatus: () -> Unit,
     onOpenPaystackUrl: (String, String) -> Unit = { _, _ -> },
     storeProfile: com.example.data.model.StoreProfileConfig = com.example.data.model.StoreProfileConfig(),
+    savedPaymentCards: List<SavedPaymentCard> = emptyList(),
+    onPayWithSavedCard: (SavedPaymentCard) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (order.paymentMethod != PaymentMethod.CASH_ON_DELIVERY || order.status == OrderStatus.CANCELLED) return
     val isPaid = order.isCreditAlertConfirmed || order.cashlessState != CashlessEscrowState.UNPAID
     val context = LocalContext.current
+    val nairaFmt = remember {
+        NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
+    }
+    val isPickupChannel = order.chosenDeliveryChannel.contains("PICKUP", ignoreCase = true) ||
+        order.deliveryAddress.contains("Pickup Station", ignoreCase = true)
+    val channelTitle = if (isPickupChannel) "PICKUP STATION ARRIVAL" else "DOORSTEP DELIVERY ARRIVAL"
+    val isSavedCardUnlocked = order.arrivalPaymentActivated && order.arrivalSavedCardUnlocked
     var selectedTab by remember(order.orderId, order.cashlessPaymentMode) {
         mutableStateOf(
             if (order.cashlessPaymentMode == CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK) {
@@ -664,22 +675,47 @@ fun DoorstepCashlessPaymentSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = "PAY ON ARRIVAL — 100% CASHLESS DOORSTEP",
+                        text = "PAY ON ARRIVAL — $channelTitle (100% CASHLESS)",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Black,
                         color = if (isPaid) SuccessGreen else CyberCyan
                     )
                     Text(
                         text = if (isPaid) {
-                            "Payment Confirmed — Rider cleared to hand over item & verify 4-Digit OTP"
+                            "Payment Confirmed — Ready for item handover & 4-Digit OTP verification"
+                        } else if (order.arrivalPaymentActivated) {
+                            "Batch #${order.arrivalActivationBatchCount.coerceAtLeast(1)} activated (${order.arrivalActivatedByRole.ifBlank { "STAFF" }}) — Paystack 1-Time Acct, QR/SMS Link & 1-Click Saved Card unlocked."
                         } else {
-                            "Inspect sealed package, then pay digitally via 1-Time Account or Doorstep QR/SMS"
+                            "Order submitted only (zero money charged). Paystack 1-Time Account, QR/SMS & Saved Card activate on Order ID arrival."
                         },
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (!isPaid) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (order.arrivalPaymentActivated) SuccessGreen.copy(alpha = 0.14f) else AccentGold.copy(alpha = 0.14f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (order.arrivalPaymentActivated) SuccessGreen.copy(alpha = 0.5f) else AccentGold.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.testTag("arrival_activation_status_badge_${order.orderId}")
+                        ) {
+                            Text(
+                                text = if (order.arrivalPaymentActivated) {
+                                    "ACTIVATED • BATCH #${order.arrivalActivationBatchCount.coerceAtLeast(1)} • SAVED CARD UNLOCKED"
+                                } else {
+                                    "AWAITING ORDER ID ACTIVATION AT ${if (isPickupChannel) "PICKUP STATION" else "DOORSTEP"}"
+                                },
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (order.arrivalPaymentActivated) SuccessGreen else Color(0xFFB45309),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -730,7 +766,11 @@ fun DoorstepCashlessPaymentSheet(
                         ) {
                             Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Generate Doorstep 1-Time Account", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                            Text(
+                                text = if (isPickupChannel) "Generate Pickup Station 1-Time Account" else "Generate Doorstep 1-Time Account",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp
+                            )
                         }
                     }
                 } else {
@@ -748,7 +788,7 @@ fun DoorstepCashlessPaymentSheet(
                                     .testTag("doorstep_qr_code_${order.orderId}")
                             )
                             Text(
-                                text = "Scan Doorstep QR or use SMS Paystack Link (Card / Bank / USSD)",
+                                text = "Scan Arrival QR or use SMS Paystack Link (Card / Bank / USSD)",
                                 fontSize = 11.sp,
                                 textAlign = TextAlign.Center,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -770,7 +810,7 @@ fun DoorstepCashlessPaymentSheet(
                                     onClick = {
                                         val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                         cb.setPrimaryClip(ClipData.newPlainText("Paystack Link", qrData))
-                                        Toast.makeText(context, "Copied Doorstep Payment Link!", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Copied Arrival Payment Link!", Toast.LENGTH_SHORT).show()
                                     },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                 ) {
@@ -790,7 +830,82 @@ fun DoorstepCashlessPaymentSheet(
                         ) {
                             Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Generate Doorstep QR & SMS Link", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                            Text("Generate Arrival QR & SMS Link", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                // Saved Card (1-Click Paystack) Section on Arrival Order — Strictly Locked Until Activated
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSavedCardUnlocked) AccentGold.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSavedCardUnlocked) AccentGold.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("doorstep_saved_card_gate_${order.orderId}")
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isSavedCardUnlocked) Icons.Default.CreditCard else Icons.Default.Lock,
+                                contentDescription = if (isSavedCardUnlocked) "Saved Card Unlocked" else "Saved Card Locked",
+                                tint = if (isSavedCardUnlocked) AccentGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isSavedCardUnlocked) {
+                                    "SAVED CARD (1-CLICK PAYSTACK) — UNLOCKED"
+                                } else {
+                                    "SAVED CARD (1-CLICK PAYSTACK) — LOCKED UNTIL ARRIVAL"
+                                },
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (isSavedCardUnlocked) AccentGold else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!isSavedCardUnlocked) {
+                            Text(
+                                text = "Staff at Pickup Station, Rider at Doorstep, or Admin must enter Order ID ${order.orderId} to unlock Saved Card 1-Click payment.",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (savedPaymentCards.isEmpty()) {
+                            Text(
+                                text = "Saved Card payment unlocked for Order ${order.orderId}. No saved card token on file yet — use 1-Time Account or QR / SMS Link above.",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            savedPaymentCards.forEach { card ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "${card.cardBrand.uppercase()} •••• ${card.last4}",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        onClick = { onPayWithSavedCard(card) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("doorstep_saved_card_pay_${order.orderId}_${card.id}")
+                                    ) {
+                                        Text("1-Click Pay ${nairaFmt.format(order.totalAmount)}", fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

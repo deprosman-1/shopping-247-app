@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.AdminBargainConfig
 import com.example.data.model.AppUpdateManifest
+import com.example.data.model.ArrivalPaymentChannel
 import com.example.data.model.CartItem
 import com.example.data.model.CashlessEscrowState
 import com.example.data.model.CashlessPaymentMode
@@ -61,6 +62,7 @@ import com.example.data.model.PriceRangeFilter
 import com.example.data.model.Product
 import com.example.data.model.ProductColor
 import com.example.data.model.ProductReview
+import com.example.data.model.ProductSourcingOrigin
 import com.example.data.model.PromoCoupon
 import com.example.data.model.ReturnRefundRequest
 import com.example.data.model.ReturnRefundStatus
@@ -873,7 +875,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val disputeCategory: String = "",
         val disputeReason: String = "",
         val disputePhotoUri: String = "",
-        val partnerSplits: List<PartnerOrderSplit> = emptyList()
+        val partnerSplits: List<PartnerOrderSplit> = emptyList(),
+        val chosenPaymentGroup: String = "",
+        val chosenDeliveryChannel: String = "",
+        val arrivalPaymentActivated: Boolean = false,
+        val arrivalSavedCardUnlocked: Boolean = false,
+        val arrivalActivationBatchCount: Int = 0,
+        val arrivalActivatedByRole: String = "",
+        val arrivalActivatedAtMs: Long = 0L
     )
 
     private fun loadOrderEscrowMetaMap(): Map<String, OrderEscrowMeta> {
@@ -914,7 +923,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     disputeCategory = o.optString("disputeCategory", ""),
                     disputeReason = o.optString("disputeReason", ""),
                     disputePhotoUri = o.optString("disputePhotoUri", ""),
-                    partnerSplits = PartnerOrderSplit.listFromJsonString(o.optString("partnerSplitsJson", ""))
+                    partnerSplits = PartnerOrderSplit.listFromJsonString(o.optString("partnerSplitsJson", "")),
+                    chosenPaymentGroup = o.optString("chosenPaymentGroup", ""),
+                    chosenDeliveryChannel = o.optString("chosenDeliveryChannel", ""),
+                    arrivalPaymentActivated = o.optBoolean("arrivalPaymentActivated", false),
+                    arrivalSavedCardUnlocked = o.optBoolean("arrivalSavedCardUnlocked", false),
+                    arrivalActivationBatchCount = o.optInt("arrivalActivationBatchCount", 0),
+                    arrivalActivatedByRole = o.optString("arrivalActivatedByRole", ""),
+                    arrivalActivatedAtMs = o.optLong("arrivalActivatedAtMs", 0L)
                 )
             }
             out
@@ -954,6 +970,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (m.partnerSplits.isNotEmpty()) {
                     put("partnerSplitsJson", PartnerOrderSplit.listToJsonString(m.partnerSplits))
                 }
+                put("chosenPaymentGroup", m.chosenPaymentGroup)
+                put("chosenDeliveryChannel", m.chosenDeliveryChannel)
+                put("arrivalPaymentActivated", m.arrivalPaymentActivated)
+                put("arrivalSavedCardUnlocked", m.arrivalSavedCardUnlocked)
+                put("arrivalActivationBatchCount", m.arrivalActivationBatchCount)
+                put("arrivalActivatedByRole", m.arrivalActivatedByRole)
+                put("arrivalActivatedAtMs", m.arrivalActivatedAtMs)
             })
         }
         adminPrefs.edit().putString("order_escrow_meta_json", root.toString()).apply()
@@ -1498,7 +1521,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 disputeCategory = esc.disputeCategory.ifBlank { creditedOrd.disputeCategory },
                 disputeReason = esc.disputeReason.ifBlank { creditedOrd.disputeReason },
                 disputePhotoUri = esc.disputePhotoUri.ifBlank { creditedOrd.disputePhotoUri },
-                partnerSplits = esc.partnerSplits.ifEmpty { creditedOrd.partnerSplits }
+                partnerSplits = esc.partnerSplits.ifEmpty { creditedOrd.partnerSplits },
+                chosenPaymentGroup = esc.chosenPaymentGroup.ifBlank { creditedOrd.chosenPaymentGroup },
+                chosenDeliveryChannel = esc.chosenDeliveryChannel.ifBlank { creditedOrd.chosenDeliveryChannel },
+                arrivalPaymentActivated = esc.arrivalPaymentActivated || creditedOrd.arrivalPaymentActivated,
+                arrivalSavedCardUnlocked = esc.arrivalSavedCardUnlocked || creditedOrd.arrivalSavedCardUnlocked,
+                arrivalActivationBatchCount = maxOf(esc.arrivalActivationBatchCount, creditedOrd.arrivalActivationBatchCount),
+                arrivalActivatedByRole = esc.arrivalActivatedByRole.ifBlank { creditedOrd.arrivalActivatedByRole },
+                arrivalActivatedAtMs = if (esc.arrivalActivatedAtMs > 0L) esc.arrivalActivatedAtMs else creditedOrd.arrivalActivatedAtMs
             )
         } else {
             creditedOrd
@@ -2541,7 +2571,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Admin Editable & Activatable Flat Shipping Fee
     private val _flatShippingFeeConfig = MutableStateFlow(
         FlatShippingFeeConfig(
-            amount = adminPrefs.getFloat("flat_shipping_fee_amount", 1500.0f).toDouble().coerceAtLeast(0.0),
+            amount = adminPrefs.getFloat("flat_shipping_fee_amount", 0.0f).toDouble().coerceAtLeast(0.0),
             isActive = adminPrefs.getBoolean("flat_shipping_fee_active", false)
         )
     )
@@ -4222,7 +4252,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 approvedPrice = newPayable,
                 approvedDiscountPercent = Math.round(pct * 100.0) / 100.0,
                 isCappedAtMax = false,
-                message = "Instant Approval! Your proposed deduction of ${nairaFormat.format(approvedDeduction)} is within the admin bracket (${nairaFormat.format(minAmt)} – ${nairaFormat.format(maxAmt)}). New payable balance: ${nairaFormat.format(newPayable)}!",
+                message = "Instant Approval! Your deduction of ${nairaFormat.format(approvedDeduction)} has been applied. New payable balance: ${nairaFormat.format(newPayable)}.",
                 approvedDeductionAmount = approvedDeduction,
                 isKindOfferFallback = false,
                 minBracketAmount = minAmt,
@@ -4237,7 +4267,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 approvedPrice = newPayable,
                 approvedDiscountPercent = Math.round(pct * 100.0) / 100.0,
                 isCappedAtMax = true,
-                message = "Your proposed deduction of ${nairaFormat.format(proposedDeductionAmount.coerceAtLeast(0.0))} is $positionLabel the admin bracket (${nairaFormat.format(minAmt)} – ${nairaFormat.format(maxAmt)}). As a kind offer, we applied the lowest amount in the bracket: ${nairaFormat.format(kindOfferDeduction)} off! New payable balance: ${nairaFormat.format(newPayable)}.",
+                message = "Your proposed deduction of ${nairaFormat.format(proposedDeductionAmount.coerceAtLeast(0.0))} is $positionLabel our bargain threshold. As a kind offer, ${nairaFormat.format(kindOfferDeduction)} off has been applied! New payable balance: ${nairaFormat.format(newPayable)}.",
                 approvedDeductionAmount = kindOfferDeduction,
                 isKindOfferFallback = true,
                 minBracketAmount = minAmt,
@@ -5510,11 +5540,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onFailure("Cannot place order: '${lockedCartItem.product.title}' is currently Display Only (Admin Catalog Lock active).")
                 return@launch
             }
-            val summary = items.joinToString(";\n") {
+            val baseSummary = items.joinToString(";\n") {
                 val unitFormatted = String.format(Locale.US, "%,.0f", it.unitPrice)
                 val lineFormatted = String.format(Locale.US, "%,.0f", it.unitPrice * it.quantity)
                 "${it.quantity}x ${it.product.title} (${it.selectedBrand}, ${it.selectedSize}, ${it.selectedColor.name}) @ ₦$unitFormatted each = ₦$lineFormatted"
             }
+            val hasOverseasSourced = items.any { it.product.sourcingOrigin == ProductSourcingOrigin.OVERSEAS_SOURCED }
+            val hasLocalSourced = items.any { it.product.sourcingOrigin == ProductSourcingOrigin.LOCAL_SOURCED }
+            val resolvedOrderSourcing = if (hasOverseasSourced) {
+                ProductSourcingOrigin.OVERSEAS_SOURCED
+            } else {
+                ProductSourcingOrigin.LOCAL_SOURCED
+            }
+            val sourcingTag = when {
+                hasOverseasSourced && hasLocalSourced -> " [Sourcing:MIXED]"
+                hasOverseasSourced -> " [Sourcing:OVERSEAS_SOURCED]"
+                else -> " [Sourcing:LOCAL_SOURCED]"
+            }
+            val summary = if (baseSummary.isNotBlank()) "$baseSummary$sourcingTag" else ""
             val subtotal = items.sumOf { it.unitPrice * it.quantity }
             val safeCouponDiscount = couponDiscountAmount.coerceIn(0.0, subtotal)
             val safeLoyaltyDiscount = loyaltyDiscountAmount.coerceIn(0.0, (subtotal - safeCouponDiscount).coerceAtLeast(0.0))
@@ -5633,7 +5676,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 escrowReleaseAt = if (isEscrowEligible) nowMs + oneDayMs else 0L,
                 walletAmountUsed = safeWalletUsed,
                 savedCardLast4 = savedCardLast4,
-                partnerSplits = partnerSplits
+                partnerSplits = partnerSplits,
+                sourcingOrigin = resolvedOrderSourcing
             )
 
             val result = repository.createOrder(newOrder)
@@ -5646,7 +5690,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     escrowReleaseAt = newOrder.escrowReleaseAt,
                     walletAmountUsed = safeWalletUsed,
                     savedCardLast4 = savedCardLast4,
-                    partnerSplits = partnerSplits
+                    partnerSplits = partnerSplits,
+                    sourcingOrigin = resolvedOrderSourcing
                 )
                 setOrderCreditState(
                     orderId = savedOrder.orderId,
@@ -8693,7 +8738,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isBargainActive = obj.optBoolean("isBargainActive", false),
                     isPromoActive = obj.optBoolean("isPromoActive", false),
                     isLoyaltyActive = obj.optBoolean("isLoyaltyActive", false),
-                    expiryMonthsRemaining = obj.optInt("expiryMonthsRemaining", 12)
+                    expiryMonthsRemaining = obj.optInt("expiryMonthsRemaining", 12),
+                    sourcingOrigin = ProductSourcingOrigin.fromRaw(obj.optString("sourcingOrigin", "LOCAL_SOURCED"))
                 )
             }
         } catch (_: Exception) {
@@ -8733,6 +8779,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("isPromoActive", s.isPromoActive)
                 put("isLoyaltyActive", s.isLoyaltyActive)
                 put("expiryMonthsRemaining", s.expiryMonthsRemaining)
+                put("sourcingOrigin", s.sourcingOrigin.name)
             })
         }
         adminPrefs.edit().putString("partner_submissions_json", arr.toString()).apply()
@@ -9979,6 +10026,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isLoyaltyActive: Boolean = false,
         expiryMonthsRemaining: Int = 12,
         publishedProductId: String = "",
+        sourcingOrigin: ProductSourcingOrigin = ProductSourcingOrigin.LOCAL_SOURCED,
         onComplete: (Boolean, String) -> Unit
     ) {
         val partner = _partnerOrganizations.value.find { it.id == partnerId }
@@ -10045,7 +10093,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isBargainActive = effBargain,
                 isPromoActive = effPromo,
                 isLoyaltyActive = effLoyalty,
-                expiryMonthsRemaining = expiryMonthsRemaining.coerceAtLeast(1)
+                expiryMonthsRemaining = expiryMonthsRemaining.coerceAtLeast(1),
+                sourcingOrigin = sourcingOrigin
             )
             val updated = listOf(sub) + _partnerSubmissions.value
             _partnerSubmissions.value = updated
@@ -10330,7 +10379,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isBargainActive = sub.isBargainActive && (partnerOrg?.bargainAgreed != false),
                     isPromoActive = sub.isPromoActive && (partnerOrg?.promoAgreed != false),
                     isLoyaltyActive = sub.isLoyaltyActive && (partnerOrg?.loyaltyAgreed == true),
-                    expiryMonthsRemaining = sub.expiryMonthsRemaining.coerceAtLeast(1)
+                    expiryMonthsRemaining = sub.expiryMonthsRemaining.coerceAtLeast(1),
+                    sourcingOrigin = sub.sourcingOrigin
                 )
             }
 
@@ -13988,9 +14038,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             virtualAccountName = resolvedAcctName,
             isPickupStation = isPickupStation
         )
+        val isPoaOrder = isOrderPaymentOnArrivalWithMeta(order, escrowMeta)
         val countdownText = primaryBatch?.takeIf { it.arrivedStationAtMillis > 0L }?.let { b ->
-            val eval = PickupStationPolicy.evaluateDeadline(b, System.currentTimeMillis(), _pickupLateFeeNaira.value)
-            "${eval.summaryText} (5 working days free pickup + 3-day extended grace with holding fee)"
+            val eval = PickupStationPolicy.evaluateDeadline(
+                batch = b,
+                nowMillis = System.currentTimeMillis(),
+                adminLateFeeNaira = _pickupLateFeeNaira.value,
+                isPaymentOnArrival = isPoaOrder
+            )
+            if (isPoaOrder) {
+                "${eval.summaryText} (5 working days free pickup + 3-day extended holding fee for POA)"
+            } else {
+                "${eval.summaryText} (5 working days pickup window for Instant Online Payment)"
+            }
         }.orEmpty()
         val (title, body) = ShopNotificationHelper.notifyComprehensiveOrderSubmitted(
             context = getApplication(),
@@ -14052,12 +14112,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             virtualAccountName = primaryBatch?.paystackOneTimeAccountName.orEmpty().ifBlank { escrowMeta?.virtualAccountName.orEmpty() },
             isPickupStation = isPickupStation
         )
+        val isPoaOrder = isOrderPaymentOnArrivalWithMeta(order, escrowMeta)
         val countdownText = if (isCancelled) {
             "Order cancelled — pickup/delivery timeline closed."
         } else {
             primaryBatch?.takeIf { it.arrivedStationAtMillis > 0L }?.let { b ->
-                val eval = PickupStationPolicy.evaluateDeadline(b, System.currentTimeMillis(), _pickupLateFeeNaira.value)
-                "${eval.summaryText} (5 working days free pickup + 3-day extended grace with holding fee)"
+                val eval = PickupStationPolicy.evaluateDeadline(
+                    batch = b,
+                    nowMillis = System.currentTimeMillis(),
+                    adminLateFeeNaira = _pickupLateFeeNaira.value,
+                    isPaymentOnArrival = isPoaOrder
+                )
+                if (isPoaOrder) {
+                    "${eval.summaryText} (5 working days free pickup + 3-day extended holding fee for POA)"
+                } else {
+                    "${eval.summaryText} (5 working days pickup window for Instant Online Payment)"
+                }
             }.orEmpty()
         }
         val (title, body) = ShopNotificationHelper.notifyUpdatedOrderReceiptOverride(
@@ -14214,13 +14284,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .orEmpty()
             val isArrivalStage = newStage == PickupMilestoneStage.READY_FOR_PICKUP ||
                 newStage == PickupMilestoneStage.ARRIVED_PICKUP_STATION
-            val deadlineEval = PickupStationPolicy.evaluateDeadline(updatedBatch, nowMillis, _pickupLateFeeNaira.value)
+            val escrowMeta = parentOrder?.let { _orderEscrowMetaMap.value[it.orderId] }
+            val isPoaOrder = isOrderPaymentOnArrivalWithMeta(parentOrder, escrowMeta)
+            val deadlineEval = PickupStationPolicy.evaluateDeadline(
+                batch = updatedBatch,
+                nowMillis = nowMillis,
+                adminLateFeeNaira = _pickupLateFeeNaira.value,
+                isPaymentOnArrival = isPoaOrder
+            )
             val countdownText = if (isArrivalStage) {
-                "${deadlineEval.summaryText} (5 working days free pickup + 3-day extended grace with holding fee)"
+                if (isPoaOrder) {
+                    "${deadlineEval.summaryText} (5 working days free pickup + 3-day extended holding fee for POA)"
+                } else {
+                    "${deadlineEval.summaryText} (5 working days pickup window for Instant Online Payment)"
+                }
             } else {
                 ""
             }
-            val escrowMeta = parentOrder?.let { _orderEscrowMetaMap.value[it.orderId] }
             val qrNote = escrowMeta?.doorstepPaymentUrl?.takeIf { it.isNotBlank() }?.let { "Pay link: $it" }.orEmpty()
             val paymentProcessLabel = buildPickupPaymentProcessLabel(parentOrder, updatedBatch)
             val (pushPickupTitle, pushPickupBody) = ShopNotificationHelper.notifyPickupStationMilestone(
@@ -14310,8 +14390,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val deliveryCondition = parentOrder?.deliveryAddress
                     ?.let { ShopNotificationHelper.extractDeliveryConditionFromAddress(it) }
                     .orEmpty()
-                val deadlineEval = PickupStationPolicy.evaluateDeadline(updated, System.currentTimeMillis(), _pickupLateFeeNaira.value)
-                val countdownText = "${deadlineEval.summaryText} (5 working days free pickup + 3-day extended grace with holding fee)"
+                val isPoaOrder = isOrderPaymentOnArrival(parentOrder)
+                val deadlineEval = PickupStationPolicy.evaluateDeadline(
+                    batch = updated,
+                    nowMillis = System.currentTimeMillis(),
+                    adminLateFeeNaira = _pickupLateFeeNaira.value,
+                    isPaymentOnArrival = isPoaOrder
+                )
+                val countdownText = if (isPoaOrder) {
+                    "${deadlineEval.summaryText} (5 working days free pickup + 3-day extended holding fee for POA)"
+                } else {
+                    "${deadlineEval.summaryText} (5 working days pickup window for Instant Online Payment)"
+                }
                 val paymentProcessLabel = buildPickupPaymentProcessLabel(
                     parentOrder = parentOrder,
                     batch = updated,
@@ -14466,8 +14556,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun evaluatePickupStationCountdownsNow(nowMillis: Long = System.currentTimeMillis()) {
         viewModelScope.launch(Dispatchers.IO) {
             PickupStationCountdownProcessor.evaluateAndNotifyAll(getApplication(), nowMillis)
+            val currentReceiptId = _activeReceipt.value?.orderId
+            val refreshedOrder = if (!currentReceiptId.isNullOrBlank()) {
+                runCatching { repository.getOrderById(currentReceiptId) }.getOrNull()
+            } else null
             withContext(Dispatchers.Main) {
                 refreshPickupStateFromPrefs()
+                if (refreshedOrder != null) {
+                    _activeReceipt.value = enrichOrderWithCreditState(refreshedOrder)
+                }
             }
         }
     }
@@ -14805,9 +14902,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         specialLoyaltyPriorOrderIds: List<String> = emptyList(),
         useWalletBalance: Boolean = false,
         walletAppliedNaira: Double = 0.0,
+        expectedPaymentGroup: CheckoutPaymentGroup? = null,
         onResult: (Boolean, Order?, String) -> Unit
     ) {
         viewModelScope.launch {
+            val isArrivalCheckoutBlocked = expectedPaymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL ||
+                deliveryConditionTitle.contains("Saved Card Backup", ignoreCase = true) ||
+                deliveryConditionTitle.contains("Payment on Arrival", ignoreCase = true) ||
+                deliveryConditionTitle.contains("Pay on Arrival", ignoreCase = true)
+            if (isArrivalCheckoutBlocked) {
+                onResult(
+                    false,
+                    null,
+                    "Saved Card (1-Click Paystack) is disabled during Payment on Arrival checkout (order-only mode). Submit your order first; staff at the Pickup Station, rider at Doorstep, or Admin will activate Saved Card and generate a fresh Paystack 1-Time Account & QR/SMS Link using your Order ID."
+                )
+                return@launch
+            }
+            if (deliveryConditionTitle.isBlank()) {
+                onResult(
+                    false,
+                    null,
+                    "Skipped Step: Select and confirm your Order & Delivery Condition before paying with Saved Card."
+                )
+                return@launch
+            }
+            if (customerName.isBlank() || customerPhone.isBlank() || deliveryAddress.isBlank()) {
+                onResult(
+                    false,
+                    null,
+                    "Skipped Step: Enter your Name, Phone Number, and Delivery Address before paying with Saved Card."
+                )
+                return@launch
+            }
             val items = reloadPersistedCartIfEmpty()
             if (items.isEmpty()) {
                 onResult(false, null, "Cart is empty.")
@@ -16242,6 +16368,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         useWalletBalance: Boolean = false,
         walletAppliedNaira: Double = 0.0,
         expectedPaymentGroup: CheckoutPaymentGroup? = null,
+        arrivalChannel: ArrivalPaymentChannel? = null,
         onResult: (Boolean, Order?, com.example.data.remote.PaystackOneTimeAccountResult?, String) -> Unit
     ) {
         viewModelScope.launch {
@@ -16251,6 +16378,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     null,
                     null,
                     "${cashlessMode.title} is restricted under ${expectedPaymentGroup.title}. Please choose an eligible payment option."
+                )
+                return@launch
+            }
+            if (deliveryConditionTitle.isBlank()) {
+                onResult(
+                    false,
+                    null,
+                    null,
+                    "Skipped Step: Select and confirm your Order & Delivery Condition before submitting payment."
+                )
+                return@launch
+            }
+            if (customerName.isBlank() || customerPhone.isBlank() || deliveryAddress.isBlank()) {
+                onResult(
+                    false,
+                    null,
+                    null,
+                    "Skipped Step: Enter your Name, Phone Number, and Delivery Address before submitting your order or payment."
                 )
                 return@launch
             }
@@ -16303,6 +16448,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val profileSnapshot = _storeProfile.value
             val ref = paystackGateway.generatePaystackReference("CSH")
             val isPaymentOnArrival = cashlessMode.isDoorstep || expectedPaymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL
+            val resolvedPaymentGroup = if (isPaymentOnArrival) CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL else CheckoutPaymentGroup.PAY_NOW_ONLINE
+            val resolvedDeliveryChannel = arrivalChannel?.name ?: when {
+                deliveryConditionTitle.contains("Pickup Station", ignoreCase = true) -> ArrivalPaymentChannel.PICKUP_STATION.name
+                deliveryConditionTitle.contains("Doorstep", ignoreCase = true) -> ArrivalPaymentChannel.DOORSTEP_DELIVERY.name
+                deliveryConditionTitle.contains("Express", ignoreCase = true) -> "EXPRESS_SAME_DAY"
+                deliveryConditionTitle.contains("VIP", ignoreCase = true) -> "VIP_SPECIAL_PACKAGE"
+                else -> ArrivalPaymentChannel.DOORSTEP_DELIVERY.name
+            }
             val effectiveWalletAmt = if (!isPaymentOnArrival && (useWalletBalance || cashlessMode == CashlessPaymentMode.WALLET)) {
                 walletAppliedNaira.takeIf { it > 0.0 }?.coerceIn(0.0, minOf(_userWallet.value.balanceNaira, expectedTotal))
                     ?: minOf(_userWallet.value.balanceNaira, expectedTotal)
@@ -16349,7 +16502,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 cashlessState = CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
                                 cashlessPaymentMode = CashlessPaymentMode.WALLET,
                                 deliveryOtpHash = otpHash,
-                                customerDeliveryOtpPlain = otpPlain
+                                customerDeliveryOtpPlain = otpPlain,
+                                chosenPaymentGroup = CheckoutPaymentGroup.PAY_NOW_ONLINE.name,
+                                chosenDeliveryChannel = resolvedDeliveryChannel,
+                                arrivalPaymentActivated = false,
+                                arrivalSavedCardUnlocked = false
                             )
                         )
                         recordEscrowAuditLog(
@@ -16381,7 +16538,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             prevMeta.copy(
                                 cashlessState = CashlessEscrowState.UNPAID,
                                 cashlessPaymentMode = cashlessMode,
-                                escrowStatus = EscrowStatus.NONE
+                                escrowStatus = EscrowStatus.NONE,
+                                chosenPaymentGroup = resolvedPaymentGroup.name,
+                                chosenDeliveryChannel = resolvedDeliveryChannel,
+                                arrivalPaymentActivated = false,
+                                arrivalSavedCardUnlocked = false,
+                                arrivalActivationBatchCount = 0
                             )
                         )
                         recordEscrowAuditLog(
@@ -16389,7 +16551,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             actorRole = "CUSTOMER",
                             actorId = createdOrder.customerId,
                             action = "PAY_ON_ARRIVAL_ORDER_PLACED",
-                            summary = "Placed as awaiting_arrival_payment (${cashlessMode.title}) for ₦${createdOrder.totalAmount.toInt()}."
+                            summary = "Order-only submission via $resolvedDeliveryChannel (${cashlessMode.title}) for ₦${createdOrder.totalAmount.toInt()} — Saved Card locked until Order ID arrival activation."
                         )
                         val updatedOrd = allOrders.value.find { it.orderId == createdOrder.orderId }
                             ?: enrichOrderWithCreditState(createdOrder)
@@ -16399,11 +16561,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             isConfirmedPaid = false,
                             deliveryConditionOverride = deliveryConditionTitle
                         )
+                        val channelDisplay = if (resolvedDeliveryChannel == ArrivalPaymentChannel.PICKUP_STATION.name) {
+                            "Pickup Station"
+                        } else {
+                            "Doorstep Delivery"
+                        }
                         onResult(
                             true,
                             updatedOrd,
                             null,
-                            "Pay-on-Arrival order ${createdOrder.orderId} placed! Complete cashless settlement at your doorstep via 1-Time Account or QR/SMS Link."
+                            "Order ${createdOrder.orderId} submitted (no payment charged yet). Staff or Rider will enter Order ID ${createdOrder.orderId} on $channelDisplay arrival to generate your Paystack 1-Time Account, QR/SMS Link & unlock Saved Card."
                         )
                         return@placeOrder
                     }
@@ -16453,7 +16620,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 virtualAccountExpiresAtMs = acctExp,
                                 doorstepQrPayload = psResult.doorstepQrPayload,
                                 doorstepPaymentUrl = psResult.authorizationUrl,
-                                partnerSplits = orderSplits
+                                partnerSplits = orderSplits,
+                                chosenPaymentGroup = CheckoutPaymentGroup.PAY_NOW_ONLINE.name,
+                                chosenDeliveryChannel = resolvedDeliveryChannel,
+                                arrivalPaymentActivated = false,
+                                arrivalSavedCardUnlocked = false
                             )
                         )
                         if (psResult.accountNumber.isNotBlank()) {
@@ -16798,6 +16969,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onResult(false, null, "Submitted order $orderId not found.")
                 return@launch
             }
+            val meta = _orderEscrowMetaMap.value[existingOrder.orderId]
+            val isPayOnArrivalOrder = existingOrder.paymentMethod == PaymentMethod.CASH_ON_DELIVERY ||
+                existingOrder.cashlessPaymentMode.isDoorstep ||
+                existingOrder.chosenPaymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name ||
+                meta?.chosenPaymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name
+            val isArrivalSavedCardUnlocked = (meta?.arrivalPaymentActivated == true && meta.arrivalSavedCardUnlocked) ||
+                (existingOrder.arrivalPaymentActivated && existingOrder.arrivalSavedCardUnlocked)
+            if (isPayOnArrivalOrder && !isArrivalSavedCardUnlocked) {
+                onResult(
+                    false,
+                    existingOrder,
+                    "1-Click Saved Card is locked for Payment on Arrival order ${existingOrder.orderId}. It only unlocks once staff at the Pickup Station, rider at Doorstep, or Admin enters Order ID ${existingOrder.orderId} to activate payment collection."
+                )
+                return@launch
+            }
             val existingTotal = existingOrder.totalAmount.coerceAtLeast(0.0)
             val alreadyAppliedWallet = existingOrder.walletAmountUsed.coerceIn(0.0, existingTotal)
             val outstandingBeforeNewWallet = (existingTotal - alreadyAppliedWallet).coerceAtLeast(0.0)
@@ -16995,6 +17181,388 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 summary = "Generated ${doorstepMode.title} (Ref: ${res.reference}) for ₦${ord.totalAmount.toInt()}."
             )
             onResult(res.success, res, res.message)
+        }
+    }
+
+    fun resolveOrderPaymentGroup(order: Order): CheckoutPaymentGroup {
+        val raw = order.chosenPaymentGroup.ifBlank {
+            _orderEscrowMetaMap.value[order.orderId]?.chosenPaymentGroup.orEmpty()
+        }
+        return when {
+            raw == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name -> CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL
+            raw == CheckoutPaymentGroup.PAY_NOW_ONLINE.name -> CheckoutPaymentGroup.PAY_NOW_ONLINE
+            order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY || order.cashlessPaymentMode.isDoorstep ->
+                CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL
+            else -> CheckoutPaymentGroup.PAY_NOW_ONLINE
+        }
+    }
+
+    fun isOrderPaymentOnArrival(order: Order?): Boolean =
+        isOrderPaymentOnArrivalWithMeta(order, null)
+
+    private fun isOrderPaymentOnArrivalWithMeta(
+        order: Order?,
+        escrowMetaOverride: OrderEscrowMeta? = null
+    ): Boolean {
+        if (order == null) return true
+        val escrowMeta = escrowMetaOverride ?: _orderEscrowMetaMap.value[order.orderId]
+        val rawGroup = order.chosenPaymentGroup.ifBlank { escrowMeta?.chosenPaymentGroup.orEmpty() }
+        if (rawGroup.equals(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name, ignoreCase = true)) return true
+        if (rawGroup.equals(CheckoutPaymentGroup.PAY_NOW_ONLINE.name, ignoreCase = true)) return false
+        if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) return true
+        if (escrowMeta?.cashlessPaymentMode?.isDoorstep == true || order.cashlessPaymentMode.isDoorstep) return true
+        return false
+    }
+
+    fun resolveOrderArrivalChannel(order: Order): ArrivalPaymentChannel {
+        val rawChannel = order.chosenDeliveryChannel.ifBlank {
+            _orderEscrowMetaMap.value[order.orderId]?.chosenDeliveryChannel.orEmpty()
+        }
+        if (rawChannel.equals(ArrivalPaymentChannel.PICKUP_STATION.name, ignoreCase = true) ||
+            rawChannel.contains("Pickup", ignoreCase = true)
+        ) {
+            return ArrivalPaymentChannel.PICKUP_STATION
+        }
+        if (rawChannel.equals(ArrivalPaymentChannel.DOORSTEP_DELIVERY.name, ignoreCase = true) ||
+            rawChannel.contains("Doorstep", ignoreCase = true)
+        ) {
+            return ArrivalPaymentChannel.DOORSTEP_DELIVERY
+        }
+        val hasPickupBatch = _orderPickupBatches.value.any { it.parentOrderId == order.orderId }
+        return if (hasPickupBatch || order.deliveryAddress.contains("Pickup Station", ignoreCase = true)) {
+            ArrivalPaymentChannel.PICKUP_STATION
+        } else {
+            ArrivalPaymentChannel.DOORSTEP_DELIVERY
+        }
+    }
+
+    fun resolveOrderDeliveryMethodLabel(order: Order): String {
+        val rawChannel = order.chosenDeliveryChannel.ifBlank {
+            _orderEscrowMetaMap.value[order.orderId]?.chosenDeliveryChannel.orEmpty()
+        }
+        return when {
+            rawChannel.equals(ArrivalPaymentChannel.PICKUP_STATION.name, ignoreCase = true) ||
+                order.deliveryAddress.contains("Pickup Station", ignoreCase = true) ||
+                _orderPickupBatches.value.any { it.parentOrderId == order.orderId } -> "Pickup Station"
+            rawChannel.equals("EXPRESS_SAME_DAY", ignoreCase = true) ||
+                order.deliveryAddress.contains("Express Same-Day", ignoreCase = true) -> "Express Same-Day"
+            rawChannel.equals("VIP_SPECIAL_PACKAGE", ignoreCase = true) ||
+                order.deliveryAddress.contains("VIP Special", ignoreCase = true) -> "VIP Special Package"
+            else -> "Doorstep Delivery"
+        }
+    }
+
+    fun findOrderForArrivalActivation(query: String): Order? {
+        val clean = query.trim()
+        if (clean.isBlank()) return null
+        val candidates = allOrders.value
+            .filter { it.status != OrderStatus.CANCELLED }
+            .sortedByDescending { it.createdAt }
+        // 1. Exact Order ID match
+        candidates.firstOrNull { it.orderId.equals(clean, ignoreCase = true) }?.let { return it }
+        // 2. Pickup Batch ID match -> Parent Order
+        val matchedBatch = _orderPickupBatches.value.firstOrNull {
+            it.batchOrderId.equals(clean, ignoreCase = true) ||
+                it.batchOrderId.contains(clean, ignoreCase = true)
+        }
+        if (matchedBatch != null) {
+            candidates.firstOrNull { it.orderId == matchedBatch.parentOrderId }?.let { return it }
+        }
+        // 3. Partial Order ID match (prefer unpaid Payment-on-Arrival orders first)
+        val poaFirst = candidates.sortedByDescending {
+            resolveOrderPaymentGroup(it) == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL && !it.isCreditAlertConfirmed
+        }
+        poaFirst.firstOrNull { it.orderId.contains(clean, ignoreCase = true) }?.let { return it }
+        // 4. Customer Name exact or partial match (prefer unpaid Payment-on-Arrival orders first)
+        poaFirst.firstOrNull { it.customerName.equals(clean, ignoreCase = true) }?.let { return it }
+        return poaFirst.firstOrNull {
+            it.customerName.contains(clean, ignoreCase = true) ||
+                it.customerPhone.contains(clean, ignoreCase = true)
+        }
+    }
+
+    /**
+     * Activated when the customer arrives at the Pickup Station, when the Rider reaches the
+     * customer's Doorstep, or from Admin Control Room using Customer Order ID or Customer Name.
+     * Generates another batch of Paystack One-Time Account Number & QR / SMS Link respectively
+     * for Pickup Station or Doorstep Delivery and unlocks 1-Click Saved Card for that order.
+     */
+    fun activateArrivalPaymentByOrderIdOrCustomer(
+        orderIdOrCustomerQuery: String,
+        channelOverride: ArrivalPaymentChannel? = null,
+        actorRole: String = "ADMIN",
+        doorstepMode: CashlessPaymentMode = CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
+        onResult: (Boolean, Order?, com.example.data.remote.PaystackOneTimeAccountResult?, String) -> Unit = { _, _, _, _ -> }
+    ) {
+        val targetOrder = findOrderForArrivalActivation(orderIdOrCustomerQuery)
+        if (targetOrder == null) {
+            onResult(false, null, null, "No active order matched '$orderIdOrCustomerQuery'. Check the Order ID or Customer Name.")
+            return
+        }
+        if (targetOrder.isCreditAlertConfirmed || targetOrder.cashlessState != CashlessEscrowState.UNPAID) {
+            onResult(
+                false,
+                targetOrder,
+                null,
+                "Order ${targetOrder.orderId} (${targetOrder.customerName}) is already settled or in escrow (${targetOrder.cashlessState.label})."
+            )
+            return
+        }
+
+        val effectiveChannel = channelOverride ?: resolveOrderArrivalChannel(targetOrder)
+        val safeMode = if (doorstepMode.isAllowedForGroup(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL)) {
+            doorstepMode
+        } else {
+            CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
+        }
+
+        viewModelScope.launch {
+            val sbCfg = repository.supabaseSync.getConfig()
+            val profile = _storeProfile.value
+            val prevMeta = _orderEscrowMetaMap.value[targetOrder.orderId] ?: OrderEscrowMeta()
+            val nextBatchNumber = prevMeta.arrivalActivationBatchCount + 1
+            val nowMs = System.currentTimeMillis()
+            val batchSuffix = if (effectiveChannel == ArrivalPaymentChannel.PICKUP_STATION) {
+                "PSB$nextBatchNumber"
+            } else {
+                "DSB$nextBatchNumber"
+            }
+            val batchRef = paystackGateway.generatePaystackReference("${targetOrder.orderId}$batchSuffix")
+            val qrBatchRef = paystackGateway.generatePaystackReference("${targetOrder.orderId}QR$nextBatchNumber")
+            val rule = _partnerSubaccountRules.value.find { it.partnerId == targetOrder.partnerId }
+            val resolvedSplits = targetOrder.partnerSplits.ifEmpty { resolvePartnerSplitsForOrder(targetOrder) }
+            val partnerNetSum = if (resolvedSplits.isNotEmpty()) {
+                resolvedSplits.sumOf { it.partnerNetAmount }
+            } else {
+                targetOrder.partnerNetPayout.coerceAtLeast(0.0)
+            }
+
+            val accountRes = if (effectiveChannel == ArrivalPaymentChannel.PICKUP_STATION) {
+                paystackGateway.generateOneTimePickupAccount(
+                    supabaseUrl = sbCfg.url,
+                    supabaseAnonKey = sbCfg.anonKey,
+                    overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                    parentOrderId = targetOrder.orderId,
+                    batchOrderId = "${targetOrder.orderId}-PS-B$nextBatchNumber",
+                    amountNaira = targetOrder.totalAmount,
+                    customerName = targetOrder.customerName,
+                    customerPhone = targetOrder.customerPhone,
+                    supportEmail = profile.supportEmail,
+                    purpose = "PICKUP_STATION_ONE_TIME_ACCOUNT_BATCH_$nextBatchNumber"
+                )
+            } else {
+                paystackGateway.createCashlessPaystackPayment(
+                    supabaseUrl = sbCfg.url,
+                    supabaseAnonKey = sbCfg.anonKey,
+                    overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                    orderId = targetOrder.orderId,
+                    customerId = targetOrder.customerId,
+                    customerName = targetOrder.customerName,
+                    customerPhone = targetOrder.customerPhone,
+                    customerEmail = targetOrder.customerEmail,
+                    paymentMode = CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
+                    amountNaira = targetOrder.totalAmount,
+                    deliveryZone = targetOrder.deliveryAddress,
+                    partnerId = targetOrder.partnerId,
+                    partnerName = targetOrder.partnerName,
+                    subaccountCode = rule?.subaccountCode.orEmpty(),
+                    partnerSplitNaira = partnerNetSum,
+                    partnerSplits = resolvedSplits,
+                    referenceOverride = batchRef,
+                    callbackUrl = profile.paystackCallbackUrl
+                )
+            }
+
+            val qrLinkRes = paystackGateway.createCashlessPaystackPayment(
+                supabaseUrl = sbCfg.url,
+                supabaseAnonKey = sbCfg.anonKey,
+                overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                orderId = targetOrder.orderId,
+                customerId = targetOrder.customerId,
+                customerName = targetOrder.customerName,
+                customerPhone = targetOrder.customerPhone,
+                customerEmail = targetOrder.customerEmail,
+                paymentMode = CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK,
+                amountNaira = targetOrder.totalAmount,
+                deliveryZone = "${effectiveChannel.name}: ${targetOrder.deliveryAddress}",
+                partnerId = targetOrder.partnerId,
+                partnerName = targetOrder.partnerName,
+                subaccountCode = rule?.subaccountCode.orEmpty(),
+                partnerSplitNaira = partnerNetSum,
+                partnerSplits = resolvedSplits,
+                referenceOverride = qrBatchRef,
+                callbackUrl = profile.paystackCallbackUrl
+            )
+
+            val resolvedAcctNum = accountRes.accountNumber.ifBlank { qrLinkRes.accountNumber }.ifBlank { prevMeta.virtualAccountNumber }
+            val resolvedBankName = accountRes.bankName.ifBlank { qrLinkRes.bankName }.ifBlank { "Paystack-Titan" }
+            val resolvedAcctName = accountRes.accountName.ifBlank { qrLinkRes.accountName }.ifBlank { "${profile.storeName} (${targetOrder.orderId} B$nextBatchNumber)" }
+            val resolvedRef = accountRes.reference.ifBlank { qrLinkRes.reference }.ifBlank { batchRef }
+            val resolvedExpiresMs = accountRes.expiresAtMs.takeIf { it > 0L }
+                ?: qrLinkRes.expiresAtMs.takeIf { it > 0L }
+                ?: (nowMs + ONE_TIME_VIRTUAL_ACCOUNT_MS)
+            val resolvedAuthUrl = qrLinkRes.authorizationUrl.ifBlank { accountRes.authorizationUrl }.ifBlank { prevMeta.doorstepPaymentUrl }
+            val channelTag = if (effectiveChannel == ArrivalPaymentChannel.PICKUP_STATION) "PICKUP_STATION" else "DOORSTEP_DELIVERY"
+            val resolvedQrPayload = qrLinkRes.doorstepQrPayload.ifBlank {
+                resolvedAuthUrl.ifBlank {
+                    "PAYSTACK_$channelTag:${targetOrder.orderId}:BATCH$nextBatchNumber:$resolvedBankName:$resolvedAcctNum:${targetOrder.totalAmount.toInt()}:$resolvedRef"
+                }
+            }
+
+            val combinedResult = com.example.data.remote.PaystackOneTimeAccountResult(
+                success = accountRes.success || qrLinkRes.success,
+                accountNumber = resolvedAcctNum,
+                bankName = resolvedBankName,
+                accountName = resolvedAcctName,
+                reference = resolvedRef,
+                expiresAt = accountRes.expiresAt.ifBlank { qrLinkRes.expiresAt },
+                expiresAtMs = resolvedExpiresMs,
+                authorizationUrl = resolvedAuthUrl,
+                doorstepQrPayload = resolvedQrPayload,
+                message = buildString {
+                    append("${effectiveChannel.label} Batch #$nextBatchNumber activated for ${targetOrder.orderId} (${targetOrder.customerName}). ")
+                    if (resolvedAcctNum.isNotBlank()) {
+                        append("Paystack 1-Time Acct: $resolvedBankName $resolvedAcctNum. ")
+                    }
+                    append("QR/SMS Link & 1-Click Saved Card are now active.")
+                }
+            )
+
+            setOrderEscrowMeta(
+                targetOrder.orderId,
+                prevMeta.copy(
+                    cashlessPaymentMode = safeMode,
+                    virtualAccountNumber = resolvedAcctNum,
+                    virtualBankName = resolvedBankName,
+                    virtualAccountName = resolvedAcctName,
+                    virtualAccountExpiresAtMs = resolvedExpiresMs,
+                    doorstepQrPayload = resolvedQrPayload,
+                    doorstepPaymentUrl = resolvedAuthUrl,
+                    partnerSplits = resolvedSplits,
+                    chosenPaymentGroup = CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name,
+                    chosenDeliveryChannel = effectiveChannel.name,
+                    arrivalPaymentActivated = true,
+                    arrivalSavedCardUnlocked = true,
+                    arrivalActivationBatchCount = nextBatchNumber,
+                    arrivalActivatedByRole = actorRole,
+                    arrivalActivatedAtMs = nowMs
+                )
+            )
+
+            val map = _podGeneratedAccounts.value.toMutableMap().apply { put(targetOrder.orderId, combinedResult) }
+            _podGeneratedAccounts.value = map
+            persistPodGeneratedAccounts(map)
+
+            if (effectiveChannel == ArrivalPaymentChannel.PICKUP_STATION) {
+                val updatedBatches = _orderPickupBatches.value.map { b ->
+                    if (b.parentOrderId == targetOrder.orderId) {
+                        b.copy(
+                            batchNumber = maxOf(b.batchNumber, nextBatchNumber),
+                            paystackOneTimeAccountNumber = resolvedAcctNum.ifBlank { b.paystackOneTimeAccountNumber },
+                            paystackOneTimeBankName = resolvedBankName,
+                            paystackOneTimeAccountName = resolvedAcctName,
+                            paystackOneTimeReference = resolvedRef,
+                            paystackAccountExpiresAt = combinedResult.expiresAt.ifBlank { b.paystackAccountExpiresAt }
+                        )
+                    } else b
+                }
+                if (updatedBatches != _orderPickupBatches.value) {
+                    _orderPickupBatches.value = updatedBatches
+                    DeliveryZoneHelper.saveOrderPickupBatches(getApplication(), updatedBatches)
+                }
+            }
+
+            val acctSuffix = if (resolvedAcctNum.isNotBlank()) "$resolvedBankName $resolvedAcctNum" else "QR/SMS Batch #$nextBatchNumber"
+            val updatedOrderRecord = targetOrder.copy(
+                paymentReference = resolvedRef,
+                paymentAccount = "${effectiveChannel.label} Batch #$nextBatchNumber • $acctSuffix",
+                verificationNote = "${effectiveChannel.label} payment activated by $actorRole (Batch #$nextBatchNumber • Saved Card 1-Click Unlocked • Ref $resolvedRef)",
+                cashlessPaymentMode = safeMode,
+                virtualAccountNumber = resolvedAcctNum,
+                virtualBankName = resolvedBankName,
+                virtualAccountName = resolvedAcctName,
+                virtualAccountExpiresAtMs = resolvedExpiresMs,
+                doorstepQrPayload = resolvedQrPayload,
+                doorstepPaymentUrl = resolvedAuthUrl,
+                chosenPaymentGroup = CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name,
+                chosenDeliveryChannel = effectiveChannel.name,
+                arrivalPaymentActivated = true,
+                arrivalSavedCardUnlocked = true,
+                arrivalActivationBatchCount = nextBatchNumber,
+                arrivalActivatedByRole = actorRole,
+                arrivalActivatedAtMs = nowMs
+            )
+            repository.updateOrderDetailsInDbAndCloud(updatedOrderRecord)
+            if (_activeReceipt.value?.orderId == targetOrder.orderId) {
+                _activeReceipt.value = enrichOrderWithCreditState(updatedOrderRecord)
+            }
+
+            val fmtAmt = "₦${String.format(Locale.US, "%,.0f", targetOrder.totalAmount)}"
+            ShopNotificationHelper.notifyPodOrderConfirmedInbox(
+                context = getApplication(),
+                orderId = targetOrder.orderId,
+                amountText = fmtAmt,
+                isPickupStation = effectiveChannel == ArrivalPaymentChannel.PICKUP_STATION,
+                paystackOneTimeAccount = resolvedAcctNum,
+                paystackBankName = resolvedBankName
+            )
+            dispatchSupabasePushNotification(
+                title = "${effectiveChannel.label} Payment Activated (Batch #$nextBatchNumber)",
+                body = "Order ${targetOrder.orderId} ready for cashless payment ($fmtAmt). " +
+                    (if (resolvedAcctNum.isNotBlank()) "$resolvedBankName Acct: $resolvedAcctNum • " else "") +
+                    "QR/SMS Link & 1-Click Saved Card unlocked!",
+                category = "PAYMENT",
+                referenceId = targetOrder.orderId,
+                dedupKey = "arrival_act_${targetOrder.orderId}_b$nextBatchNumber",
+                targetCustomerId = targetOrder.customerId,
+                targetPhone = targetOrder.customerPhone,
+                targetEmail = targetOrder.customerEmail,
+                audience = "CUSTOMER"
+            )
+            recordEscrowAuditLog(
+                orderId = targetOrder.orderId,
+                actorRole = actorRole,
+                actorId = targetOrder.customerId,
+                action = "ARRIVAL_PAYMENT_BATCH_ACTIVATED",
+                summary = "${effectiveChannel.label} Batch #$nextBatchNumber activated ($acctSuffix, QR/SMS generated, 1-Click Saved Card unlocked)."
+            )
+            onResult(true, enrichOrderWithCreditState(updatedOrderRecord), combinedResult, combinedResult.message)
+        }
+    }
+
+    fun revokeArrivalPaymentActivation(
+        orderId: String,
+        reason: String = "Locked by Admin Control Room",
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val ord = allOrders.value.find { it.orderId == orderId }
+        if (ord == null) {
+            onResult(false, "Order $orderId not found.")
+            return
+        }
+        val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+        setOrderEscrowMeta(
+            orderId,
+            prevMeta.copy(
+                arrivalPaymentActivated = false,
+                arrivalSavedCardUnlocked = false
+            )
+        )
+        viewModelScope.launch {
+            val updated = ord.copy(
+                arrivalPaymentActivated = false,
+                arrivalSavedCardUnlocked = false,
+                verificationNote = "${ord.verificationNote} | $reason".take(300)
+            )
+            repository.updateOrderDetailsInDbAndCloud(updated)
+            recordEscrowAuditLog(
+                orderId = orderId,
+                actorRole = "ADMIN",
+                actorId = "control_room",
+                action = "ARRIVAL_PAYMENT_LOCKED",
+                summary = "Locked Saved Card & arrival activation for $orderId ($reason)."
+            )
+            onResult(true, "Locked 1-Click Saved Card & arrival activation for Order $orderId.")
         }
     }
 
@@ -17198,6 +17766,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onResult(false, "Order $orderId not found.")
                 return@launch
             }
+            if (!ord.isCreditAlertConfirmed && ord.cashlessState == CashlessEscrowState.UNPAID) {
+                recordEscrowAuditLog(
+                    orderId = orderId,
+                    actorRole = "RIDER",
+                    actorId = riderId,
+                    action = "DELIVERY_OTP_BLOCKED_UNPAID",
+                    summary = "Blocked Delivery OTP verification: Order $orderId payment step was skipped (UNPAID)."
+                )
+                onResult(
+                    false,
+                    "Skipped Step: Order ${ord.orderId} payment has not been completed yet. Complete payment settlement (or Arrival Order ID activation & Paystack payment) before verifying Delivery OTP."
+                )
+                return@launch
+            }
             val cleanOtp = otpInput.filter { it.isDigit() }.take(4)
             if (cleanOtp.length != 4) {
                 onResult(false, "Enter the 4-digit Customer Delivery OTP.")
@@ -17327,6 +17909,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+            if (!ord.isCreditAlertConfirmed && ord.cashlessState == CashlessEscrowState.UNPAID) {
+                onResult(
+                    false,
+                    "Skipped Step: Order ${ord.orderId} payment has not been confirmed yet. Complete payment before releasing escrow."
+                )
+                return@launch
+            }
+            val isDeliveredForInspection = ord.status == OrderStatus.DELIVERED ||
+                prevMeta.escrowStatus == EscrowStatus.DELIVERY_CONFIRMED ||
+                ord.escrowStatus == EscrowStatus.DELIVERY_CONFIRMED ||
+                prevMeta.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION ||
+                ord.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+            if (!isDeliveredForInspection) {
+                onResult(
+                    false,
+                    "Skipped Step: Complete rider Delivery OTP handover for Order ${ord.orderId} before releasing escrow."
+                )
+                return@launch
+            }
             if (prevMeta.disputeFlag || ord.disputeFlag) {
                 onResult(false, "Cannot release escrow while an active dispute hold exists.")
                 return@launch

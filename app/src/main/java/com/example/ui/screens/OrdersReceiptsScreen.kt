@@ -143,6 +143,7 @@ fun OrdersReceiptsScreen(
     val returnRequests by viewModel.returnRequests.collectAsState()
     val isWideDualAxisMode by viewModel.isWideDualAxisMode.collectAsState()
     val catalogProducts by viewModel.allProducts.collectAsState()
+    val savedPaymentCards by viewModel.savedPaymentCards.collectAsState()
     var showPreOrderDialog by remember { mutableStateOf(false) }
     var cancellingOrder by remember { mutableStateOf<Order?>(null) }
     var returningOrder by remember { mutableStateOf<Order?>(null) }
@@ -637,6 +638,12 @@ fun OrdersReceiptsScreen(
                             onOpenPaystackUrl = { url, ref ->
                                 activeDoorstepPortalSession = Triple(order.orderId, url, ref)
                             },
+                            savedPaymentCards = savedPaymentCards,
+                            onPayWithSavedCard = { card ->
+                                viewModel.resumeSavedCardPaymentForSubmittedOrder(order.orderId, card) { _, _, msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
                             storeProfile = storeProfile,
                             catalogProducts = catalogProducts,
                             onSubstituteOrder = { prod, note ->
@@ -741,6 +748,8 @@ private fun OrderReceiptCard(
     onGenerateDoorstepChannel: (CashlessPaymentMode) -> Unit = {},
     onCheckPaymentStatus: () -> Unit = {},
     onOpenPaystackUrl: (String, String) -> Unit = { _, _ -> },
+    savedPaymentCards: List<com.example.data.model.SavedPaymentCard> = emptyList(),
+    onPayWithSavedCard: (com.example.data.model.SavedPaymentCard) -> Unit = {},
     storeProfile: com.example.data.model.StoreProfileConfig = com.example.data.model.StoreProfileConfig(),
     catalogProducts: List<Product> = emptyList(),
     onSubstituteOrder: (Product, String) -> Unit = { _, _ -> },
@@ -887,12 +896,24 @@ private fun OrderReceiptCard(
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Bold
                     )
+                    val arrivalEstimate = remember(order) {
+                        com.example.data.model.OrderArrivalEstimator.resolveArrivalEstimate(order)
+                    }
+                    Text(
+                        text = "Order Arrival Date (${arrivalEstimate.sourcingLabel}): ${arrivalEstimate.arrivalWindowSummary}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = CyberCyan,
+                        modifier = Modifier.testTag("orders_receipt_arrival_date_${order.orderId}")
+                    )
                     Text(
                         text = "Delivery: ${parsedSlip.cleanDeliveryAddress}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (parsedSlip.deliveryConditionAndFee.isNotBlank()) {
+                    if (parsedSlip.deliveryConditionAndFee.isNotBlank() &&
+                        !parsedSlip.deliveryConditionAndFee.contains("(₦0)")
+                    ) {
                         Text(
                             text = "Shipping: ${parsedSlip.deliveryConditionAndFee}",
                             style = MaterialTheme.typography.bodySmall,
@@ -957,7 +978,7 @@ private fun OrderReceiptCard(
                     }
                 }
             } else {
-                val cleanSummary = order.itemsSummary.replace(Regex("""\s*\[Sold:[^\]]+\]"""), "").trim()
+                val cleanSummary = order.itemsSummary.replace(Regex("""\s*\[(?:Sold|Sourcing):[^\]]+\]""", RegexOption.IGNORE_CASE), "").trim()
                 Text(
                     text = cleanSummary,
                     style = MaterialTheme.typography.bodyMedium,
@@ -988,7 +1009,9 @@ private fun OrderReceiptCard(
                     onGenerateDoorstepChannel = onGenerateDoorstepChannel,
                     onCheckPaymentStatus = onCheckPaymentStatus,
                     onOpenPaystackUrl = onOpenPaystackUrl,
-                    storeProfile = storeProfile
+                    storeProfile = storeProfile,
+                    savedPaymentCards = savedPaymentCards,
+                    onPayWithSavedCard = onPayWithSavedCard
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))

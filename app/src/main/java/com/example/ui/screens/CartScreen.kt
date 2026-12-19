@@ -110,10 +110,11 @@ fun CartScreen(
                 it.status != com.example.data.model.OrderStatus.CANCELLED
         }
     }
-    val deliveryFee = when {
-        cartItems.isEmpty() -> 0.0
-        flatShippingConfig.isActive -> flatShippingConfig.amount
-        else -> 1500.0
+    val hasActivePositiveFlatShipping = flatShippingConfig.isActive && flatShippingConfig.amount > 0.0
+    val deliveryFee = if (cartItems.isNotEmpty() && hasActivePositiveFlatShipping) {
+        flatShippingConfig.amount
+    } else {
+        0.0
     }
     val total = subtotal + deliveryFee
 
@@ -486,18 +487,20 @@ fun CartScreen(
                                     Text("Subtotal (${cartItems.sumOf { it.quantity }} items)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                                     Text(nairaFormat.format(subtotal), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(
-                                        text = if (flatShippingConfig.isActive) "Flat Shipping Fee (Active)" else "Estimated Shipping",
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 13.sp
-                                    )
-                                    Text(
-                                        text = if (deliveryFee == 0.0) "FREE" else nairaFormat.format(deliveryFee),
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp,
-                                        color = if (deliveryFee == 0.0) SuccessGreen else MaterialTheme.colorScheme.onSurface
-                                    )
+                                if (hasActivePositiveFlatShipping) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(
+                                            text = "Flat Shipping Fee (Active)",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 13.sp
+                                        )
+                                        Text(
+                                            text = nairaFormat.format(deliveryFee),
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
                                 }
                                 HorizontalDivider()
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

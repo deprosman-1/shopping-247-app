@@ -60,6 +60,7 @@ object PdfInvoiceExporter {
         val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(order.createdAt))
         val storeTitle = storeProfile.storeName.ifBlank { "Shoppapp" }.uppercase()
         val parsed = OrderSlipFormatter.parseOrderSlipDetails(order)
+        val arrivalEstimate = com.example.data.model.OrderArrivalEstimator.resolveArrivalEstimate(order)
         val itemLines = parsed.items.mapIndexed { idx, item ->
             val priceSuffix = when {
                 item.unitPriceText.isNotBlank() && item.lineTotalText.isNotBlank() ->
@@ -74,6 +75,7 @@ object PdfInvoiceExporter {
             add("Target Recipient: $storeTitle OFFICIAL RECIPIENT")
             add("Order Reference: ${order.orderId}")
             add("Date: $dateStr")
+            add("Order Arrival Date (${arrivalEstimate.sourcingLabel}): ${arrivalEstimate.arrivalWindowSummary}")
             add("Status: ${order.status.label}")
             add("Customer: ${order.customerName} (${order.customerPhone})")
             add("Delivery Destination: ${parsed.cleanDeliveryAddress}")
@@ -248,10 +250,12 @@ object PdfInvoiceExporter {
             }
         }
 
+        val arrivalEstimate = com.example.data.model.OrderArrivalEstimator.resolveArrivalEstimate(order)
         canvas.drawText("ORDER & STATUS", 36f, y, sectionPaint)
         y += 18f
         drawRow("Order Reference:", order.orderId)
         drawRow("Date & Time:", dateStr)
+        drawRow("Arrival (${arrivalEstimate.sourcingLabel}):", arrivalEstimate.arrivalWindowSummary)
         drawRow("Status:", order.status.label)
         if (order.verificationNote.isNotBlank()) {
             drawRow("Verification Note:", order.verificationNote)
@@ -289,7 +293,7 @@ object PdfInvoiceExporter {
         canvas.drawText("PURCHASED ITEMS & INDIVIDUAL PRICES", 36f, y, sectionPaint)
         y += 20f
         if (parsed.items.isEmpty()) {
-            val cleanSummary = order.itemsSummary.replace(Regex("""\s*\[Sold:[^\]]+\]"""), "").trim()
+            val cleanSummary = order.itemsSummary.replace(Regex("""\s*\[(?:Sold|Sourcing):[^\]]+\]""", RegexOption.IGNORE_CASE), "").trim()
             for (rawLine in cleanSummary.split(";", "\n")) {
                 val trimmed = rawLine.trim()
                 if (trimmed.isNotBlank() && y < 740f) {

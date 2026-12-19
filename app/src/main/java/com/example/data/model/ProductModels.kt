@@ -121,6 +121,33 @@ private fun variantTokenMatches(candidate: String, selected: String, isSizeField
     return false
 }
 
+enum class ProductSourcingOrigin(
+    val label: String,
+    val arrivalWindowLabel: String,
+    val shortBadge: String
+) {
+    LOCAL_SOURCED(
+        label = "Locally Sourced",
+        arrivalWindowLabel = "Within 14 working days",
+        shortBadge = "Local (≤ 14 working days)"
+    ),
+    OVERSEAS_SOURCED(
+        label = "Overseas Sourced",
+        arrivalWindowLabel = "Within 1 month",
+        shortBadge = "Overseas (≤ 1 month)"
+    );
+
+    companion object {
+        fun fromRaw(raw: String?): ProductSourcingOrigin {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull {
+                it.name.equals(clean, ignoreCase = true) ||
+                    it.label.equals(clean, ignoreCase = true)
+            } ?: LOCAL_SOURCED
+        }
+    }
+}
+
 @Immutable
 data class Product(
     val id: String = UUID.randomUUID().toString(),
@@ -154,7 +181,8 @@ data class Product(
     val partnerProductId: String = sku,
     val isBargainActive: Boolean = false,
     val isPromoActive: Boolean = false,
-    val isLoyaltyActive: Boolean = false
+    val isLoyaltyActive: Boolean = false,
+    val sourcingOrigin: ProductSourcingOrigin = ProductSourcingOrigin.LOCAL_SOURCED
 ) {
     val allImageUrls: List<String>
         get() = buildList {
@@ -486,7 +514,15 @@ data class Order(
     val disputeCategory: String = "",
     val disputeReason: String = "",
     val disputePhotoUri: String = "",
-    val partnerSplits: List<PartnerOrderSplit> = emptyList()
+    val partnerSplits: List<PartnerOrderSplit> = emptyList(),
+    val chosenPaymentGroup: String = "",
+    val chosenDeliveryChannel: String = "",
+    val arrivalPaymentActivated: Boolean = false,
+    val arrivalSavedCardUnlocked: Boolean = false,
+    val arrivalActivationBatchCount: Int = 0,
+    val arrivalActivatedByRole: String = "",
+    val arrivalActivatedAtMs: Long = 0L,
+    val sourcingOrigin: ProductSourcingOrigin = ProductSourcingOrigin.LOCAL_SOURCED
 )
 
 @Immutable

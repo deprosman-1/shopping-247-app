@@ -57,6 +57,9 @@ interface DeprosDao {
     @Query("UPDATE orders SET status = :status, verificationNote = :note WHERE orderId = :orderId")
     suspend fun updateOrderStatus(orderId: String, status: String, note: String)
 
+    @Query("UPDATE orders SET totalAmount = :totalAmount, verificationNote = :note WHERE orderId = :orderId")
+    suspend fun updateOrderTotalAndNote(orderId: String, totalAmount: Double, note: String)
+
     @Query("UPDATE orders SET receiptImageUrl = :receiptUrl, senderName = :sender, paymentReference = :ref, status = :status, verificationNote = :note WHERE orderId = :orderId")
     suspend fun updateOrderReceiptDetails(orderId: String, receiptUrl: String, sender: String, ref: String, status: String, note: String)
 

@@ -122,6 +122,7 @@ fun CustomerOrderTrackingPage(
     val currentCustomer by viewModel.currentCustomer.collectAsState()
     val catalogProducts by viewModel.allProducts.collectAsState()
     val podGeneratedAccounts by viewModel.podGeneratedAccounts.collectAsState()
+    val savedPaymentCards by viewModel.savedPaymentCards.collectAsState()
     val scopedPickupBatches = remember(orderPickupBatches, scopedOrders, currentCustomer?.id) {
         val scopedIds = scopedOrders.map { it.orderId }.toSet()
         if (scopedIds.isNotEmpty()) {
@@ -227,6 +228,15 @@ fun CustomerOrderTrackingPage(
                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
         },
+        savedPaymentCards = savedPaymentCards,
+        onPayWithSavedCard = { orderId, card ->
+            viewModel.resumeSavedCardPaymentForSubmittedOrder(orderId, card) { _, _, msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        },
+        isPaymentOnArrivalLookup = { orderId ->
+            scopedOrders.find { it.orderId == orderId }?.let { viewModel.isOrderPaymentOnArrival(it) } ?: true
+        },
         modifier = modifier
     )
 
@@ -276,7 +286,10 @@ fun CustomerOrderTrackingContent(
         items.firstOrNull()?.let { onSubstituteOrder(oid, it.product, note) }
     },
     onEditOrderDetails: (orderId: String, address: String, note: String) -> Unit = { _, _, _ -> },
-    onCancelOrder: (orderId: String, reason: String) -> Unit = { _, _ -> }
+    onCancelOrder: (orderId: String, reason: String) -> Unit = { _, _ -> },
+    savedPaymentCards: List<com.example.data.model.SavedPaymentCard> = emptyList(),
+    onPayWithSavedCard: (orderId: String, card: com.example.data.model.SavedPaymentCard) -> Unit = { _, _ -> },
+    isPaymentOnArrivalLookup: (String) -> Boolean = { true }
 ) {
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
@@ -553,7 +566,8 @@ fun CustomerOrderTrackingContent(
         if (pickupBatches.isNotEmpty()) {
             CustomerActivePickupBatchesSection(
                 batches = pickupBatches,
-                lateFeeNaira = pickupLateFeeNaira
+                lateFeeNaira = pickupLateFeeNaira,
+                isPaymentOnArrivalLookup = isPaymentOnArrivalLookup
             )
         }
 
@@ -644,7 +658,9 @@ fun CustomerOrderTrackingContent(
                     onSubstituteOrder = { prod, note -> onSubstituteOrder(order.orderId, prod, note) },
                     onSubstituteOrderItems = { items, note -> onSubstituteOrderItems(order.orderId, items, note) },
                     onEditOrderDetails = { addr, note -> onEditOrderDetails(order.orderId, addr, note) },
-                    onCancelOrder = { reason -> onCancelOrder(order.orderId, reason) }
+                    onCancelOrder = { reason -> onCancelOrder(order.orderId, reason) },
+                    savedPaymentCards = savedPaymentCards,
+                    onPayWithSavedCard = { card -> onPayWithSavedCard(order.orderId, card) }
                 )
             }
         }
@@ -704,7 +720,9 @@ private fun TrackedOrderDetailCard(
         items.firstOrNull()?.let { onSubstituteOrder(it.product, note) }
     },
     onEditOrderDetails: (String, String) -> Unit = { _, _ -> },
-    onCancelOrder: (String) -> Unit = {}
+    onCancelOrder: (String) -> Unit = {},
+    savedPaymentCards: List<com.example.data.model.SavedPaymentCard> = emptyList(),
+    onPayWithSavedCard: (com.example.data.model.SavedPaymentCard) -> Unit = {}
 ) {
     val context = LocalContext.current
     val statusColor = when (order.status) {
@@ -1028,7 +1046,9 @@ private fun TrackedOrderDetailCard(
                     order = order,
                     onGenerateDoorstepChannel = onGenerateDoorstepChannel,
                     onCheckPaymentStatus = onCheckPaymentStatus,
-                    onOpenPaystackUrl = onOpenPaystackUrl
+                    onOpenPaystackUrl = onOpenPaystackUrl,
+                    savedPaymentCards = savedPaymentCards,
+                    onPayWithSavedCard = onPayWithSavedCard
                 )
             }
 

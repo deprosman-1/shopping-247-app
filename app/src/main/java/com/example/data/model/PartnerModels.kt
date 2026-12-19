@@ -164,7 +164,8 @@ data class PartnerProductSubmission(
     val isBargainActive: Boolean = false,
     val isPromoActive: Boolean = false,
     val isLoyaltyActive: Boolean = false,
-    val expiryMonthsRemaining: Int = 12
+    val expiryMonthsRemaining: Int = 12,
+    val sourcingOrigin: ProductSourcingOrigin = ProductSourcingOrigin.LOCAL_SOURCED
 )
 
 data class PartnerFolderTransaction(

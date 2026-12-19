@@ -150,7 +150,9 @@ data class OrderPickupBatch(
     val arrivedStationAtMillis: Long = 0L,
     val lastReminderWorkingDaysElapsed: Int = -1,
     val lateFeeAppliedNaira: Double = 0.0,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val holdingFeeCaptured: Boolean = false,
+    val holdingFeeCapturedAtMillis: Long = 0L
 ) {
     val totalDueWithLateFeeNaira: Double
         get() = (amountNaira + lateFeeAppliedNaira).coerceAtLeast(0.0)
@@ -181,6 +183,8 @@ data class OrderPickupBatch(
                         put("lastReminderWorkingDaysElapsed", b.lastReminderWorkingDaysElapsed)
                         put("lateFeeAppliedNaira", b.lateFeeAppliedNaira)
                         put("createdAt", b.createdAt)
+                        put("holdingFeeCaptured", b.holdingFeeCaptured)
+                        put("holdingFeeCapturedAtMillis", b.holdingFeeCapturedAtMillis)
                     }
                 )
             }
@@ -217,7 +221,9 @@ data class OrderPickupBatch(
                         arrivedStationAtMillis = o.optLong("arrivedStationAtMillis", 0L),
                         lastReminderWorkingDaysElapsed = o.optInt("lastReminderWorkingDaysElapsed", -1),
                         lateFeeAppliedNaira = o.optDouble("lateFeeAppliedNaira", 0.0),
-                        createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        holdingFeeCaptured = o.optBoolean("holdingFeeCaptured", false),
+                        holdingFeeCapturedAtMillis = o.optLong("holdingFeeCapturedAtMillis", 0L)
                     )
                 }
             } catch (_: Exception) {
@@ -234,7 +240,9 @@ data class PickupDeadlineStatus(
     val graceDaysRemaining: Int,
     val shouldAutoCancel: Boolean,
     val applicableLateFeeNaira: Double,
-    val summaryText: String
+    val summaryText: String,
+    val isPaymentOnArrival: Boolean = true,
+    val shouldCaptureHoldingFee: Boolean = false
 )
 
 object PickupStationPolicy {
@@ -244,12 +252,13 @@ object PickupStationPolicy {
     const val DEFAULT_LATE_PICKUP_FEE_NAIRA = 1500.0
     const val RETURN_ELIGIBLE_HOURS = 24
     const val RETURN_RESOLUTION_WORKING_DAYS = 30
+    const val LOCAL_ARRIVAL_WORKING_DAYS = 14
 
     val CONDITIONS_RULES: List<String> = listOf(
         "Present a Valid & verifiable Shoppapp Order Package ID at the pickup station before payment and collection.",
         "Payment at Shoppapp pickup stations is exclusively via a Paystack one-time dedicated account generated uniquely for each packaged Order ID. Multi-batch arrivals generate separate Order IDs & separate one-time accounts.",
         "Pay before inspection: Customer pays via Paystack-enabled merchant / bank transfer first; once confirmed by the Shoppapp in-house pickup agent, the parcel is handed over for physical inspection & testing.",
-        "Pickup window is 5 working days with daily countdown alerts. After 5 working days, a 3-day extended window applies with an Admin-configured holding fee. After those additional 3 days without pickup, the order is automatically Cancelled ('Order Cancelled, reorder products')."
+        "Pickup window is 5 working days with daily countdown alerts. For Payment on Arrival customers, after 5 working days an extra 3-day window triggers with automatic capture of the Admin-configured holding fee before cancellation. For Instant Payment Online customers, unpicked orders are automatically cancelled right after 5 working days ('Order Cancelled, reorder products')."
     )
 
     val RETURN_POLICY_RULES: List<String> = listOf(
@@ -288,10 +297,37 @@ object PickupStationPolicy {
         return workingDays
     }
 
+    fun addWorkingDays(startMillis: Long, workingDays: Int): Long {
+        val baseMillis = if (startMillis > 0L) startMillis else System.currentTimeMillis()
+        val tz = TimeZone.getTimeZone("Africa/Lagos")
+        val cal = Calendar.getInstance(tz).apply {
+            timeInMillis = baseMillis
+        }
+        var remaining = workingDays.coerceAtLeast(0)
+        while (remaining > 0) {
+            cal.add(Calendar.DAY_OF_MONTH, 1)
+            val dow = cal.get(Calendar.DAY_OF_WEEK)
+            if (dow != Calendar.SATURDAY && dow != Calendar.SUNDAY) {
+                remaining--
+            }
+        }
+        return cal.timeInMillis
+    }
+
+    fun addOneMonth(startMillis: Long): Long {
+        val baseMillis = if (startMillis > 0L) startMillis else System.currentTimeMillis()
+        val tz = TimeZone.getTimeZone("Africa/Lagos")
+        return Calendar.getInstance(tz).apply {
+            timeInMillis = baseMillis
+            add(Calendar.MONTH, 1)
+        }.timeInMillis
+    }
+
     fun evaluateDeadline(
         batch: OrderPickupBatch,
         nowMillis: Long,
-        adminLateFeeNaira: Double
+        adminLateFeeNaira: Double,
+        isPaymentOnArrival: Boolean = true
     ): PickupDeadlineStatus {
         if (batch.milestoneStage == PickupMilestoneStage.PAID_AND_COLLECTED) {
             return PickupDeadlineStatus(
@@ -301,7 +337,9 @@ object PickupStationPolicy {
                 graceDaysRemaining = 0,
                 shouldAutoCancel = false,
                 applicableLateFeeNaira = batch.lateFeeAppliedNaira,
-                summaryText = "Paid & Collected"
+                summaryText = "Paid & Collected",
+                isPaymentOnArrival = isPaymentOnArrival,
+                shouldCaptureHoldingFee = false
             )
         }
         if (batch.milestoneStage == PickupMilestoneStage.CANCELLED_UNCOLLECTED) {
@@ -312,7 +350,9 @@ object PickupStationPolicy {
                 graceDaysRemaining = 0,
                 shouldAutoCancel = true,
                 applicableLateFeeNaira = batch.lateFeeAppliedNaira,
-                summaryText = "Order Cancelled, reorder products"
+                summaryText = "Order Cancelled, reorder products",
+                isPaymentOnArrival = isPaymentOnArrival,
+                shouldCaptureHoldingFee = false
             )
         }
         if (batch.arrivedStationAtMillis <= 0L ||
@@ -323,15 +363,40 @@ object PickupStationPolicy {
                 workingDaysElapsed = 0,
                 freeWorkingDaysRemaining = FREE_PICKUP_WORKING_DAYS,
                 inAdditionalGracePeriod = false,
-                graceDaysRemaining = ADDITIONAL_GRACE_WORKING_DAYS,
+                graceDaysRemaining = if (isPaymentOnArrival) ADDITIONAL_GRACE_WORKING_DAYS else 0,
                 shouldAutoCancel = false,
                 applicableLateFeeNaira = 0.0,
-                summaryText = batch.milestoneStage.label
+                summaryText = batch.milestoneStage.label,
+                isPaymentOnArrival = isPaymentOnArrival,
+                shouldCaptureHoldingFee = false
             )
         }
 
         val elapsed = countWorkingDaysElapsed(batch.arrivedStationAtMillis, nowMillis)
         val freeRemaining = (FREE_PICKUP_WORKING_DAYS - elapsed).coerceAtLeast(0)
+
+        if (!isPaymentOnArrival) {
+            // Instant payment online orders do NOT get the 3-day holding fee grace window;
+            // they are automatically cancelled right after 5 working days if unpicked.
+            val expiredOnline = elapsed >= FREE_PICKUP_WORKING_DAYS && !batch.isPaystackConfirmedByAgent
+            val onlineSummary = if (expiredOnline) {
+                "5 working days pickup window elapsed • Order Cancelled, reorder products"
+            } else {
+                "$freeRemaining of $FREE_PICKUP_WORKING_DAYS working day(s) remaining (Instant Online Payment)"
+            }
+            return PickupDeadlineStatus(
+                workingDaysElapsed = elapsed,
+                freeWorkingDaysRemaining = freeRemaining,
+                inAdditionalGracePeriod = false,
+                graceDaysRemaining = 0,
+                shouldAutoCancel = expiredOnline,
+                applicableLateFeeNaira = 0.0,
+                summaryText = onlineSummary,
+                isPaymentOnArrival = false,
+                shouldCaptureHoldingFee = false
+            )
+        }
+
         val inGrace = elapsed in FREE_PICKUP_WORKING_DAYS until TOTAL_PICKUP_WORKING_DAYS
         val graceRemaining = if (inGrace) (TOTAL_PICKUP_WORKING_DAYS - elapsed).coerceAtLeast(1) else 0
         val expired = elapsed >= TOTAL_PICKUP_WORKING_DAYS && !batch.isPaystackConfirmedByAgent
@@ -340,9 +405,10 @@ object PickupStationPolicy {
         } else {
             batch.lateFeeAppliedNaira
         }
+        val shouldCapture = inGrace && !batch.isPaystackConfirmedByAgent && !batch.holdingFeeCaptured && fee > 0.0
         val summary = when {
-            expired -> "Pickup deadline elapsed • Order Cancelled, reorder products"
-            inGrace -> "Grace Period: $graceRemaining of $ADDITIONAL_GRACE_WORKING_DAYS extended day(s) remaining (Holding Fee Applied)"
+            expired -> "Pickup deadline elapsed (5+3 working days) • Order Cancelled, reorder products"
+            inGrace -> "Extra 3-Day Window: $graceRemaining of $ADDITIONAL_GRACE_WORKING_DAYS day(s) left (Holding Fee Captured)"
             else -> "$freeRemaining of $FREE_PICKUP_WORKING_DAYS free working day(s) remaining for pickup"
         }
         return PickupDeadlineStatus(
@@ -352,7 +418,73 @@ object PickupStationPolicy {
             graceDaysRemaining = graceRemaining,
             shouldAutoCancel = expired,
             applicableLateFeeNaira = fee,
-            summaryText = summary
+            summaryText = summary,
+            isPaymentOnArrival = true,
+            shouldCaptureHoldingFee = shouldCapture
         )
+    }
+}
+
+data class OrderArrivalEstimate(
+    val sourcingOrigin: ProductSourcingOrigin,
+    val sourcingLabel: String,
+    val arrivalWindowSummary: String,
+    val estimatedLatestDateMillis: Long,
+    val formattedDeadlineDate: String
+)
+
+object OrderArrivalEstimator {
+    fun resolveArrivalEstimate(
+        order: Order,
+        catalogProducts: List<Product> = emptyList()
+    ): OrderArrivalEstimate {
+        val explicitOverseas = order.sourcingOrigin == ProductSourcingOrigin.OVERSEAS_SOURCED ||
+            order.itemsSummary.contains("[Sourcing:OVERSEAS_SOURCED]", ignoreCase = true) ||
+            order.verificationNote.contains("Overseas Sourced", ignoreCase = true)
+        val explicitMixed = order.itemsSummary.contains("[Sourcing:MIXED", ignoreCase = true)
+
+        val resolvedOrigin = when {
+            explicitOverseas -> ProductSourcingOrigin.OVERSEAS_SOURCED
+            catalogProducts.isNotEmpty() -> {
+                val matchedOverseas = catalogProducts.any { p ->
+                    p.sourcingOrigin == ProductSourcingOrigin.OVERSEAS_SOURCED &&
+                        order.itemsSummary.contains(p.title, ignoreCase = true)
+                }
+                if (matchedOverseas) ProductSourcingOrigin.OVERSEAS_SOURCED else order.sourcingOrigin
+            }
+            else -> order.sourcingOrigin
+        }
+
+        val dateFmt = java.text.SimpleDateFormat("EEE, dd MMM yyyy", java.util.Locale.ENGLISH).apply {
+            timeZone = TimeZone.getTimeZone("Africa/Lagos")
+        }
+        val baseCreatedAt = if (order.createdAt > 0L) order.createdAt else System.currentTimeMillis()
+        val localDeadlineMs = PickupStationPolicy.addWorkingDays(baseCreatedAt, PickupStationPolicy.LOCAL_ARRIVAL_WORKING_DAYS)
+        val overseasDeadlineMs = PickupStationPolicy.addOneMonth(baseCreatedAt)
+        val localDateStr = dateFmt.format(java.util.Date(localDeadlineMs))
+        val overseasDateStr = dateFmt.format(java.util.Date(overseasDeadlineMs))
+
+        return if (resolvedOrigin == ProductSourcingOrigin.OVERSEAS_SOURCED) {
+            val summary = if (explicitMixed) {
+                "Local: Within 14 working days (By $localDateStr) • Overseas: Within 1 month (By $overseasDateStr)"
+            } else {
+                "Within 1 month from order submission (By $overseasDateStr)"
+            }
+            OrderArrivalEstimate(
+                sourcingOrigin = ProductSourcingOrigin.OVERSEAS_SOURCED,
+                sourcingLabel = if (explicitMixed) "Mixed (Local & Overseas)" else ProductSourcingOrigin.OVERSEAS_SOURCED.label,
+                arrivalWindowSummary = summary,
+                estimatedLatestDateMillis = overseasDeadlineMs,
+                formattedDeadlineDate = overseasDateStr
+            )
+        } else {
+            OrderArrivalEstimate(
+                sourcingOrigin = ProductSourcingOrigin.LOCAL_SOURCED,
+                sourcingLabel = ProductSourcingOrigin.LOCAL_SOURCED.label,
+                arrivalWindowSummary = "Within 14 working days from order submission (By $localDateStr)",
+                estimatedLatestDateMillis = localDeadlineMs,
+                formattedDeadlineDate = localDateStr
+            )
+        }
     }
 }

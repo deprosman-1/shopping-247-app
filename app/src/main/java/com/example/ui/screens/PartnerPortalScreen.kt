@@ -200,6 +200,7 @@ fun PartnerPortalScreen(
     var uploadImageUri by rememberSaveable { mutableStateOf("") }
     var uploadPartnerProductId by rememberSaveable { mutableStateOf("") }
     var uploadExpiryMonths by rememberSaveable { mutableStateOf("12") }
+    var uploadSourcingOrigin by rememberSaveable { mutableStateOf(com.example.data.model.ProductSourcingOrigin.LOCAL_SOURCED) }
 
     // PDF Save Launcher for MOU
     var pendingPdfPartner by remember { mutableStateOf<PartnerOrganization?>(null) }
@@ -1995,6 +1996,31 @@ fun PartnerPortalScreen(
                                             )
                                         }
 
+                                        Text(
+                                            text = "Product Sourcing & Expected Arrival Date",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = CyberCyan
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            com.example.data.model.ProductSourcingOrigin.entries.forEach { origin ->
+                                                FilterChip(
+                                                    selected = uploadSourcingOrigin == origin,
+                                                    onClick = { uploadSourcingOrigin = origin },
+                                                    label = {
+                                                        Text(origin.shortBadge, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                                    },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("partner_upload_sourcing_${origin.name}")
+                                                )
+                                            }
+                                        }
+
                                         OutlinedTextField(
                                             value = uploadDescription,
                                             onValueChange = { uploadDescription = it },
@@ -2067,7 +2093,8 @@ fun PartnerPortalScreen(
                                                     isBargainActive = uploadBargainActive && partner.bargainAgreed,
                                                     isPromoActive = uploadPromoActive && partner.promoAgreed,
                                                     isLoyaltyActive = uploadLoyaltyActive && partner.loyaltyAgreed,
-                                                    expiryMonthsRemaining = expiryMos
+                                                    expiryMonthsRemaining = expiryMos,
+                                                    sourcingOrigin = uploadSourcingOrigin
                                                 ) { ok, msg ->
                                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                                     if (ok) {
@@ -2127,7 +2154,8 @@ fun PartnerPortalScreen(
                                                     isBargainActive = uploadBargainActive && partner.bargainAgreed,
                                                     isPromoActive = uploadPromoActive && partner.promoAgreed,
                                                     isLoyaltyActive = uploadLoyaltyActive && partner.loyaltyAgreed,
-                                                    expiryMonthsRemaining = expiryMos
+                                                    expiryMonthsRemaining = expiryMos,
+                                                    sourcingOrigin = uploadSourcingOrigin
                                                 )
                                                 stagedPartnerBatch = stagedPartnerBatch + draft
                                                 uploadProductName = ""

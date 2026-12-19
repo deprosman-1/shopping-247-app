@@ -501,6 +501,11 @@ class MultiPartnerEscrowDashboardTest {
             }
             composeRule.waitForIdle()
 
+            composeRule.onNodeWithTag("step1_confirm_order_button")
+                .performScrollTo()
+                .performClick()
+            composeRule.waitForIdle()
+
             composeRule.onNodeWithText("Proceed with Delivery Amount", substring = true)
                 .performScrollTo()
                 .performClick()

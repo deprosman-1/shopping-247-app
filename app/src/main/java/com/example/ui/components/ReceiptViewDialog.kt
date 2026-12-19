@@ -327,13 +327,25 @@ fun ReceiptViewDialog(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Receipt Meta (Customer & Delivery info, no order profit summary)
+                val arrivalEstimate = remember(order) {
+                    com.example.data.model.OrderArrivalEstimator.resolveArrivalEstimate(order)
+                }
                 ReceiptRow(label = "Order Reference", value = order.orderId, isMono = true)
                 ReceiptRow(label = "Date & Time", value = dateFormat.format(Date(order.createdAt)))
+                Box(modifier = Modifier.testTag("receipt_dialog_arrival_date")) {
+                    ReceiptRow(
+                        label = "Order Arrival Date",
+                        value = "${arrivalEstimate.sourcingLabel}: ${arrivalEstimate.arrivalWindowSummary}",
+                        highlight = true
+                    )
+                }
                 ReceiptRow(label = "Order Status", value = order.status.label, highlight = true)
                 ReceiptRow(label = "Customer Name", value = order.customerName)
                 ReceiptRow(label = "Customer Phone", value = order.customerPhone)
                 ReceiptRow(label = "Delivery Destination", value = parsedSlip.cleanDeliveryAddress)
-                if (parsedSlip.deliveryConditionAndFee.isNotBlank()) {
+                if (parsedSlip.deliveryConditionAndFee.isNotBlank() &&
+                    !parsedSlip.deliveryConditionAndFee.contains("(₦0)")
+                ) {
                     ReceiptRow(label = "Shipping / Delivery Fee", value = parsedSlip.deliveryConditionAndFee, highlight = true)
                 }
 

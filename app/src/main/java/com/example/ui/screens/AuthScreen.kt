@@ -658,7 +658,10 @@ fun AuthScreen(
                         if (customerPickupBatches.isNotEmpty()) {
                             CustomerActivePickupBatchesSection(
                                 batches = customerPickupBatches,
-                                lateFeeNaira = pickupLateFeeNaira
+                                lateFeeNaira = pickupLateFeeNaira,
+                                isPaymentOnArrivalLookup = { orderId ->
+                                    scopedOrders.find { it.orderId == orderId }?.let { viewModel.isOrderPaymentOnArrival(it) } ?: true
+                                }
                             )
                         }
 
