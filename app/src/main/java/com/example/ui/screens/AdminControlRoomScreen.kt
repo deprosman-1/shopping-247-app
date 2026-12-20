@@ -266,7 +266,7 @@ fun AdminControlRoomScreen(
     // 0 = Live Store Catalog Cloud Uploads, 1 = Customer Order Files, 2 = Payment Receipts, 3 = Sales Analytics,
     // 4 = Supabase Cloud, 5 = Delivery Options, 6 = Promo Activation, 7 = Pre-Orders, 8 = Store & Security,
     // 9 = Partners, 10 = Returns/Reviews/Support, 11 = Live Audio/Video, 12 = Expiry & Low Stock, 13 = Add New Products, 14 = Escrow Ledger
-    var isSectionFullScreen by remember { mutableStateOf(false) }
+    var isSectionFullScreen by remember(initialAdminTab) { mutableStateOf(initialAdminTab == 15) }
     var productSubViewRequest by remember { mutableStateOf("CATALOG") }
     var productSubViewUploadedOnly by remember { mutableStateOf(false) }
     var productSubViewTrigger by remember { mutableIntStateOf(0) }

@@ -1002,7 +1002,10 @@ private fun OrderReceiptCard(
                 status = order.status,
                 creditVerificationStatus = order.creditVerificationStatus
             )
-            if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
+            val isPoaOrder = order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY ||
+                order.chosenPaymentGroup.equals(com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name, ignoreCase = true) ||
+                order.cashlessPaymentMode.isDoorstep
+            if (isPoaOrder) {
                 Spacer(modifier = Modifier.height(10.dp))
                 DoorstepCashlessPaymentSheet(
                     order = order,

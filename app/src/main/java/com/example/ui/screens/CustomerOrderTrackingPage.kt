@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,6 +66,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -73,19 +76,23 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.MainViewModel
 import com.example.OrderTrackingFilter
 import com.example.data.model.CashlessEscrowState
 import com.example.data.model.CashlessPaymentMode
+import com.example.data.model.CheckoutPaymentGroup
 import com.example.data.model.CreditVerificationStatus
 import com.example.data.model.EscrowStatus
 import com.example.data.model.Order
+import com.example.data.model.OrderArrivalEstimator
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
 import com.example.data.model.StatusUpdate
 import com.example.data.model.OrderPickupBatch
 import com.example.data.model.PickupStationPolicy
 import com.example.data.model.Product
+import com.example.data.model.StoreProfileConfig
 import com.example.data.remote.PaystackOneTimeAccountResult
 import com.example.ui.components.CustomerActivePickupBatchesSection
 import com.example.ui.components.CustomerDeliveryOtpBanner
@@ -103,6 +110,8 @@ import com.example.ui.theme.PalmPayPurple
 import com.example.ui.theme.PaystackTeal
 import com.example.ui.theme.PosPurple
 import com.example.ui.theme.SuccessGreen
+import com.example.util.OrderSlipFormatter
+import com.example.util.ProductImageHelper
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -123,6 +132,7 @@ fun CustomerOrderTrackingPage(
     val catalogProducts by viewModel.allProducts.collectAsState()
     val podGeneratedAccounts by viewModel.podGeneratedAccounts.collectAsState()
     val savedPaymentCards by viewModel.savedPaymentCards.collectAsState()
+    val storeProfile by viewModel.storeProfile.collectAsState()
     val scopedPickupBatches = remember(orderPickupBatches, scopedOrders, currentCustomer?.id) {
         val scopedIds = scopedOrders.map { it.orderId }.toSet()
         if (scopedIds.isNotEmpty()) {
@@ -237,6 +247,7 @@ fun CustomerOrderTrackingPage(
         isPaymentOnArrivalLookup = { orderId ->
             scopedOrders.find { it.orderId == orderId }?.let { viewModel.isOrderPaymentOnArrival(it) } ?: true
         },
+        storeProfile = storeProfile,
         modifier = modifier
     )
 
@@ -289,7 +300,8 @@ fun CustomerOrderTrackingContent(
     onCancelOrder: (orderId: String, reason: String) -> Unit = { _, _ -> },
     savedPaymentCards: List<com.example.data.model.SavedPaymentCard> = emptyList(),
     onPayWithSavedCard: (orderId: String, card: com.example.data.model.SavedPaymentCard) -> Unit = { _, _ -> },
-    isPaymentOnArrivalLookup: (String) -> Boolean = { true }
+    isPaymentOnArrivalLookup: (String) -> Boolean = { true },
+    storeProfile: StoreProfileConfig = StoreProfileConfig()
 ) {
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
@@ -660,7 +672,8 @@ fun CustomerOrderTrackingContent(
                     onEditOrderDetails = { addr, note -> onEditOrderDetails(order.orderId, addr, note) },
                     onCancelOrder = { reason -> onCancelOrder(order.orderId, reason) },
                     savedPaymentCards = savedPaymentCards,
-                    onPayWithSavedCard = { card -> onPayWithSavedCard(order.orderId, card) }
+                    onPayWithSavedCard = { card -> onPayWithSavedCard(order.orderId, card) },
+                    storeProfile = storeProfile
                 )
             }
         }
@@ -722,9 +735,19 @@ private fun TrackedOrderDetailCard(
     onEditOrderDetails: (String, String) -> Unit = { _, _ -> },
     onCancelOrder: (String) -> Unit = {},
     savedPaymentCards: List<com.example.data.model.SavedPaymentCard> = emptyList(),
-    onPayWithSavedCard: (com.example.data.model.SavedPaymentCard) -> Unit = {}
+    onPayWithSavedCard: (com.example.data.model.SavedPaymentCard) -> Unit = {},
+    storeProfile: StoreProfileConfig = StoreProfileConfig()
 ) {
     val context = LocalContext.current
+    val packagingItems = remember(order.orderId, order.itemsSummary, catalogProducts) {
+        OrderSlipFormatter.resolveOrderPackagingItems(order, catalogProducts)
+    }
+    val arrivalEstimate = remember(order.orderId, order.sourcingOrigin, order.itemsSummary, order.createdAt, catalogProducts) {
+        OrderArrivalEstimator.resolveArrivalEstimate(order, catalogProducts)
+    }
+    val isPoaOrder = order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY ||
+        order.chosenPaymentGroup.equals(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name, ignoreCase = true) ||
+        order.cashlessPaymentMode.isDoorstep
     val statusColor = when (order.status) {
         OrderStatus.PENDING_VERIFICATION -> AccentGold
         OrderStatus.CONFIRMED, OrderStatus.VERIFIED -> CyberCyan
@@ -837,6 +860,118 @@ private fun TrackedOrderDetailCard(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
+                }
+            }
+
+            // Full Order Information & Product Images
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tracked_order_items_with_images_${order.orderId}")
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "FULL ORDER DETAILS & PRODUCT ITEMS",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        color = CyberCyan
+                    )
+                    Text(
+                        text = "Customer: ${order.customerName.ifBlank { "Customer" }} • ${order.customerPhone.ifBlank { "No Phone" }}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    val deliveryChannelLabel = when {
+                        order.chosenDeliveryChannel.contains("PICKUP", ignoreCase = true) ||
+                            order.deliveryAddress.contains("Pickup Station", ignoreCase = true) -> "Pickup Station"
+                        else -> "Doorstep Delivery"
+                    }
+                    Text(
+                        text = "Channel: $deliveryChannelLabel • Mode: ${order.cashlessPaymentMode.title} • Ref: ${order.paymentReference.ifBlank { "Pending" }}",
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = CyberCyan.copy(alpha = 0.1f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tracked_order_arrival_estimate_${order.orderId}")
+                    ) {
+                        Text(
+                            text = "Order Arrival Date (${arrivalEstimate.sourcingLabel}): ${arrivalEstimate.arrivalWindowSummary}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CyberCyan,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
+                    if (packagingItems.isNotEmpty()) {
+                        packagingItems.forEach { pkg ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AsyncImage(
+                                    model = ProductImageHelper.buildImageRequest(
+                                        context = context,
+                                        imageUrl = pkg.imageUrl,
+                                        category = pkg.category,
+                                        title = pkg.productTitle,
+                                        highRes = false
+                                    ),
+                                    contentDescription = pkg.productTitle,
+                                    contentScale = ContentScale.Crop,
+                                    filterQuality = FilterQuality.Medium,
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                        .testTag("tracked_order_product_image_${order.orderId}_${pkg.index}")
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "${pkg.quantity}x ${pkg.productTitle}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val specs = listOf(pkg.brand, pkg.size, pkg.colorName).filter { it.isNotBlank() }.joinToString(" • ")
+                                    if (specs.isNotBlank()) {
+                                        Text(
+                                            text = specs,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    val priceDesc = listOf(pkg.unitPriceText.takeIf { it.isNotBlank() }?.let { "$it ea" }, pkg.lineTotalText)
+                                        .filterNotNull()
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" -> ")
+                                    if (priceDesc.isNotBlank()) {
+                                        Text(
+                                            text = priceDesc,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (order.itemsSummary.isNotBlank()) {
+                        Text(
+                            text = order.itemsSummary,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
 
@@ -1041,12 +1176,13 @@ private fun TrackedOrderDetailCard(
                 }
             }
 
-            if (order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
+            if (isPoaOrder) {
                 DoorstepCashlessPaymentSheet(
                     order = order,
                     onGenerateDoorstepChannel = onGenerateDoorstepChannel,
                     onCheckPaymentStatus = onCheckPaymentStatus,
                     onOpenPaystackUrl = onOpenPaystackUrl,
+                    storeProfile = storeProfile,
                     savedPaymentCards = savedPaymentCards,
                     onPayWithSavedCard = onPayWithSavedCard
                 )

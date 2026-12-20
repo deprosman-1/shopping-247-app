@@ -518,7 +518,8 @@ class PickupStationAndInternationalFeaturesTest {
         assertTrue(oid.isNotBlank())
 
         val notice = ShopNotificationHelper.customerNotifications.value.firstOrNull {
-            it.title == "Order Submitted: $oid"
+            it.title == "ORDER SUBMISSION RECEIVED AND CONFIRMED: $oid" ||
+                it.title == "Order Submitted: $oid"
         }
         assertTrue("Comprehensive order submission notification must be recorded", notice != null)
         val body = notice!!.body

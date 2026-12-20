@@ -3858,6 +3858,41 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             val bargainCtx = LocalContext.current
 
             if (bargainConfig.isActive) {
+                val categoryRuleLabel = if (!bargainConfig.designatedCategory.equals("All", ignoreCase = true)) {
+                    " on ${bargainConfig.designatedCategory} items"
+                } else {
+                    ""
+                }
+                val unlockRuleSummary = if (bargainConfig.minCheckoutThreshold > 0.0) {
+                    if (isEligible) {
+                        "Rule to Unlock: Minimum ${nairaFormat.format(bargainConfig.minCheckoutThreshold)} checkout total$categoryRuleLabel met — Bargain Box UNLOCKED. Enter your choice Naira deduction & tap APPLY."
+                    } else {
+                        "Rule to Unlock: Reach ${nairaFormat.format(bargainConfig.minCheckoutThreshold)} checkout total$categoryRuleLabel (or tap Add Qty below) to unlock Bargain Box."
+                    }
+                } else {
+                    "Rule to Unlock: Open for eligible checkouts$categoryRuleLabel — enter your choice Naira deduction & tap APPLY."
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp)
+                ) {
+                    Text(
+                        text = "PRICE BARGAIN BOX",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.7.sp,
+                        color = CyberCyan,
+                        modifier = Modifier.testTag("checkout_bargain_box_header")
+                    )
+                    Text(
+                        text = unlockRuleSummary,
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("checkout_bargain_unlock_rule_summary")
+                    )
+                }
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(

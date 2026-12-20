@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -293,7 +294,7 @@ class ArrivalPaymentActivationAndSavedCardGateTest {
         assertEquals(2, afterPickup2.arrivalActivationBatchCount)
         assertNotEquals(batch1Ref, batch2Ref)
 
-        // 2) Doorstep Delivery order -> activate by Customer Name
+        // 2) Doorstep Delivery order -> Customer Name MUST BE REJECTED; random invalid number MUST BE REJECTED; exact Order ID MUST SUCCEED
         viewModel.addToCart(product) { _, _ -> }
         pumpLooper(3)
         var doorstepOrderId = ""
@@ -314,9 +315,35 @@ class ArrivalPaymentActivationAndSavedCardGateTest {
         pumpLooper(10)
         assertTrue(doorstepOrderId.isNotBlank())
 
-        var doorstepOk = false
+        var byNameOk = true
+        var byNameMsg = ""
         viewModel.activateArrivalPaymentByOrderIdOrCustomer(
             orderIdOrCustomerQuery = "Zainab Doorstep",
+            channelOverride = ArrivalPaymentChannel.DOORSTEP_DELIVERY,
+            actorRole = "DOORSTEP_RIDER",
+            doorstepMode = CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK
+        ) { ok, _, _, msg ->
+            byNameOk = ok
+            byNameMsg = msg
+        }
+        pumpLooper(6)
+        assertFalse("Customer Name MUST be rejected for payment activation", byNameOk)
+        assertTrue(byNameMsg.contains("REJECTED", ignoreCase = true))
+
+        var byWrongNumOk = true
+        viewModel.activateArrivalPaymentByOrderIdOrCustomer(
+            orderIdOrCustomerQuery = "9999998888",
+            channelOverride = ArrivalPaymentChannel.DOORSTEP_DELIVERY,
+            actorRole = "DOORSTEP_RIDER"
+        ) { ok, _, _, _ ->
+            byWrongNumOk = ok
+        }
+        pumpLooper(6)
+        assertFalse("Unverified/random numbers MUST be rejected for payment activation", byWrongNumOk)
+
+        var doorstepOk = false
+        viewModel.activateArrivalPaymentByOrderIdOrCustomer(
+            orderIdOrCustomerQuery = doorstepOrderId,
             channelOverride = ArrivalPaymentChannel.DOORSTEP_DELIVERY,
             actorRole = "DOORSTEP_RIDER",
             doorstepMode = CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK
@@ -325,13 +352,14 @@ class ArrivalPaymentActivationAndSavedCardGateTest {
         }
         pumpLooper(10)
 
-        assertTrue(doorstepOk)
+        assertTrue("Exact Unique Order ID must activate payment", doorstepOk)
         val afterDoorstep = viewModel.allOrders.value.first { it.orderId == doorstepOrderId }
         assertTrue(afterDoorstep.arrivalPaymentActivated)
         assertTrue(afterDoorstep.arrivalSavedCardUnlocked)
         assertEquals(1, afterDoorstep.arrivalActivationBatchCount)
         assertEquals("DOORSTEP_RIDER", afterDoorstep.arrivalActivatedByRole)
         assertEquals(ArrivalPaymentChannel.DOORSTEP_DELIVERY.name, afterDoorstep.chosenDeliveryChannel)
+        assertEquals(CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK, afterDoorstep.cashlessPaymentMode)
 
         // Revoke locks Saved Card back
         var revokeOk = false
@@ -345,7 +373,9 @@ class ArrivalPaymentActivationAndSavedCardGateTest {
     }
 
     @Test
-    fun adminArrivalPaymentMonitorDashboard_displaysMethodsAndActivatesByOrderIdOrName() {
+    fun adminArrivalPaymentMonitorDashboard_rejectsCustomerNameRevealsOnlyOnOrderIdAndOpensFullScreen() {
+        seedCustomerCard("Emeka Monitor", "emeka@example.com", "08055556666")
+        val card = viewModel.savedPaymentCards.value.first()
         val product = viewModel.allProducts.value.first()
         viewModel.addToCart(product) { _, _ -> }
         pumpLooper(3)
@@ -390,14 +420,39 @@ class ArrivalPaymentActivationAndSavedCardGateTest {
         composeRule.onNodeWithText("1-Click Card: LOCKED UNTIL ARRIVAL", substring = true)
             .assertIsDisplayed()
 
+        // Customer Name MUST NOT appear before valid Order ID is inputted
+        composeRule.onNodeWithText("Emeka Monitor", substring = true)
+            .assertDoesNotExist()
+
+        // Inputting Customer Name MUST be rejected
         composeRule.onNodeWithTag("admin_monitor_order_or_customer_input")
             .performScrollTo()
             .performTextInput("Emeka Monitor")
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("admin_monitor_invalid_id_rejection")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("admin_monitor_matched_preview")
+            .assertDoesNotExist()
+
+        // Replace with exact Unique Order ID -> reveals Customer Name + Product Image + activates
+        composeRule.onNodeWithTag("admin_monitor_order_or_customer_input")
+            .performScrollTo()
+            .let { node ->
+                node.performClick()
+                // Clear by selecting text or use performTextReplacement
+            }
+        composeRule.onNodeWithTag("admin_monitor_order_or_customer_input")
+            .performTextReplacement(orderId)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("admin_monitor_matched_preview")
+            .performScrollTo()
             .assertIsDisplayed()
         composeRule.onNodeWithText("Matched: $orderId", substring = true)
+            .assertIsDisplayed()
+        composeRule.onAllNodes(androidx.compose.ui.test.hasText("Emeka Monitor", substring = true))[0]
             .assertIsDisplayed()
 
         composeRule.onNodeWithTag("admin_monitor_activate_btn")
@@ -417,5 +472,97 @@ class ArrivalPaymentActivationAndSavedCardGateTest {
         assertTrue(activated.arrivalPaymentActivated)
         assertTrue(activated.arrivalSavedCardUnlocked)
         assertEquals(1, activated.arrivalActivationBatchCount)
+
+        // Open Full-Screen Payment Activation Page
+        composeRule.onNodeWithTag("admin_open_fullscreen_payment_activation")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("fullscreen_payment_activation_page").assertIsDisplayed()
+        composeRule.onNodeWithTag("fullscreen_activation_order_id_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("fullscreen_activation_revealed_customer").assertIsDisplayed()
+        composeRule.onNodeWithTag("fullscreen_activation_result_portal").assertIsDisplayed()
+
+        // Verify Closing Full-Screen Payment Activation Dialog returns cleanly
+        composeRule.onNodeWithTag("fullscreen_payment_activation_back_btn").performClick()
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun customerOrderTracking_autoPastesMerchantBankPortalAndShowsFullOrderInfoAndProductImages() {
+        seedCustomerCard("Emeka Tracking", "emeka.track@example.com", "08055557777")
+        val card = viewModel.savedPaymentCards.value.first()
+        val product = viewModel.allProducts.value.first()
+        viewModel.addToCart(product) { _, _ -> }
+        pumpLooper(3)
+
+        var orderId = ""
+        viewModel.startCashlessPaystackOrder(
+            customerName = "Emeka Tracking",
+            customerEmail = "emeka.track@example.com",
+            customerPhone = "08055557777",
+            deliveryAddress = "88 Allen Ave, Ikeja",
+            deliveryZoneLabel = "Lagos Mainland",
+            cashlessMode = CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
+            deliveryConditionTitle = "Doorstep Delivery",
+            deliveryFeeAmount = 2000.0,
+            expectedPaymentGroup = CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL,
+            arrivalChannel = ArrivalPaymentChannel.DOORSTEP_DELIVERY
+        ) { _, order, _, _ ->
+            orderId = order?.orderId.orEmpty()
+        }
+        pumpLooper(10)
+        assertTrue(orderId.isNotBlank())
+
+        var activateOk = false
+        viewModel.activateArrivalPaymentByOrderIdOrCustomer(
+            orderIdOrCustomerQuery = orderId,
+            channelOverride = ArrivalPaymentChannel.DOORSTEP_DELIVERY,
+            actorRole = "DOORSTEP_RIDER"
+        ) { ok, _, _, _ ->
+            activateOk = ok
+        }
+        pumpLooper(10)
+        assertTrue(activateOk)
+        val activated = viewModel.allOrders.value.first { it.orderId == orderId }
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    com.example.ui.screens.CustomerOrderTrackingContent(
+                        trackingState = OrderTrackingUiState(hasActiveSearch = true, searchedOrders = listOf(activated)),
+                        scopedOrders = listOf(activated),
+                        isSupabaseConnected = true,
+                        onQueryChange = {},
+                        onSearch = {},
+                        onClearSearch = {},
+                        onSelectFilter = {},
+                        onRefreshAll = {},
+                        onRefreshOrder = {},
+                        onViewReceipt = {},
+                        onBrowseStore = {},
+                        catalogProducts = listOf(product),
+                        savedPaymentCards = listOf(card)
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("tracked_order_items_with_images_$orderId")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("tracked_order_product_image_${orderId}_0")
+            .assertExists()
+        composeRule.onNodeWithTag("auto_pasted_payment_portal_$orderId")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("doorstep_qr_code_$orderId")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("doorstep_saved_card_pay_${orderId}_${card.id}")
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 }

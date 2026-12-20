@@ -17252,51 +17252,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun findBatchForArrivalActivation(query: String): OrderPickupBatch? {
+        val clean = query.trim()
+        if (clean.isBlank()) return null
+        return _orderPickupBatches.value.firstOrNull {
+            it.batchOrderId.equals(clean, ignoreCase = true)
+        }
+    }
+
     fun findOrderForArrivalActivation(query: String): Order? {
         val clean = query.trim()
         if (clean.isBlank()) return null
         val candidates = allOrders.value
             .filter { it.status != OrderStatus.CANCELLED }
             .sortedByDescending { it.createdAt }
-        // 1. Exact Order ID match
+        // 1. Exact Unique Order ID match ONLY
         candidates.firstOrNull { it.orderId.equals(clean, ignoreCase = true) }?.let { return it }
-        // 2. Pickup Batch ID match -> Parent Order
-        val matchedBatch = _orderPickupBatches.value.firstOrNull {
-            it.batchOrderId.equals(clean, ignoreCase = true) ||
-                it.batchOrderId.contains(clean, ignoreCase = true)
-        }
+        // 2. Exact Order Batch ID match -> Parent Order ONLY
+        val matchedBatch = findBatchForArrivalActivation(clean)
         if (matchedBatch != null) {
-            candidates.firstOrNull { it.orderId == matchedBatch.parentOrderId }?.let { return it }
+            candidates.firstOrNull { it.orderId.equals(matchedBatch.parentOrderId, ignoreCase = true) }?.let { return it }
         }
-        // 3. Partial Order ID match (prefer unpaid Payment-on-Arrival orders first)
-        val poaFirst = candidates.sortedByDescending {
-            resolveOrderPaymentGroup(it) == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL && !it.isCreditAlertConfirmed
-        }
-        poaFirst.firstOrNull { it.orderId.contains(clean, ignoreCase = true) }?.let { return it }
-        // 4. Customer Name exact or partial match (prefer unpaid Payment-on-Arrival orders first)
-        poaFirst.firstOrNull { it.customerName.equals(clean, ignoreCase = true) }?.let { return it }
-        return poaFirst.firstOrNull {
-            it.customerName.contains(clean, ignoreCase = true) ||
-                it.customerPhone.contains(clean, ignoreCase = true)
-        }
+        // 3. Reject customer names, phone numbers, partial IDs, and any other number
+        return null
     }
 
     /**
-     * Activated when the customer arrives at the Pickup Station, when the Rider reaches the
-     * customer's Doorstep, or from Admin Control Room using Customer Order ID or Customer Name.
-     * Generates another batch of Paystack One-Time Account Number & QR / SMS Link respectively
-     * for Pickup Station or Doorstep Delivery and unlocks 1-Click Saved Card for that order.
+     * Activated strictly via the customer's exact Unique Order ID or exact Order Batch ID
+     * when the customer reaches the Pickup Station or the Rider reaches the customer's Doorstep
+     * (or from Admin Control Room). Customer names and unverified numbers are rejected.
+     * Generates a new batch of Paystack One-Time Account Number & QR / SMS Link respectively,
+     * unlocks 1-Click Saved Card, and auto-pastes into the Customer Order Tracking Page.
      */
     fun activateArrivalPaymentByOrderIdOrCustomer(
         orderIdOrCustomerQuery: String,
         channelOverride: ArrivalPaymentChannel? = null,
         actorRole: String = "ADMIN",
-        doorstepMode: CashlessPaymentMode = CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
+        doorstepMode: CashlessPaymentMode? = null,
         onResult: (Boolean, Order?, com.example.data.remote.PaystackOneTimeAccountResult?, String) -> Unit = { _, _, _, _ -> }
     ) {
-        val targetOrder = findOrderForArrivalActivation(orderIdOrCustomerQuery)
+        val cleanQuery = orderIdOrCustomerQuery.trim()
+        val matchedBatch = findBatchForArrivalActivation(cleanQuery)
+        val targetOrder = findOrderForArrivalActivation(cleanQuery)
         if (targetOrder == null) {
-            onResult(false, null, null, "No active order matched '$orderIdOrCustomerQuery'. Check the Order ID or Customer Name.")
+            onResult(
+                false,
+                null,
+                null,
+                "REJECTED: '$cleanQuery' is not a valid Unique Order ID or Batch ID. Customer names and invalid numbers cannot activate payment."
+            )
             return
         }
         if (targetOrder.isCreditAlertConfirmed || targetOrder.cashlessState != CashlessEscrowState.UNPAID) {
@@ -17304,16 +17308,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 false,
                 targetOrder,
                 null,
-                "Order ${targetOrder.orderId} (${targetOrder.customerName}) is already settled or in escrow (${targetOrder.cashlessState.label})."
+                "Order ${targetOrder.orderId} is already settled or in escrow (${targetOrder.cashlessState.label})."
             )
             return
         }
 
-        val effectiveChannel = channelOverride ?: resolveOrderArrivalChannel(targetOrder)
-        val safeMode = if (doorstepMode.isAllowedForGroup(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL)) {
-            doorstepMode
-        } else {
-            CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
+        val effectiveChannel = when {
+            channelOverride != null -> channelOverride
+            matchedBatch != null -> ArrivalPaymentChannel.PICKUP_STATION
+            else -> resolveOrderArrivalChannel(targetOrder)
+        }
+        val safeMode = when {
+            doorstepMode != null && doorstepMode.isAllowedForGroup(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL) -> doorstepMode
+            targetOrder.cashlessPaymentMode.isAllowedForGroup(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL) -> targetOrder.cashlessPaymentMode
+            else -> CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
         }
 
         viewModelScope.launch {
@@ -17327,8 +17335,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 "DSB$nextBatchNumber"
             }
-            val batchRef = paystackGateway.generatePaystackReference("${targetOrder.orderId}$batchSuffix")
-            val qrBatchRef = paystackGateway.generatePaystackReference("${targetOrder.orderId}QR$nextBatchNumber")
+            val activeBatchId = matchedBatch?.batchOrderId?.takeIf { it.isNotBlank() }
+                ?: "${targetOrder.orderId}-${if (effectiveChannel == ArrivalPaymentChannel.PICKUP_STATION) "PS" else "DS"}-B$nextBatchNumber"
+            val effectiveAmountNaira = matchedBatch?.totalDueWithLateFeeNaira?.takeIf { it > 0.0 }
+                ?: targetOrder.totalAmount
+            val batchRef = paystackGateway.generatePaystackReference("${activeBatchId}$batchSuffix")
+            val qrBatchRef = paystackGateway.generatePaystackReference("${activeBatchId}QR$nextBatchNumber")
             val rule = _partnerSubaccountRules.value.find { it.partnerId == targetOrder.partnerId }
             val resolvedSplits = targetOrder.partnerSplits.ifEmpty { resolvePartnerSplitsForOrder(targetOrder) }
             val partnerNetSum = if (resolvedSplits.isNotEmpty()) {
@@ -17343,8 +17355,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     supabaseAnonKey = sbCfg.anonKey,
                     overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
                     parentOrderId = targetOrder.orderId,
-                    batchOrderId = "${targetOrder.orderId}-PS-B$nextBatchNumber",
-                    amountNaira = targetOrder.totalAmount,
+                    batchOrderId = activeBatchId,
+                    amountNaira = effectiveAmountNaira,
                     customerName = targetOrder.customerName,
                     customerPhone = targetOrder.customerPhone,
                     supportEmail = profile.supportEmail,
@@ -17361,7 +17373,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     customerPhone = targetOrder.customerPhone,
                     customerEmail = targetOrder.customerEmail,
                     paymentMode = CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
-                    amountNaira = targetOrder.totalAmount,
+                    amountNaira = effectiveAmountNaira,
                     deliveryZone = targetOrder.deliveryAddress,
                     partnerId = targetOrder.partnerId,
                     partnerName = targetOrder.partnerName,
@@ -17383,7 +17395,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 customerPhone = targetOrder.customerPhone,
                 customerEmail = targetOrder.customerEmail,
                 paymentMode = CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK,
-                amountNaira = targetOrder.totalAmount,
+                amountNaira = effectiveAmountNaira,
                 deliveryZone = "${effectiveChannel.name}: ${targetOrder.deliveryAddress}",
                 partnerId = targetOrder.partnerId,
                 partnerName = targetOrder.partnerName,
@@ -17396,7 +17408,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val resolvedAcctNum = accountRes.accountNumber.ifBlank { qrLinkRes.accountNumber }.ifBlank { prevMeta.virtualAccountNumber }
             val resolvedBankName = accountRes.bankName.ifBlank { qrLinkRes.bankName }.ifBlank { "Paystack-Titan" }
-            val resolvedAcctName = accountRes.accountName.ifBlank { qrLinkRes.accountName }.ifBlank { "${profile.storeName} (${targetOrder.orderId} B$nextBatchNumber)" }
+            val resolvedAcctName = accountRes.accountName.ifBlank { qrLinkRes.accountName }.ifBlank { "${profile.storeName} ($activeBatchId)" }
             val resolvedRef = accountRes.reference.ifBlank { qrLinkRes.reference }.ifBlank { batchRef }
             val resolvedExpiresMs = accountRes.expiresAtMs.takeIf { it > 0L }
                 ?: qrLinkRes.expiresAtMs.takeIf { it > 0L }
@@ -17405,7 +17417,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val channelTag = if (effectiveChannel == ArrivalPaymentChannel.PICKUP_STATION) "PICKUP_STATION" else "DOORSTEP_DELIVERY"
             val resolvedQrPayload = qrLinkRes.doorstepQrPayload.ifBlank {
                 resolvedAuthUrl.ifBlank {
-                    "PAYSTACK_$channelTag:${targetOrder.orderId}:BATCH$nextBatchNumber:$resolvedBankName:$resolvedAcctNum:${targetOrder.totalAmount.toInt()}:$resolvedRef"
+                    "PAYSTACK_$channelTag:${targetOrder.orderId}:$activeBatchId:$resolvedBankName:$resolvedAcctNum:${effectiveAmountNaira.toInt()}:$resolvedRef"
                 }
             }
 
@@ -17420,11 +17432,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 authorizationUrl = resolvedAuthUrl,
                 doorstepQrPayload = resolvedQrPayload,
                 message = buildString {
-                    append("${effectiveChannel.label} Batch #$nextBatchNumber activated for ${targetOrder.orderId} (${targetOrder.customerName}). ")
+                    append("${effectiveChannel.label} Batch #$nextBatchNumber ($activeBatchId) activated for ${targetOrder.orderId} (${targetOrder.customerName}). ")
                     if (resolvedAcctNum.isNotBlank()) {
                         append("Paystack 1-Time Acct: $resolvedBankName $resolvedAcctNum. ")
                     }
-                    append("QR/SMS Link & 1-Click Saved Card are now active.")
+                    append("Auto-pasted Merchant Bank Portal (1-Time Acct, QR/SMS Link & Saved Card) into Customer Order Tracking Page.")
                 }
             )
 
@@ -17453,9 +17465,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _podGeneratedAccounts.value = map
             persistPodGeneratedAccounts(map)
 
-            if (effectiveChannel == ArrivalPaymentChannel.PICKUP_STATION) {
+            if (matchedBatch != null || effectiveChannel == ArrivalPaymentChannel.PICKUP_STATION) {
                 val updatedBatches = _orderPickupBatches.value.map { b ->
-                    if (b.parentOrderId == targetOrder.orderId) {
+                    val targetThisBatch = if (matchedBatch != null) {
+                        b.batchOrderId.equals(matchedBatch.batchOrderId, ignoreCase = true)
+                    } else {
+                        b.parentOrderId == targetOrder.orderId
+                    }
+                    if (targetThisBatch) {
                         b.copy(
                             batchNumber = maxOf(b.batchNumber, nextBatchNumber),
                             paystackOneTimeAccountNumber = resolvedAcctNum.ifBlank { b.paystackOneTimeAccountNumber },
@@ -17472,11 +17489,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            val acctSuffix = if (resolvedAcctNum.isNotBlank()) "$resolvedBankName $resolvedAcctNum" else "QR/SMS Batch #$nextBatchNumber"
+            val acctSuffix = if (resolvedAcctNum.isNotBlank()) "$resolvedBankName $resolvedAcctNum" else "QR/SMS Batch #$nextBatchNumber ($activeBatchId)"
             val updatedOrderRecord = targetOrder.copy(
                 paymentReference = resolvedRef,
                 paymentAccount = "${effectiveChannel.label} Batch #$nextBatchNumber • $acctSuffix",
-                verificationNote = "${effectiveChannel.label} payment activated by $actorRole (Batch #$nextBatchNumber • Saved Card 1-Click Unlocked • Ref $resolvedRef)",
+                verificationNote = "${effectiveChannel.label} payment activated by $actorRole ($activeBatchId • Auto-pasted in Order Tracking • Saved Card Unlocked • Ref $resolvedRef)",
                 cashlessPaymentMode = safeMode,
                 virtualAccountNumber = resolvedAcctNum,
                 virtualBankName = resolvedBankName,
@@ -17497,7 +17514,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _activeReceipt.value = enrichOrderWithCreditState(updatedOrderRecord)
             }
 
-            val fmtAmt = "₦${String.format(Locale.US, "%,.0f", targetOrder.totalAmount)}"
+            val fmtAmt = "₦${String.format(Locale.US, "%,.0f", effectiveAmountNaira)}"
             ShopNotificationHelper.notifyPodOrderConfirmedInbox(
                 context = getApplication(),
                 orderId = targetOrder.orderId,
@@ -17508,9 +17525,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             dispatchSupabasePushNotification(
                 title = "${effectiveChannel.label} Payment Activated (Batch #$nextBatchNumber)",
-                body = "Order ${targetOrder.orderId} ready for cashless payment ($fmtAmt). " +
+                body = "Order ${targetOrder.orderId} ($activeBatchId) ready for cashless payment ($fmtAmt). " +
                     (if (resolvedAcctNum.isNotBlank()) "$resolvedBankName Acct: $resolvedAcctNum • " else "") +
-                    "QR/SMS Link & 1-Click Saved Card unlocked!",
+                    "Merchant Bank Direct Portal auto-pasted in your Order Tracking Page!",
                 category = "PAYMENT",
                 referenceId = targetOrder.orderId,
                 dedupKey = "arrival_act_${targetOrder.orderId}_b$nextBatchNumber",
@@ -17524,8 +17541,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 actorRole = actorRole,
                 actorId = targetOrder.customerId,
                 action = "ARRIVAL_PAYMENT_BATCH_ACTIVATED",
-                summary = "${effectiveChannel.label} Batch #$nextBatchNumber activated ($acctSuffix, QR/SMS generated, 1-Click Saved Card unlocked)."
+                summary = "${effectiveChannel.label} Batch #$nextBatchNumber ($activeBatchId) activated ($acctSuffix, QR/SMS generated, 1-Click Saved Card unlocked & pasted in Order Tracking)."
             )
+            refreshCustomerOrderTracking(focusOrderId = targetOrder.orderId)
             onResult(true, enrichOrderWithCreditState(updatedOrderRecord), combinedResult, combinedResult.message)
         }
     }

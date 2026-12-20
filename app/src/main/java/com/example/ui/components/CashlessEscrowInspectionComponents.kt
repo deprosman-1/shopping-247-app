@@ -641,7 +641,10 @@ fun DoorstepCashlessPaymentSheet(
     onPayWithSavedCard: (SavedPaymentCard) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    if (order.paymentMethod != PaymentMethod.CASH_ON_DELIVERY || order.status == OrderStatus.CANCELLED) return
+    val isPoaOrder = order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY ||
+        order.chosenPaymentGroup.equals(com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name, ignoreCase = true) ||
+        order.cashlessPaymentMode.isDoorstep
+    if (!isPoaOrder || order.status == OrderStatus.CANCELLED) return
     val isPaid = order.isCreditAlertConfirmed || order.cashlessState != CashlessEscrowState.UNPAID
     val context = LocalContext.current
     val nairaFmt = remember {
@@ -686,9 +689,9 @@ fun DoorstepCashlessPaymentSheet(
                         text = if (isPaid) {
                             "Payment Confirmed — Ready for item handover & 4-Digit OTP verification"
                         } else if (order.arrivalPaymentActivated) {
-                            "Batch #${order.arrivalActivationBatchCount.coerceAtLeast(1)} activated (${order.arrivalActivatedByRole.ifBlank { "STAFF" }}) — Paystack 1-Time Acct, QR/SMS Link & 1-Click Saved Card unlocked."
+                            "Batch #${order.arrivalActivationBatchCount.coerceAtLeast(1)} activated (${order.arrivalActivatedByRole.ifBlank { "STAFF" }}) — Merchant Bank Direct Payment Portal auto-pasted below for immediate in-app payment."
                         } else {
-                            "Order submitted only (zero money charged). Paystack 1-Time Account, QR/SMS & Saved Card activate on Order ID arrival."
+                            "Order submitted only (zero money charged). Paystack 1-Time Account, QR/SMS & Saved Card auto-paste here on Order ID arrival."
                         },
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -720,27 +723,61 @@ fun DoorstepCashlessPaymentSheet(
             }
 
             if (!isPaid) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
-                        onClick = { selectedTab = CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT },
-                        label = { Text("1-Time Bank Transfer", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
-                        modifier = Modifier.testTag("doorstep_mode_transfer_${order.orderId}")
-                    )
-                    FilterChip(
-                        selected = selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK,
-                        onClick = { selectedTab = CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK },
-                        label = { Text("Doorstep QR / SMS Link", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
-                        modifier = Modifier.testTag("doorstep_mode_qr_${order.orderId}")
-                    )
+                if (order.arrivalPaymentActivated) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = PaystackTeal.copy(alpha = 0.10f),
+                        border = BorderStroke(1.2.dp, PaystackTeal.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auto_pasted_payment_portal_${order.orderId}")
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "AUTO-PASTED MERCHANT BANK DIRECT PAYMENT PORTAL",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                color = PaystackTeal
+                            )
+                            Text(
+                                text = "Chosen Channel: ${if (isPickupChannel) "Pickup Station" else "Doorstep Delivery"} • ${order.cashlessPaymentMode.title}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Bank: ${order.virtualBankName.ifBlank { "Paystack-Titan" }} • Acct: ${order.virtualAccountNumber.ifBlank { "Ref ${order.paymentReference}" }} • Batch #${order.arrivalActivationBatchCount.coerceAtLeast(1)}",
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
+                            onClick = { selectedTab = CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT },
+                            label = { Text("1-Time Bank Transfer", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.testTag("doorstep_mode_transfer_${order.orderId}")
+                        )
+                        FilterChip(
+                            selected = selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK,
+                            onClick = { selectedTab = CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK },
+                            label = { Text("Doorstep QR / SMS Link", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.testTag("doorstep_mode_qr_${order.orderId}")
+                        )
+                    }
                 }
 
-                if (selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT) {
+                // 1) Paystack One-Time Bank Account & Bank Name (auto-shown when activated or selected)
+                if (order.arrivalPaymentActivated || selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT) {
                     if (order.virtualAccountNumber.isNotBlank()) {
                         CustomerOneTimeVirtualAccountCard(
                             bankName = order.virtualBankName,
@@ -755,25 +792,76 @@ fun DoorstepCashlessPaymentSheet(
                             storeName = storeProfile.storeName
                         )
                     } else {
-                        Button(
-                            onClick = { onGenerateDoorstepChannel(CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT) },
-                            colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("generate_doorstep_account_${order.orderId}")
-                        ) {
-                            Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isPickupChannel) "Generate Pickup Station 1-Time Account" else "Generate Doorstep 1-Time Account",
-                                fontWeight = FontWeight.Black,
-                                fontSize = 12.sp
-                            )
+                        if (order.arrivalPaymentActivated) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = PaystackTeal.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("activated_bank_transfer_summary_${order.orderId}")
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Paystack One-Time Transfer (${order.virtualBankName.ifBlank { "Paystack-Titan" }})",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = PaystackTeal
+                                    )
+                                    Text(
+                                        text = "Account Ref: ${order.paymentReference} • Account Name: ${order.virtualAccountName.ifBlank { storeProfile.storeName }}",
+                                        fontSize = 10.5.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Button(
+                                            onClick = { onGenerateDoorstepChannel(CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("generate_doorstep_account_${order.orderId}")
+                                        ) {
+                                            Text("Refresh 1-Time Acct", fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = onCheckPaymentStatus,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("verify_doorstep_transfer_inapp_${order.orderId}")
+                                        ) {
+                                            Text("Verify In-App", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = { onGenerateDoorstepChannel(CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT) },
+                                colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("generate_doorstep_account_${order.orderId}")
+                            ) {
+                                Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isPickupChannel) "Generate Pickup Station 1-Time Account" else "Generate Doorstep 1-Time Account",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.sp
+                                )
+                            }
                         }
                     }
-                } else {
+                }
+
+                // 2) QR Code & Direct SMS / Web Portal Link (In-App without leaving app)
+                if (order.arrivalPaymentActivated || selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK) {
                     val qrData = order.doorstepQrPayload.ifBlank { order.doorstepPaymentUrl }
                     if (qrData.isNotBlank()) {
                         Column(
@@ -788,23 +876,31 @@ fun DoorstepCashlessPaymentSheet(
                                     .testTag("doorstep_qr_code_${order.orderId}")
                             )
                             Text(
-                                text = "Scan Arrival QR or use SMS Paystack Link (Card / Bank / USSD)",
+                                text = "Scan Arrival QR or click below to pay In-App via Paystack Portal / SMS Link",
                                 fontSize = 11.sp,
                                 textAlign = TextAlign.Center,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                if (order.doorstepPaymentUrl.isNotBlank()) {
-                                    Button(
-                                        onClick = { onOpenPaystackUrl(order.doorstepPaymentUrl, order.paymentReference) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("open_doorstep_sms_link_${order.orderId}")
-                                    ) {
-                                        Text("Open Link", fontWeight = FontWeight.Black, fontSize = 11.5.sp)
-                                    }
+                                Button(
+                                    onClick = {
+                                        if (order.doorstepPaymentUrl.isNotBlank()) {
+                                            onOpenPaystackUrl(order.doorstepPaymentUrl, order.paymentReference)
+                                        } else {
+                                            onCheckPaymentStatus()
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("open_doorstep_sms_link_${order.orderId}")
+                                ) {
+                                    Text(
+                                        text = if (order.doorstepPaymentUrl.isNotBlank()) "Pay In-App (Link)" else "Pay / Verify In-App",
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 11.5.sp
+                                    )
                                 }
                                 OutlinedButton(
                                     onClick = {

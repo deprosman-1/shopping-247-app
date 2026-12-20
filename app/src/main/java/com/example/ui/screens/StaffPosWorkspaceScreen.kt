@@ -25,6 +25,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Pin
@@ -71,6 +73,7 @@ import com.example.data.model.Order
 import com.example.data.model.OrderPickupBatch
 import com.example.data.model.OrderStatus
 import com.example.data.model.PickupMilestoneStage
+import com.example.ui.components.FullScreenPaymentActivationDialog
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.PrimaryBlue
@@ -251,6 +254,10 @@ fun StaffPosWorkspaceScreen(viewModel: MainViewModel) {
             }
 
             item {
+                var showStaffFullScreenActivation by rememberSaveable { mutableStateOf(false) }
+                val matchedActivationOrder = remember(arrivalOrderIdInput, allOrders, pickupBatches) {
+                    if (arrivalOrderIdInput.isBlank()) null else viewModel.findOrderForArrivalActivation(arrivalOrderIdInput)
+                }
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = CyberCyan.copy(alpha = 0.08f)),
@@ -260,26 +267,87 @@ fun StaffPosWorkspaceScreen(viewModel: MainViewModel) {
                         .testTag("staff_arrival_order_activation_card")
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "ACTIVATE PAYMENT ON ARRIVAL (UNIQUE ORDER ID ONLY)",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = CyberCyan,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = { showStaffFullScreenActivation = true },
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("staff_open_fullscreen_payment_activation")
+                            ) {
+                                Icon(Icons.Default.Fullscreen, contentDescription = "Open Full-Screen Activation", modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Full Screen", fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                            }
+                        }
                         Text(
-                            text = "ACTIVATE PAYMENT ON ARRIVAL (BY ORDER ID)",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Black,
-                            color = CyberCyan
-                        )
-                        Text(
-                            text = "Enter Customer Order ID when customer reaches Pickup Station or Rider arrives at Doorstep to generate a fresh Paystack 1-Time Account & QR/SMS Link batch and unlock Saved Card.",
+                            text = "Enter exact Unique Order ID or Batch ID only (customer names rejected). Customer name appears after entering a valid Order ID and activates 1-Time Account, QR/SMS & Saved Card on Customer Order Tracking.",
                             fontSize = 10.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         OutlinedTextField(
                             value = arrivalOrderIdInput,
                             onValueChange = { arrivalOrderIdInput = it },
-                            label = { Text("Enter Customer Order ID (or Name)") },
+                            label = { Text("Enter Unique Order ID or Batch ID Only") },
+                            placeholder = { Text("e.g. ORD-1234567 or ORD-1234567-B1") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("staff_activation_order_id_input")
                         )
+                        if (arrivalOrderIdInput.isNotBlank() && matchedActivationOrder == null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFDC2626).copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color(0xFFDC2626)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("staff_invalid_id_rejection")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = "REJECTED: '${arrivalOrderIdInput.trim()}' is not a valid Unique Order ID or Batch ID. Customer names cannot activate payment.",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFDC2626)
+                                    )
+                                }
+                            }
+                        } else if (matchedActivationOrder != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = SuccessGreen.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("staff_activation_matched_customer")
+                            ) {
+                                Text(
+                                    text = "Verified: ${matchedActivationOrder.orderId} • ${matchedActivationOrder.customerName} • ${viewModel.formatDisplayPrice(matchedActivationOrder.totalAmount)}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SuccessGreen,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                        }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             val options = listOf(
                                 "AUTO" to "Auto (Customer Choice)",
@@ -330,6 +398,20 @@ fun StaffPosWorkspaceScreen(viewModel: MainViewModel) {
                             Text("Activate Batch: 1-Time Acct + QR/SMS + Saved Card", fontWeight = FontWeight.Black, fontSize = 11.5.sp)
                         }
                     }
+                }
+                if (showStaffFullScreenActivation) {
+                    val overrideChannel = when (selectedActivationModeName) {
+                        "PICKUP_STATION" -> ArrivalPaymentChannel.PICKUP_STATION
+                        "DOORSTEP_DELIVERY" -> ArrivalPaymentChannel.DOORSTEP_DELIVERY
+                        else -> null
+                    }
+                    FullScreenPaymentActivationDialog(
+                        viewModel = viewModel,
+                        initialOrderQuery = arrivalOrderIdInput,
+                        initialChannelOverride = overrideChannel,
+                        actorRole = "STAFF_POS",
+                        onDismiss = { showStaffFullScreenActivation = false }
+                    )
                 }
             }
 
