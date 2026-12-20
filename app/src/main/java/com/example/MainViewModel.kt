@@ -76,6 +76,8 @@ import com.example.data.model.SalesReportPeriod
 import com.example.data.model.SavedAddress
 import com.example.data.model.StatusUpdate
 import com.example.data.model.StoreProfileConfig
+import com.example.data.model.OrderSavingsBreakdown
+import com.example.data.model.SubstitutedItemSnapshot
 import com.example.data.model.SubstitutedOrderItem
 import com.example.data.model.SupabaseConfig
 import com.example.data.model.SupportTicket
@@ -890,7 +892,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val arrivalSavedCardUnlocked: Boolean = false,
         val arrivalActivationBatchCount: Int = 0,
         val arrivalActivatedByRole: String = "",
-        val arrivalActivatedAtMs: Long = 0L
+        val arrivalActivatedAtMs: Long = 0L,
+        val savingsBreakdown: OrderSavingsBreakdown = OrderSavingsBreakdown(),
+        val orderLineSnapshots: List<SubstitutedItemSnapshot> = emptyList(),
+        val isSubstituted: Boolean = false,
+        val substitutedAtMs: Long = 0L
     )
 
     private fun loadOrderEscrowMetaMap(): Map<String, OrderEscrowMeta> {
@@ -938,7 +944,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     arrivalSavedCardUnlocked = o.optBoolean("arrivalSavedCardUnlocked", false),
                     arrivalActivationBatchCount = o.optInt("arrivalActivationBatchCount", 0),
                     arrivalActivatedByRole = o.optString("arrivalActivatedByRole", ""),
-                    arrivalActivatedAtMs = o.optLong("arrivalActivatedAtMs", 0L)
+                    arrivalActivatedAtMs = o.optLong("arrivalActivatedAtMs", 0L),
+                    savingsBreakdown = OrderSavingsBreakdown.fromJsonString(o.optString("savingsBreakdownJson", "")),
+                    orderLineSnapshots = SubstitutedItemSnapshot.listFromJsonString(o.optString("orderLineSnapshotsJson", "")),
+                    isSubstituted = o.optBoolean("isSubstituted", false),
+                    substitutedAtMs = o.optLong("substitutedAtMs", 0L)
                 )
             }
             out
@@ -985,6 +995,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("arrivalActivationBatchCount", m.arrivalActivationBatchCount)
                 put("arrivalActivatedByRole", m.arrivalActivatedByRole)
                 put("arrivalActivatedAtMs", m.arrivalActivatedAtMs)
+                if (m.savingsBreakdown.hasAnySavings || m.savingsBreakdown.initialSubtotalBeforeDiscounts > 0.0 || m.savingsBreakdown.deliveryFeeAmount > 0.0 || m.savingsBreakdown.vatAmount > 0.0) {
+                    put("savingsBreakdownJson", m.savingsBreakdown.toJsonString())
+                }
+                if (m.orderLineSnapshots.isNotEmpty()) {
+                    put("orderLineSnapshotsJson", SubstitutedItemSnapshot.listToJsonString(m.orderLineSnapshots))
+                }
+                put("isSubstituted", m.isSubstituted)
+                put("substitutedAtMs", m.substitutedAtMs)
             })
         }
         adminPrefs.edit().putString("order_escrow_meta_json", root.toString()).apply()
@@ -1098,15 +1116,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 confirmed = false,
                 status = CreditVerificationStatus.NETWORK_DELAYED_PENDING
             )
+            val expectedAmount = (ord?.totalAmount ?: 0.0).coerceAtLeast(0.0)
+            val formattedExpected = String.format(Locale.US, "%,.0f", expectedAmount)
             setOrderPaymentOutcome(
                 orderId,
                 CheckoutPaymentOutcomeState(
                     orderId = orderId,
                     outcome = CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE,
-                    headline = "Payment Inconclusive — Awaiting Paystack Confirmation",
+                    headline = "ORDER SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT OR PICKUP STATION PAYMENT OF ₦$formattedExpected respectively.",
                     detailMessage = reason,
                     reference = reference.ifBlank { ord?.paymentReference.orEmpty() },
-                    expectedNaira = ord?.totalAmount ?: 0.0,
+                    expectedNaira = expectedAmount,
                     channel = channel,
                     isNetworkDisruption = false
                 )
@@ -1190,12 +1210,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         channel = order.paymentMethod.title
                     )
                 } else {
+                    val formattedTotal = String.format(Locale.US, "%,.0f", order.totalAmount.coerceAtLeast(0.0))
                     CheckoutPaymentOutcomeState(
                         orderId = order.orderId,
                         outcome = CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE,
-                        headline = "Payment Inconclusive — Processing",
+                        headline = "ORDER SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT OR PICKUP STATION PAYMENT OF ₦$formattedTotal respectively.",
                         detailMessage = msg.ifBlank {
-                            "Your order ${order.orderId} is saved while Paystack finishes confirming your transfer/payment."
+                            "Your order ${order.orderId} is saved while awaiting doorstep payment or pickup station payment of ₦$formattedTotal respectively."
                         },
                         reference = order.paymentReference,
                         expectedNaira = order.totalAmount,
@@ -1536,10 +1557,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 arrivalSavedCardUnlocked = esc.arrivalSavedCardUnlocked || creditedOrd.arrivalSavedCardUnlocked,
                 arrivalActivationBatchCount = maxOf(esc.arrivalActivationBatchCount, creditedOrd.arrivalActivationBatchCount),
                 arrivalActivatedByRole = esc.arrivalActivatedByRole.ifBlank { creditedOrd.arrivalActivatedByRole },
-                arrivalActivatedAtMs = if (esc.arrivalActivatedAtMs > 0L) esc.arrivalActivatedAtMs else creditedOrd.arrivalActivatedAtMs
+                arrivalActivatedAtMs = if (esc.arrivalActivatedAtMs > 0L) esc.arrivalActivatedAtMs else creditedOrd.arrivalActivatedAtMs,
+                savingsBreakdown = if (esc.savingsBreakdown.hasAnySavings || esc.savingsBreakdown.initialSubtotalBeforeDiscounts > 0.0 || esc.savingsBreakdown.deliveryFeeAmount > 0.0 || esc.savingsBreakdown.vatAmount > 0.0) {
+                    esc.savingsBreakdown
+                } else {
+                    creditedOrd.savingsBreakdown.takeIf { it.hasAnySavings }
+                        ?: OrderSavingsBreakdown.parseLegacyFromText(creditedOrd.verificationNote, creditedOrd.itemsSummary)
+                },
+                orderLineSnapshots = esc.orderLineSnapshots.ifEmpty { creditedOrd.orderLineSnapshots },
+                isSubstituted = esc.isSubstituted || creditedOrd.isSubstituted || creditedOrd.itemsSummary.contains("[Substituted", ignoreCase = true),
+                substitutedAtMs = if (esc.substitutedAtMs > 0L) esc.substitutedAtMs else creditedOrd.substitutedAtMs
             )
         } else {
-            creditedOrd
+            val legacySavings = creditedOrd.savingsBreakdown.takeIf { it.hasAnySavings }
+                ?: OrderSavingsBreakdown.parseLegacyFromText(creditedOrd.verificationNote, creditedOrd.itemsSummary)
+            creditedOrd.copy(
+                savingsBreakdown = legacySavings,
+                isSubstituted = creditedOrd.isSubstituted || creditedOrd.itemsSummary.contains("[Substituted", ignoreCase = true)
+            )
         }
     }
 
@@ -5589,6 +5624,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 (calculatedItemProfits - safeCouponDiscount - safeLoyaltyDiscount).coerceAtLeast(discountedSubtotal * 0.15)
             }
+            val productPromoSavingsTotal = items.sumOf { item ->
+                val undiscountedCatalogUnit = item.product.calculateUndiscountedPrice(
+                    selectedBrand = item.selectedBrand,
+                    selectedSize = item.selectedSize,
+                    selectedColor = item.selectedColor.name
+                )
+                val effectiveOriginal = maxOf(item.originalPrice, undiscountedCatalogUnit)
+                if (!item.isBargained) {
+                    (effectiveOriginal - item.unitPrice).coerceAtLeast(0.0) * item.quantity
+                } else {
+                    (undiscountedCatalogUnit - item.originalPrice.coerceAtLeast(item.unitPrice)).coerceAtLeast(0.0) * item.quantity
+                }
+            }
+            val itemLevelBargainSavings = items.sumOf { item ->
+                if (item.isBargained) {
+                    (item.originalPrice - item.unitPrice).coerceAtLeast(0.0) * item.quantity
+                } else 0.0
+            }
+            val checkoutLevelBargainSavings = if (customBargainTotal != null) {
+                (discountedSubtotal - effectiveMerchandiseTotal).coerceAtLeast(0.0)
+            } else 0.0
+            val totalBargainEarnings = (itemLevelBargainSavings + checkoutLevelBargainSavings).coerceAtLeast(0.0)
+            val subtotalBeforeAnyDiscounts = subtotal + productPromoSavingsTotal + itemLevelBargainSavings
+            val loyaltyOfferLabelText = when {
+                specialLoyaltyOfferClaimed && safeLoyaltyDiscount > 0.0 ->
+                    "Regular Customer ${_adminLoyaltyOfferConfig.value.minPatronages}-Patronage Loyalty"
+                loyaltyPointsRedeemed > 0 && safeLoyaltyDiscount > 0.0 ->
+                    "Loyalty Points (-$loyaltyPointsRedeemed pts)"
+                safeLoyaltyDiscount > 0.0 -> "Loyalty Offer"
+                else -> ""
+            }
+            val initialSavingsBreakdown = OrderSavingsBreakdown(
+                productPromoDiscountAmount = productPromoSavingsTotal,
+                appliedCouponCode = if (safeCouponDiscount > 0.0) appliedCouponCode.uppercase() else "",
+                couponDiscountAmount = safeCouponDiscount,
+                loyaltyDiscountAmount = safeLoyaltyDiscount,
+                loyaltyOfferLabel = loyaltyOfferLabelText,
+                bargainDiscountAmount = totalBargainEarnings,
+                initialSubtotalBeforeDiscounts = subtotalBeforeAnyDiscounts,
+                initialMerchandiseSubtotal = effectiveMerchandiseTotal,
+                deliveryFeeAmount = deliveryFee,
+                vatAmount = safeVat
+            )
+            val initialLineSnapshots = items.map { item ->
+                val undiscountedUnit = item.product.calculateUndiscountedPrice(
+                    selectedBrand = item.selectedBrand,
+                    selectedSize = item.selectedSize,
+                    selectedColor = item.selectedColor.name
+                )
+                SubstitutedItemSnapshot(
+                    productId = item.product.id,
+                    title = item.product.title,
+                    brand = item.selectedBrand.ifBlank { item.product.brand },
+                    size = item.selectedSize.ifBlank { "Standard" },
+                    colorName = item.selectedColor.name.ifBlank { "Default" },
+                    colorHex = item.selectedColor.hex.ifBlank { "#6B7280" },
+                    imageUrl = item.product.resolveColorImageUrl(
+                        colorName = item.selectedColor.name,
+                        selectedBrand = item.selectedBrand,
+                        selectedSize = item.selectedSize
+                    ),
+                    quantity = item.quantity.coerceAtLeast(1),
+                    originalUnitPrice = maxOf(item.originalPrice, undiscountedUnit, item.unitPrice),
+                    unitPrice = item.unitPrice.coerceAtLeast(0.0),
+                    discountPercent = item.product.discountPercent.coerceAtLeast(0),
+                    sku = item.product.sku,
+                    category = item.product.category,
+                    isSubstituted = false
+                )
+            }
+            val promoNoteSuffix = if (productPromoSavingsTotal > 0.0) {
+                " [Promo: -₦${productPromoSavingsTotal.toInt()}]"
+            } else ""
+            val bargainNoteSuffix = if (totalBargainEarnings > 0.0) {
+                " [Bargain: -₦${totalBargainEarnings.toInt()}]"
+            } else ""
             val couponNoteSuffix = if (appliedCouponCode.isNotBlank() && safeCouponDiscount > 0.0) {
                 " [Coupon: ${appliedCouponCode.uppercase()} (-₦${safeCouponDiscount.toInt()})]"
             } else ""
@@ -5641,13 +5752,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val baseVerificationNote = when (creditVerificationStatus) {
                 CreditVerificationStatus.CONFIRMED_CREDITED ->
-                    "ORDER & PAYMENT CONFIRMED — Shoppapp Credited via ${paymentMethod.title}$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
+                    "ORDER & PAYMENT CONFIRMED — Shoppapp Credited via ${paymentMethod.title}$walletNoteSuffix$promoNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix$bargainNoteSuffix"
                 CreditVerificationStatus.PAYMENT_FAILED_UNCREDITED ->
-                    "ORDER & PAYMENT FAILED — Shoppapp Account Not Yet Credited$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
+                    "ORDER & PAYMENT FAILED — Shoppapp Account Not Yet Credited$walletNoteSuffix$promoNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix$bargainNoteSuffix"
                 CreditVerificationStatus.NETWORK_DELAYED_PENDING ->
-                    "ORDER & PAYMENT FAILED (Network Delay) — Transfer Queued, Auto-Confirming Upon Credit$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
+                    "ORDER & PAYMENT FAILED (Network Delay) — Transfer Queued, Auto-Confirming Upon Credit$walletNoteSuffix$promoNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix$bargainNoteSuffix"
                 CreditVerificationStatus.PENDING_CREDIT ->
-                    "Order & Payment Receipt Submitted — Awaiting Shoppapp Account Credit Confirmation$walletNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix"
+                    "Order & Payment Receipt Submitted — Awaiting Shoppapp Account Credit Confirmation$walletNoteSuffix$promoNoteSuffix$couponNoteSuffix$loyaltyNoteSuffix$bargainNoteSuffix"
             }
 
             val isEscrowEligible = isCreditAlertReceived
@@ -5714,7 +5825,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         escrowReleaseAt = savedOrder.escrowReleaseAt,
                         walletAmountUsed = safeWalletUsed,
                         savedCardLast4 = savedCardLast4,
-                        partnerSplits = partnerSplits
+                        partnerSplits = partnerSplits,
+                        savingsBreakdown = initialSavingsBreakdown,
+                        orderLineSnapshots = initialLineSnapshots
                     )
                 )
                 if (isCreditAlertReceived) {
@@ -11824,15 +11937,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ?.toDoubleOrNull()
                 ?: 0.0
 
+            val prevEscrowMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+            val initialSavings = prevEscrowMeta.savingsBreakdown
+                .takeIf { it.hasAnySavings || it.deliveryFeeAmount > 0.0 || it.vatAmount > 0.0 }
+                ?: order.savingsBreakdown.takeIf { it.hasAnySavings || it.deliveryFeeAmount > 0.0 || it.vatAmount > 0.0 }
+                ?: OrderSavingsBreakdown.parseLegacyFromText(order.verificationNote, order.itemsSummary)
+            val effectiveDeliveryFee = if (extractedDeliveryFee > 0.0) extractedDeliveryFee else initialSavings.deliveryFeeAmount
+            val effectiveVat = initialSavings.vatAmount
+
             val previousTotal = order.totalAmount
             val substitutedProductsSubtotal = if (hasSubstitution) {
                 effectiveItems.sumOf { it.lineTotal }
             } else 0.0
-            val nextTotalAmount = if (hasSubstitution) {
-                (substitutedProductsSubtotal + extractedDeliveryFee).coerceAtLeast(0.0)
+            val substitutedProductsPromoSavings = if (hasSubstitution) {
+                effectiveItems.sumOf { it.linePromoSavings }
+            } else 0.0
+            val pricingPreview = if (hasSubstitution) {
+                initialSavings.computeAdjustedPayable(
+                    newProductsSubtotal = substitutedProductsSubtotal,
+                    newProductsPromoSavings = substitutedProductsPromoSavings,
+                    preservedDeliveryFee = effectiveDeliveryFee,
+                    preservedVat = effectiveVat
+                )
+            } else null
+            val nextTotalAmount = pricingPreview?.finalPayable ?: order.totalAmount
+            val nextSavingsBreakdown = if (pricingPreview != null) {
+                initialSavings.copy(
+                    productPromoDiscountAmount = maxOf(initialSavings.productPromoDiscountAmount, pricingPreview.newProductsPromoSavings),
+                    couponDiscountAmount = pricingPreview.appliedCouponDiscount,
+                    loyaltyDiscountAmount = pricingPreview.appliedLoyaltyDiscount,
+                    bargainDiscountAmount = pricingPreview.appliedBargainDiscount,
+                    initialSubtotalBeforeDiscounts = effectiveItems.sumOf { it.lineOriginalTotal },
+                    initialMerchandiseSubtotal = (pricingPreview.finalPayable - effectiveDeliveryFee - effectiveVat).coerceAtLeast(0.0),
+                    deliveryFeeAmount = effectiveDeliveryFee,
+                    vatAmount = effectiveVat
+                )
             } else {
-                order.totalAmount
+                initialSavings
             }
+            val nextLineSnapshots = if (hasSubstitution) {
+                effectiveItems.map { it.toSnapshot() }
+            } else {
+                prevEscrowMeta.orderLineSnapshots
+            }
+
             val nextCostTotal = if (hasSubstitution) {
                 effectiveItems.sumOf { it.product.costPrice * it.quantity.coerceAtLeast(1) }
             } else 0.0
@@ -11842,28 +11990,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 order.profit
             }
             val nextSummary = if (hasSubstitution) {
-                val lines = effectiveItems.joinToString(" + ") { item ->
+                val lines = effectiveItems.joinToString(";\n") { item ->
                     val uFmt = String.format(Locale.US, "%,.0f", item.unitPrice)
                     val lFmt = String.format(Locale.US, "%,.0f", item.lineTotal)
                     val qty = item.quantity.coerceAtLeast(1)
-                    if (qty > 1) {
-                        "${qty}x ${item.product.title} (${item.selectedBrand}, ${item.selectedSize}, ${item.selectedColor}) @ ₦$uFmt = ₦$lFmt"
-                    } else {
-                        "1x ${item.product.title} (${item.selectedBrand}, ${item.selectedSize}, ${item.selectedColor}) @ ₦$uFmt"
+                    val brandClean = item.selectedBrand.ifBlank { item.product.brand }
+                    val sizeClean = item.selectedSize.ifBlank { "Standard" }
+                    val colorClean = item.selectedColor.ifBlank { "Default" }
+                    "${qty}x ${item.product.title} ($brandClean, $sizeClean, $colorClean) @ ₦$uFmt each = ₦$lFmt"
+                }
+                val preservedTags = buildString {
+                    if (pricingPreview != null) {
+                        val totalPromo = pricingPreview.newProductsPromoSavings + pricingPreview.carriedProductPromoDiscount
+                        if (totalPromo > 0.0) append(" [Promo: -₦${totalPromo.toInt()}]")
+                        if (pricingPreview.appliedCouponDiscount > 0.0) {
+                            val code = initialSavings.appliedCouponCode.ifBlank { "PROMO" }
+                            append(" [Coupon: $code (-₦${pricingPreview.appliedCouponDiscount.toInt()})]")
+                        }
+                        if (pricingPreview.appliedLoyaltyDiscount > 0.0) {
+                            append(" [Loyalty: -₦${pricingPreview.appliedLoyaltyDiscount.toInt()}]")
+                        }
+                        if (pricingPreview.appliedBargainDiscount > 0.0) {
+                            append(" [Bargain: -₦${pricingPreview.appliedBargainDiscount.toInt()}]")
+                        }
                     }
                 }
-                "$lines [Substituted within 1h]"
+                "$lines$preservedTags [Substituted within 1h]"
             } else {
                 order.itemsSummary
             }
             val prevFmt = "₦${String.format(Locale.US, "%,.0f", previousTotal)}"
             val nextFmt = "₦${String.format(Locale.US, "%,.0f", nextTotalAmount)}"
+            val carriedSavingsSummary = pricingPreview?.takeIf { it.totalAllSavings > 0.0 }?.let { pv ->
+                buildList {
+                    val totalPromo = pv.newProductsPromoSavings + pv.carriedProductPromoDiscount
+                    if (totalPromo > 0.0) add("Promo -₦${String.format(Locale.US, "%,.0f", totalPromo)}")
+                    if (pv.appliedCouponDiscount > 0.0) {
+                        val code = initialSavings.appliedCouponCode.ifBlank { "Coupon" }
+                        add("$code -₦${String.format(Locale.US, "%,.0f", pv.appliedCouponDiscount)}")
+                    }
+                    if (pv.appliedLoyaltyDiscount > 0.0) add("Loyalty -₦${String.format(Locale.US, "%,.0f", pv.appliedLoyaltyDiscount)}")
+                    if (pv.appliedBargainDiscount > 0.0) add("Bargain -₦${String.format(Locale.US, "%,.0f", pv.appliedBargainDiscount)}")
+                }.joinToString(", ")
+            }.orEmpty()
             val priceDeltaNote = if (hasSubstitution) {
                 val delta = nextTotalAmount - previousTotal
+                val savingsPart = if (carriedSavingsSummary.isNotBlank()) " (Preserved: $carriedSavingsSummary)" else ""
                 when {
-                    delta > 50.0 -> " | Initial $prevFmt overridden → Updated Payable: $nextFmt (+₦${String.format(Locale.US, "%,.0f", delta)})"
-                    delta < -50.0 -> " | Initial $prevFmt overridden → Updated Payable: $nextFmt (-₦${String.format(Locale.US, "%,.0f", -delta)})"
-                    else -> " | Updated Payable: $nextFmt"
+                    delta > 50.0 -> " | Initial $prevFmt overridden → Updated Payable: $nextFmt (+₦${String.format(Locale.US, "%,.0f", delta)})$savingsPart"
+                    delta < -50.0 -> " | Initial $prevFmt overridden → Updated Payable: $nextFmt (-₦${String.format(Locale.US, "%,.0f", -delta)})$savingsPart"
+                    else -> " | Updated Payable: $nextFmt$savingsPart"
                 }
             } else ""
             val cleanChangeNote = buildString {
@@ -11871,7 +12047,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (hasSubstitution) {
                     val itemTitles = effectiveItems.joinToString(", ") {
                         val qty = it.quantity.coerceAtLeast(1)
-                        if (qty > 1) "${qty}x ${it.product.title}" else it.product.title
+                        val specs = "${it.selectedBrand.ifBlank { it.product.brand }}, ${it.selectedSize}, ${it.selectedColor}"
+                        "${qty}x ${it.product.title} ($specs)"
                     }
                     append("Substituted -> $itemTitles$priceDeltaNote (Paystack & notifications updated)")
                 }
@@ -11885,7 +12062,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // Detect whether an existing Paystack account/QR/link was active so we invalidate & regenerate it for the new amount
-            val prevEscrowMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
             val prevBatches = _orderPickupBatches.value.filter { it.parentOrderId == orderId }
             val hadStalePaystackChannel = hasSubstitution && (
                 _podGeneratedAccounts.value.containsKey(orderId) ||
@@ -11922,7 +12098,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     status = order.status,
                     timestamp = now,
                     note = cleanChangeNote
-                )
+                ),
+                savingsBreakdown = nextSavingsBreakdown,
+                orderLineSnapshots = nextLineSnapshots,
+                isSubstituted = hasSubstitution || order.isSubstituted,
+                substitutedAtMs = if (hasSubstitution) now else order.substitutedAtMs
             )
             val res = repository.updateOrderDetailsInDbAndCloud(updatedOrder)
             if (res.isSuccess) {
@@ -11943,7 +12123,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             virtualAccountExpiresAtMs = 0L,
                             doorstepQrPayload = "",
                             doorstepPaymentUrl = "",
-                            partnerSplits = emptyList()
+                            partnerSplits = emptyList(),
+                            savingsBreakdown = nextSavingsBreakdown,
+                            orderLineSnapshots = nextLineSnapshots,
+                            isSubstituted = true,
+                            substitutedAtMs = now
                         )
                     )
                     val curCheckoutAcct = _checkoutOneTimeAccount.value
@@ -11961,7 +12145,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 if (_activeReceipt.value?.orderId == orderId) {
-                    _activeReceipt.value = updatedOrder
+                    _activeReceipt.value = enrichOrderWithCreditState(updatedOrder)
                 }
                 val updatedBatches = _orderPickupBatches.value.map { batch ->
                     if (batch.parentOrderId == orderId) {
@@ -17348,6 +17532,96 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun syncOrderIntoTrackingAndReceipt(orderId: String, updatedOrderOverride: Order? = null) {
+        val base = updatedOrderOverride ?: allOrders.value.find { it.orderId == orderId } ?: return
+        val enriched = enrichOrderWithCreditState(base)
+        if (_activeReceipt.value?.orderId == orderId) {
+            _activeReceipt.value = enriched
+        }
+        val currentTracking = _orderTrackingState.value
+        if (currentTracking.searchedOrders.any { it.orderId == orderId }) {
+            _orderTrackingState.value = currentTracking.copy(
+                searchedOrders = currentTracking.searchedOrders.map {
+                    if (it.orderId == orderId) enriched else it
+                }
+            )
+        }
+    }
+
+    /**
+     * Launches the direct Paystack Card / USSD / Bank Merchant Payment Portal for a
+     * Payment-on-Arrival order ONLY after Admin Staff, Pickup Station Staff, or Dispatch Rider
+     * has activated the customer's Order ID.
+     */
+    fun launchActivatedArrivalCardUssdPortal(
+        orderId: String,
+        onResult: (Boolean, String, String, String) -> Unit
+    ) {
+        val ord = allOrders.value.find { it.orderId == orderId }
+        if (ord == null) {
+            onResult(false, "", "", "Order $orderId not found.")
+            return
+        }
+        val meta = _orderEscrowMetaMap.value[orderId]
+        val isArrivalActivated = ord.arrivalPaymentActivated || (meta?.arrivalPaymentActivated == true)
+        if (!isArrivalActivated) {
+            onResult(
+                false,
+                "",
+                "",
+                "Payment portal is LOCKED. Admin Staff at Pickup Station or Dispatch Rider must activate Order ID $orderId first."
+            )
+            return
+        }
+        if (ord.isCreditAlertConfirmed || ord.cashlessState != CashlessEscrowState.UNPAID) {
+            onResult(false, "", "", "Order $orderId is already settled (${ord.cashlessState.label}).")
+            return
+        }
+        viewModelScope.launch {
+            val existingUrl = ord.doorstepPaymentUrl.ifBlank { meta?.doorstepPaymentUrl.orEmpty() }
+            val existingRef = ord.paymentReference
+            val sbCfg = repository.supabaseSync.getConfig()
+            val profile = _storeProfile.value
+            val ref = existingRef.ifBlank { paystackGateway.generatePaystackReference(orderId) }
+            val rule = _partnerSubaccountRules.value.find { it.partnerId == ord.partnerId }
+            val res = paystackGateway.createCashlessPaystackPayment(
+                supabaseUrl = sbCfg.url,
+                supabaseAnonKey = sbCfg.anonKey,
+                overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                orderId = ord.orderId,
+                customerId = ord.customerId,
+                customerName = ord.customerName,
+                customerPhone = ord.customerPhone,
+                customerEmail = ord.customerEmail,
+                paymentMode = CashlessPaymentMode.ONLINE_CARD_USSD,
+                amountNaira = ord.totalAmount,
+                deliveryZone = ord.deliveryAddress,
+                partnerId = ord.partnerId,
+                partnerName = ord.partnerName,
+                subaccountCode = rule?.subaccountCode.orEmpty(),
+                partnerSplitNaira = ord.partnerNetPayout,
+                referenceOverride = ref,
+                callbackUrl = profile.paystackCallbackUrl
+            )
+            val resolvedUrl = res.authorizationUrl.ifBlank { existingUrl }
+            val resolvedRef = res.reference.ifBlank { ref }
+            val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+            setOrderEscrowMeta(
+                orderId,
+                prevMeta.copy(
+                    doorstepPaymentUrl = resolvedUrl.ifBlank { prevMeta.doorstepPaymentUrl },
+                    doorstepQrPayload = res.doorstepQrPayload.ifBlank { prevMeta.doorstepQrPayload }
+                )
+            )
+            syncOrderIntoTrackingAndReceipt(orderId)
+            if (resolvedUrl.isNotBlank()) {
+                onResult(true, resolvedUrl, resolvedRef, "Opening Paystack Merchant Payment Portal...")
+            } else {
+                onResult(false, "", resolvedRef, res.message.ifBlank { "Paystack portal link unavailable. Use 1-Time Transfer or QR/SMS above." })
+            }
+        }
+    }
+
     fun resolveOrderPaymentGroup(order: Order): CheckoutPaymentGroup {
         val raw = order.chosenPaymentGroup.ifBlank {
             _orderEscrowMetaMap.value[order.orderId]?.chosenPaymentGroup.orEmpty()
@@ -17707,6 +17981,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 action = "ARRIVAL_PAYMENT_BATCH_ACTIVATED",
                 summary = "${effectiveChannel.label} Batch #$nextBatchNumber ($activeBatchId) activated ($acctSuffix, QR/SMS generated, 1-Click Saved Card unlocked & pasted in Order Tracking)."
             )
+            syncOrderIntoTrackingAndReceipt(targetOrder.orderId, updatedOrderRecord)
             refreshCustomerOrderTracking(focusOrderId = targetOrder.orderId)
             onResult(true, enrichOrderWithCreditState(updatedOrderRecord), combinedResult, combinedResult.message)
         }
@@ -17908,7 +18183,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 targetEmail = ord.customerEmail,
                 audience = "CUSTOMER"
             )
-            onResult(true, otpPlain, "Payment Confirmed — Locked in Escrow! Delivery OTP: $otpPlain")
+            val enrichedConfirmed = enrichOrderWithCreditState(
+                ord.copy(
+                    status = OrderStatus.CONFIRMED,
+                    isCreditAlertConfirmed = true,
+                    creditVerificationStatus = CreditVerificationStatus.CONFIRMED_CREDITED,
+                    escrowStatus = EscrowStatus.HELD,
+                    escrowAmount = ord.totalAmount,
+                    escrowReleaseAt = releaseDeadline,
+                    cashlessState = CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
+                    deliveryOtpHash = otpHash,
+                    customerDeliveryOtpPlain = otpPlain
+                )
+            )
+            syncOrderIntoTrackingAndReceipt(orderId, enrichedConfirmed)
+            onResult(true, otpPlain, "Payment Confirmed — 4-Digit Payment Confirmation PIN issued: $otpPlain")
         }
     }
 
@@ -18076,7 +18365,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 targetEmail = ord.customerEmail,
                 audience = "CUSTOMER"
             )
-            onResult(true, "Delivery OTP verified! 1-Hour Product Inspection Escrow countdown is now active.")
+            val enrichedVerified = enrichOrderWithCreditState(
+                ord.copy(
+                    status = OrderStatus.DELIVERED,
+                    escrowStatus = EscrowStatus.DELIVERY_CONFIRMED,
+                    cashlessState = CashlessEscrowState.IN_ESCROW_1HR_INSPECTION,
+                    escrowAmount = prevMeta.escrowAmount.takeIf { it > 0.0 } ?: ord.totalAmount,
+                    deliveredAtMs = nowMs,
+                    otpVerifiedAtMs = nowMs,
+                    otpGpsCoords = gpsCoords,
+                    escrowExpiresAtMs = expiresAtMs,
+                    escrowReleaseAt = expiresAtMs
+                )
+            )
+            syncOrderIntoTrackingAndReceipt(orderId, enrichedVerified)
+            onResult(true, "4-Digit PIN verified & sent to Paystack! 1-Hour Escrow fund lock & countdown is now active.")
         }
     }
 

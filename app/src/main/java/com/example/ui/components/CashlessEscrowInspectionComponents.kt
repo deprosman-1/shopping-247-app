@@ -639,6 +639,7 @@ fun DoorstepCashlessPaymentSheet(
     storeProfile: com.example.data.model.StoreProfileConfig = com.example.data.model.StoreProfileConfig(),
     savedPaymentCards: List<SavedPaymentCard> = emptyList(),
     onPayWithSavedCard: (SavedPaymentCard) -> Unit = {},
+    onLaunchCardUssdPortal: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isPoaOrder = order.paymentMethod == PaymentMethod.CASH_ON_DELIVERY ||
@@ -730,6 +731,83 @@ fun DoorstepCashlessPaymentSheet(
                     "Locked until activated by Dispatch Rider at Doorstep with Order ID ${order.orderId}."
                 }
                 if (isArrivalUnlocked) {
+                    // Activated exact payment methods mirrored from Checkout Review & Pay
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
+                            enabled = true,
+                            onClick = {
+                                selectedTab = CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
+                                if (order.virtualAccountNumber.isBlank()) {
+                                    onGenerateDoorstepChannel(CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT)
+                                }
+                            },
+                            label = {
+                                Text("1-Time Paystack Transfer", fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("doorstep_mode_transfer_${order.orderId}")
+                        )
+                        FilterChip(
+                            selected = selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK,
+                            enabled = true,
+                            onClick = {
+                                selectedTab = CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK
+                                if (order.doorstepPaymentUrl.isBlank() && order.doorstepQrPayload.isBlank()) {
+                                    onGenerateDoorstepChannel(CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK)
+                                }
+                            },
+                            label = {
+                                Text("QR / SMS Link", fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("doorstep_mode_qr_${order.orderId}")
+                        )
+                        FilterChip(
+                            selected = selectedTab == CashlessPaymentMode.ONLINE_CARD_USSD,
+                            enabled = true,
+                            onClick = {
+                                selectedTab = CashlessPaymentMode.ONLINE_CARD_USSD
+                                onLaunchCardUssdPortal()
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.CreditCard, contentDescription = null, modifier = Modifier.size(14.dp))
+                            },
+                            label = {
+                                Text("Card / USSD / Bank Portal", fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("doorstep_mode_card_ussd_${order.orderId}")
+                        )
+                    }
+
+                    // Direct Merchant Payment Portal launcher (Card / USSD / Bank Transfer)
+                    Button(
+                        onClick = onLaunchCardUssdPortal,
+                        colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("open_activated_card_ussd_portal_${order.orderId}")
+                    ) {
+                        Icon(Icons.Default.CreditCard, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Open Paystack Portal (Card / USSD / Bank) • ${nairaFmt.format(order.totalAmount)}",
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.5.sp
+                        )
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = PaystackTeal.copy(alpha = 0.10f),
@@ -740,13 +818,13 @@ fun DoorstepCashlessPaymentSheet(
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                text = "AUTO-PASTED MERCHANT BANK DIRECT PAYMENT PORTAL",
+                                text = "ACTIVATED MERCHANT BANK DIRECT PAYMENT PORTAL",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Black,
                                 color = PaystackTeal
                             )
                             Text(
-                                text = "Chosen Channel: ${if (isPickupChannel) "Pickup Station" else "Doorstep Delivery"} • ${order.cashlessPaymentMode.title}",
+                                text = "All Checkout Payment Methods Enabled • Channel: ${if (isPickupChannel) "Pickup Station" else "Doorstep Delivery"}",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -1156,13 +1234,13 @@ fun CustomerDeliveryOtpBanner(
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "4-DIGIT DELIVERY HANDOVER OTP",
+                    text = "4-DIGIT PAYMENT CONFIRMATION PIN",
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Black,
                     color = SuccessGreen
                 )
                 Text(
-                    text = "Share ONLY with rider upon receiving sealed item to start your 1-Hour Inspection Escrow.",
+                    text = "Paystack confirmed your payment! Give this 4-digit PIN to the Doorstep Rider or Pickup Station Admin Staff to send back to Paystack and resume your 1-Hour Escrow fund lock & countdown.",
                     fontSize = 10.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

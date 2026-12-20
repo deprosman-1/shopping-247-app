@@ -21,15 +21,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -64,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -329,6 +333,56 @@ fun AdminArrivalPaymentMonitorDashboard(
                                 order = matchedPreviewOrder,
                                 catalogProducts = catalogProducts,
                                 tagPrefix = "admin_preview_item_${matchedPreviewOrder.orderId}"
+                            )
+                            val previewOverrideChannel = when (channelModeKey) {
+                                "PICKUP_STATION" -> ArrivalPaymentChannel.PICKUP_STATION
+                                "DOORSTEP_DELIVERY" -> ArrivalPaymentChannel.DOORSTEP_DELIVERY
+                                else -> null
+                            }
+                            if (!matchedPreviewOrder.isCreditAlertConfirmed && matchedPreviewOrder.cashlessState == CashlessEscrowState.UNPAID) {
+                                Button(
+                                    onClick = {
+                                        viewModel.activateArrivalPaymentByOrderIdOrCustomer(
+                                            orderIdOrCustomerQuery = matchedPreviewOrder.orderId,
+                                            channelOverride = previewOverrideChannel,
+                                            actorRole = "ADMIN",
+                                            doorstepMode = null
+                                        ) { ok, updatedOrd, _, msg ->
+                                            actionFeedback = ok to msg
+                                            if (ok && updatedOrd != null && matchedPreviewBatch == null) {
+                                                activationInput = updatedOrd.orderId
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_monitor_inline_activate_btn")
+                                ) {
+                                    Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (matchedPreviewOrder.arrivalPaymentActivated) {
+                                            "Re-Send & Refresh Activated Payment Methods (Batch #${matchedPreviewOrder.arrivalActivationBatchCount + 1})"
+                                        } else {
+                                            "Payment Activation — Send All Methods to Customer"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
+                            AdminConfirmationPinVerificationBox(
+                                order = matchedPreviewOrder,
+                                viewModel = viewModel,
+                                actorRole = "ADMIN",
+                                onFeedback = { ok, msg ->
+                                    actionFeedback = ok to msg
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
                             )
                         }
                     }
@@ -786,6 +840,16 @@ fun AdminArrivalPaymentMonitorDashboard(
                                     color = SuccessGreen
                                 )
                             }
+                            AdminConfirmationPinVerificationBox(
+                                order = ord,
+                                viewModel = viewModel,
+                                actorRole = "ADMIN",
+                                tagPrefix = "admin_card_pin",
+                                onFeedback = { ok, msg ->
+                                    actionFeedback = ok to msg
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            )
                         }
                     }
                 }
@@ -1089,6 +1153,17 @@ fun FullScreenPaymentActivationDialog(
                                         }
                                     }
                                 }
+
+                                AdminConfirmationPinVerificationBox(
+                                    order = matchedOrder,
+                                    viewModel = viewModel,
+                                    actorRole = actorRole,
+                                    tagPrefix = "fullscreen_pin",
+                                    onFeedback = { ok, msg ->
+                                        actionFeedback = ok to msg
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                )
                             }
                         }
                     }
@@ -1224,5 +1299,152 @@ private fun MonitorPill(
             color = color,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
+    }
+}
+
+@Composable
+fun AdminConfirmationPinVerificationBox(
+    order: Order,
+    viewModel: MainViewModel,
+    actorRole: String,
+    onFeedback: (Boolean, String) -> Unit,
+    modifier: Modifier = Modifier,
+    tagPrefix: String = "admin_pin"
+) {
+    val isAwaitingPin = order.isCreditAlertConfirmed &&
+        order.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY
+    val isCountdownActive = order.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION ||
+        order.cashlessState == CashlessEscrowState.RELEASED
+    if (!isAwaitingPin && !isCountdownActive) return
+
+    if (isCountdownActive) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = SuccessGreen.copy(alpha = 0.14f),
+            border = BorderStroke(1.2.dp, SuccessGreen),
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("${tagPrefix}_verified_badge_${order.orderId}")
+        ) {
+            Row(
+                modifier = Modifier.padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Verified,
+                    contentDescription = "PIN Verified",
+                    tint = SuccessGreen,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (order.cashlessState == CashlessEscrowState.RELEASED) {
+                            "4-DIGIT PIN VERIFIED • ESCROW RELEASED"
+                        } else {
+                            "4-DIGIT PIN SENT TO PAYSTACK • 1-HR ESCROW LOCK & COUNTDOWN ACTIVE"
+                        },
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = SuccessGreen
+                    )
+                    Text(
+                        text = "Payment confirmation completed via ${order.orderId}.",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    var pinInput by rememberSaveable(order.orderId) { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = AccentGold.copy(alpha = 0.12f),
+        border = BorderStroke(1.3.dp, AccentGold),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("${tagPrefix}_verification_box_${order.orderId}")
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Pin,
+                    contentDescription = "4-Digit Confirmation PIN",
+                    tint = Color(0xFFB45309),
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "4-DIGIT PAYMENT CONFIRMATION PIN (SEND TO PAYSTACK)",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color(0xFFB45309)
+                )
+            }
+            Text(
+                text = "Paystack confirmed payment and sent a 4-digit PIN to the customer's Order Tracking Page. Enter the PIN here and tap Send so Paystack resumes the 1-hour escrow fund lock & countdown.",
+                fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = pinInput,
+                    onValueChange = { pinInput = it.filter { c -> c.isDigit() }.take(4) },
+                    label = { Text("4-Digit PIN") },
+                    placeholder = { Text("0000") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("${tagPrefix}_input_${order.orderId}")
+                )
+                Button(
+                    enabled = pinInput.length == 4 && !isSubmitting,
+                    onClick = {
+                        isSubmitting = true
+                        viewModel.submitRiderDeliveryOtp(
+                            orderId = order.orderId,
+                            otpInput = pinInput,
+                            riderId = actorRole
+                        ) { ok, msg ->
+                            isSubmitting = false
+                            if (ok) pinInput = ""
+                            onFeedback(ok, msg)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PaystackNavy),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 52.dp)
+                        .testTag("${tagPrefix}_send_btn_${order.orderId}")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Send PIN to Paystack",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isSubmitting) "Sending..." else "Send to Paystack",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+            }
+        }
     }
 }

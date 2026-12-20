@@ -358,6 +358,44 @@ data class Product(
             calculated
         }
     }
+
+    fun calculateUndiscountedPrice(
+        selectedBrand: String = brand,
+        selectedSize: String = availableSizes.firstOrNull() ?: "",
+        selectedColor: String = availableColors.firstOrNull()?.name ?: ""
+    ): Double {
+        val matchedVariant = resolveVariantPriceEntry(selectedBrand, selectedSize, selectedColor)
+        if (matchedVariant != null && matchedVariant.amount > 0.0) {
+            return matchedVariant.amount
+        }
+
+        var multiplier = 1.0
+        if (selectedBrand.contains("Pro", ignoreCase = true) || selectedBrand.contains("Luxury", ignoreCase = true) || selectedBrand.contains("Apple", ignoreCase = true) || selectedBrand.contains("Gucci", ignoreCase = true)) {
+            multiplier += 0.25
+        } else if (selectedBrand.contains("Plus", ignoreCase = true) || selectedBrand.contains("Nike", ignoreCase = true)) {
+            multiplier += 0.15
+        }
+
+        val cleanSizeDigits = selectedSize.filter { it.isDigit() }
+        val sizeNum = cleanSizeDigits.toIntOrNull()
+        val firstSizeNum = availableSizes.firstOrNull()?.filter { it.isDigit() }?.toIntOrNull()
+        if (sizeNum != null && firstSizeNum != null) {
+            if (sizeNum > firstSizeNum) {
+                val diff = sizeNum - firstSizeNum
+                multiplier += (diff * 0.015).coerceIn(0.0, 0.35)
+            }
+        } else if (sizeNum != null) {
+            val baseSizeRef = 35.0
+            val diff = sizeNum - baseSizeRef
+            multiplier += (diff * 0.015).coerceIn(-0.15, 0.35)
+        } else if (selectedSize.contains("XL") || selectedSize.contains("256") || selectedSize.contains("1kg")) {
+            multiplier += 0.15
+        } else if (selectedSize.contains("XXL") || selectedSize.contains("512") || selectedSize.contains("2kg")) {
+            multiplier += 0.30
+        }
+
+        return (basePrice * multiplier).coerceAtLeast(0.0)
+    }
 }
 
 data class Customer(
@@ -522,8 +560,225 @@ data class Order(
     val arrivalActivationBatchCount: Int = 0,
     val arrivalActivatedByRole: String = "",
     val arrivalActivatedAtMs: Long = 0L,
-    val sourcingOrigin: ProductSourcingOrigin = ProductSourcingOrigin.LOCAL_SOURCED
+    val sourcingOrigin: ProductSourcingOrigin = ProductSourcingOrigin.LOCAL_SOURCED,
+    val savingsBreakdown: OrderSavingsBreakdown = OrderSavingsBreakdown(),
+    val orderLineSnapshots: List<SubstitutedItemSnapshot> = emptyList(),
+    val isSubstituted: Boolean = false,
+    val substitutedAtMs: Long = 0L
 )
+
+@Immutable
+data class SubstitutionPricingPreview(
+    val newProductsSubtotal: Double,
+    val newProductsPromoSavings: Double,
+    val carriedProductPromoDiscount: Double,
+    val appliedCouponDiscount: Double,
+    val appliedLoyaltyDiscount: Double,
+    val appliedBargainDiscount: Double,
+    val deliveryFee: Double,
+    val vatAmount: Double,
+    val finalPayable: Double
+) {
+    val totalPreservedDiscounts: Double
+        get() = (carriedProductPromoDiscount + appliedCouponDiscount + appliedLoyaltyDiscount + appliedBargainDiscount).coerceAtLeast(0.0)
+    val totalAllSavings: Double
+        get() = (newProductsPromoSavings + totalPreservedDiscounts).coerceAtLeast(0.0)
+    val hasAnyDiscountOrEarning: Boolean
+        get() = totalAllSavings > 0.01
+}
+
+@Immutable
+data class OrderSavingsBreakdown(
+    val productPromoDiscountAmount: Double = 0.0,
+    val appliedCouponCode: String = "",
+    val couponDiscountAmount: Double = 0.0,
+    val loyaltyDiscountAmount: Double = 0.0,
+    val loyaltyOfferLabel: String = "",
+    val bargainDiscountAmount: Double = 0.0,
+    val initialSubtotalBeforeDiscounts: Double = 0.0,
+    val initialMerchandiseSubtotal: Double = 0.0,
+    val deliveryFeeAmount: Double = 0.0,
+    val vatAmount: Double = 0.0
+) {
+    val totalOrderLevelSavings: Double
+        get() = (couponDiscountAmount + loyaltyDiscountAmount + bargainDiscountAmount).coerceAtLeast(0.0)
+    val totalAllSavings: Double
+        get() = (productPromoDiscountAmount + couponDiscountAmount + loyaltyDiscountAmount + bargainDiscountAmount).coerceAtLeast(0.0)
+    val hasAnySavings: Boolean
+        get() = totalAllSavings > 0.01
+
+    fun computeAdjustedPayable(
+        newProductsSubtotal: Double,
+        newProductsPromoSavings: Double = 0.0,
+        preservedDeliveryFee: Double = deliveryFeeAmount,
+        preservedVat: Double = vatAmount
+    ): SubstitutionPricingPreview {
+        val safeSubtotal = newProductsSubtotal.coerceAtLeast(0.0)
+        val safeNewPromo = newProductsPromoSavings.coerceAtLeast(0.0)
+        val carriedProductPromo = (productPromoDiscountAmount - safeNewPromo)
+            .coerceIn(0.0, safeSubtotal)
+        val afterPromo = (safeSubtotal - carriedProductPromo).coerceAtLeast(0.0)
+        val appliedCoupon = couponDiscountAmount.coerceIn(0.0, afterPromo)
+        val afterCoupon = (afterPromo - appliedCoupon).coerceAtLeast(0.0)
+        val appliedLoyalty = loyaltyDiscountAmount.coerceIn(0.0, afterCoupon)
+        val afterLoyalty = (afterCoupon - appliedLoyalty).coerceAtLeast(0.0)
+        val appliedBargain = bargainDiscountAmount.coerceIn(0.0, afterLoyalty)
+        val netMerchandise = (afterLoyalty - appliedBargain).coerceAtLeast(0.0)
+        val safeDelivery = preservedDeliveryFee.coerceAtLeast(0.0)
+        val safeVat = preservedVat.coerceAtLeast(0.0)
+        val finalPayable = (netMerchandise + safeDelivery + safeVat).coerceAtLeast(0.0)
+
+        return SubstitutionPricingPreview(
+            newProductsSubtotal = safeSubtotal,
+            newProductsPromoSavings = safeNewPromo,
+            carriedProductPromoDiscount = carriedProductPromo,
+            appliedCouponDiscount = appliedCoupon,
+            appliedLoyaltyDiscount = appliedLoyalty,
+            appliedBargainDiscount = appliedBargain,
+            deliveryFee = safeDelivery,
+            vatAmount = safeVat,
+            finalPayable = finalPayable
+        )
+    }
+
+    fun toJsonString(): String = org.json.JSONObject().apply {
+        put("productPromoDiscountAmount", productPromoDiscountAmount)
+        put("appliedCouponCode", appliedCouponCode)
+        put("couponDiscountAmount", couponDiscountAmount)
+        put("loyaltyDiscountAmount", loyaltyDiscountAmount)
+        put("loyaltyOfferLabel", loyaltyOfferLabel)
+        put("bargainDiscountAmount", bargainDiscountAmount)
+        put("initialSubtotalBeforeDiscounts", initialSubtotalBeforeDiscounts)
+        put("initialMerchandiseSubtotal", initialMerchandiseSubtotal)
+        put("deliveryFeeAmount", deliveryFeeAmount)
+        put("vatAmount", vatAmount)
+    }.toString()
+
+    companion object {
+        fun fromJsonString(raw: String?): OrderSavingsBreakdown {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isBlank() || clean == "null" || clean == "{}") return OrderSavingsBreakdown()
+            return try {
+                val o = org.json.JSONObject(clean)
+                OrderSavingsBreakdown(
+                    productPromoDiscountAmount = o.optDouble("productPromoDiscountAmount", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    appliedCouponCode = o.optString("appliedCouponCode", ""),
+                    couponDiscountAmount = o.optDouble("couponDiscountAmount", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    loyaltyDiscountAmount = o.optDouble("loyaltyDiscountAmount", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    loyaltyOfferLabel = o.optString("loyaltyOfferLabel", ""),
+                    bargainDiscountAmount = o.optDouble("bargainDiscountAmount", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    initialSubtotalBeforeDiscounts = o.optDouble("initialSubtotalBeforeDiscounts", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    initialMerchandiseSubtotal = o.optDouble("initialMerchandiseSubtotal", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    deliveryFeeAmount = o.optDouble("deliveryFeeAmount", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                    vatAmount = o.optDouble("vatAmount", 0.0).takeIf { !it.isNaN() } ?: 0.0
+                )
+            } catch (_: Exception) {
+                OrderSavingsBreakdown()
+            }
+        }
+
+        fun parseLegacyFromText(vararg sources: String): OrderSavingsBreakdown {
+            val combined = sources.filter { it.isNotBlank() }.joinToString(" ")
+            if (combined.isBlank()) return OrderSavingsBreakdown()
+            val couponMatch = Regex("""\[Coupon:\s*([^\s(-]+)\s*\(-₦([\d,]+(?:\.\d+)?)\)\]""", RegexOption.IGNORE_CASE).find(combined)
+            val loyaltyMatch = Regex("""\[(?:Regular Customer[^\]]*Loyalty[^\]]*|Loyalty:[^\]]*)\(-₦([\d,]+(?:\.\d+)?)\)\]""", RegexOption.IGNORE_CASE).find(combined)
+            val bargainMatch = Regex("""\[Bargain:\s*-₦([\d,]+(?:\.\d+)?)\]""", RegexOption.IGNORE_CASE).find(combined)
+            val promoMatch = Regex("""\[Promo:\s*-₦([\d,]+(?:\.\d+)?)\]""", RegexOption.IGNORE_CASE).find(combined)
+            fun parseAmt(raw: String?): Double = raw?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            return OrderSavingsBreakdown(
+                productPromoDiscountAmount = parseAmt(promoMatch?.groupValues?.getOrNull(1)),
+                appliedCouponCode = couponMatch?.groupValues?.getOrNull(1).orEmpty(),
+                couponDiscountAmount = parseAmt(couponMatch?.groupValues?.getOrNull(2)),
+                loyaltyDiscountAmount = parseAmt(loyaltyMatch?.groupValues?.getOrNull(1)),
+                loyaltyOfferLabel = if (loyaltyMatch != null) "Loyalty Offer" else "",
+                bargainDiscountAmount = parseAmt(bargainMatch?.groupValues?.getOrNull(1))
+            )
+        }
+    }
+}
+
+@Immutable
+data class SubstitutedItemSnapshot(
+    val productId: String = "",
+    val title: String = "",
+    val brand: String = "",
+    val size: String = "",
+    val colorName: String = "",
+    val colorHex: String = "",
+    val imageUrl: String = "",
+    val quantity: Int = 1,
+    val originalUnitPrice: Double = 0.0,
+    val unitPrice: Double = 0.0,
+    val discountPercent: Int = 0,
+    val sku: String = "",
+    val category: String = "",
+    val isSubstituted: Boolean = false
+) {
+    val lineTotal: Double get() = unitPrice.coerceAtLeast(0.0) * quantity.coerceAtLeast(1)
+    val effectiveOriginalUnitPrice: Double get() = maxOf(originalUnitPrice, unitPrice)
+    val unitPromoSavings: Double get() = (effectiveOriginalUnitPrice - unitPrice).coerceAtLeast(0.0)
+
+    companion object {
+        fun listToJsonString(list: List<SubstitutedItemSnapshot>): String {
+            if (list.isEmpty()) return ""
+            val arr = org.json.JSONArray()
+            list.forEach { s ->
+                arr.put(org.json.JSONObject().apply {
+                    put("productId", s.productId)
+                    put("title", s.title)
+                    put("brand", s.brand)
+                    put("size", s.size)
+                    put("colorName", s.colorName)
+                    put("colorHex", s.colorHex)
+                    put("imageUrl", s.imageUrl)
+                    put("quantity", s.quantity)
+                    put("originalUnitPrice", s.originalUnitPrice)
+                    put("unitPrice", s.unitPrice)
+                    put("discountPercent", s.discountPercent)
+                    put("sku", s.sku)
+                    put("category", s.category)
+                    put("isSubstituted", s.isSubstituted)
+                })
+            }
+            return arr.toString()
+        }
+
+        fun listFromJsonString(raw: String?): List<SubstitutedItemSnapshot> {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isBlank() || clean == "null" || clean == "[]") return emptyList()
+            return try {
+                val arr = org.json.JSONArray(clean)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val title = o.optString("title", "")
+                        if (title.isBlank()) continue
+                        add(
+                            SubstitutedItemSnapshot(
+                                productId = o.optString("productId", ""),
+                                title = title,
+                                brand = o.optString("brand", ""),
+                                size = o.optString("size", ""),
+                                colorName = o.optString("colorName", ""),
+                                colorHex = o.optString("colorHex", ""),
+                                imageUrl = o.optString("imageUrl", ""),
+                                quantity = o.optInt("quantity", 1).coerceAtLeast(1),
+                                originalUnitPrice = o.optDouble("originalUnitPrice", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                                unitPrice = o.optDouble("unitPrice", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                                discountPercent = o.optInt("discountPercent", 0).coerceAtLeast(0),
+                                sku = o.optString("sku", ""),
+                                category = o.optString("category", ""),
+                                isSubstituted = o.optBoolean("isSubstituted", false)
+                            )
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+}
 
 @Immutable
 data class SubstitutedOrderItem(
@@ -536,9 +791,45 @@ data class SubstitutedOrderItem(
         selectedBrand = selectedBrand,
         selectedSize = selectedSize,
         selectedColor = selectedColor
+    ),
+    val originalUnitPrice: Double = product.calculateUndiscountedPrice(
+        selectedBrand = selectedBrand,
+        selectedSize = selectedSize,
+        selectedColor = selectedColor
+    ).coerceAtLeast(unitPrice),
+    val discountPercent: Int = product.discountPercent,
+    val imageUrl: String = product.resolveColorImageUrl(
+        colorName = selectedColor,
+        selectedBrand = selectedBrand,
+        selectedSize = selectedSize
     )
 ) {
     val lineTotal: Double get() = (unitPrice.coerceAtLeast(0.0) * quantity.coerceAtLeast(1))
+    val lineOriginalTotal: Double get() = (originalUnitPrice.coerceAtLeast(unitPrice) * quantity.coerceAtLeast(1))
+    val linePromoSavings: Double get() = (lineOriginalTotal - lineTotal).coerceAtLeast(0.0)
+    val resolvedColorHex: String
+        get() = product.availableColors.firstOrNull { it.name.equals(selectedColor, ignoreCase = true) }?.hex
+            ?: product.variantPrices.firstOrNull { it.colorName.equals(selectedColor, ignoreCase = true) }?.colorHex
+            ?: "#6B7280"
+
+    fun toSnapshot(): SubstitutedItemSnapshot = SubstitutedItemSnapshot(
+        productId = product.id,
+        title = product.title,
+        brand = selectedBrand.ifBlank { product.brand },
+        size = selectedSize.ifBlank { "Standard" },
+        colorName = selectedColor.ifBlank { "Default" },
+        colorHex = resolvedColorHex,
+        imageUrl = imageUrl.ifBlank {
+            product.resolveColorImageUrl(selectedColor, selectedBrand, selectedSize)
+        },
+        quantity = quantity.coerceAtLeast(1),
+        originalUnitPrice = originalUnitPrice.coerceAtLeast(unitPrice),
+        unitPrice = unitPrice.coerceAtLeast(0.0),
+        discountPercent = discountPercent.coerceAtLeast(0),
+        sku = product.sku,
+        category = product.category,
+        isSubstituted = true
+    )
 }
 
 data class SupabaseConfig(

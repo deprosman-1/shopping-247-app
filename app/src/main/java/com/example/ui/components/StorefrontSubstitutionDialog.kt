@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -66,6 +67,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.MainViewModel
 import com.example.data.model.Order
+import com.example.data.model.OrderSavingsBreakdown
 import com.example.data.model.Product
 import com.example.data.model.SubstitutedOrderItem
 import com.example.ui.theme.AccentGold
@@ -88,13 +90,17 @@ fun StorefrontSubstitutionDialog(
     val nairaFmt = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
     }
-    val preservedDeliveryFee = remember(order.deliveryAddress) {
-        DELIVERY_FEE_REGEX.find(order.deliveryAddress)
+    val preservedDeliveryFee = remember(order.deliveryAddress, order.savingsBreakdown) {
+        val fromAddr = DELIVERY_FEE_REGEX.find(order.deliveryAddress)
             ?.groupValues
             ?.getOrNull(1)
             ?.replace(",", "")
             ?.toDoubleOrNull()
-            ?: 0.0
+        if (fromAddr != null && fromAddr > 0.0) fromAddr else order.savingsBreakdown.deliveryFeeAmount
+    }
+    val initialSavings = remember(order) {
+        order.savingsBreakdown.takeIf { it.hasAnySavings || it.vatAmount > 0.0 || it.deliveryFeeAmount > 0.0 }
+            ?: OrderSavingsBreakdown.parseLegacyFromText(order.verificationNote, order.itemsSummary)
     }
 
     var searchQuery by remember { mutableStateOf("") }
@@ -115,16 +121,23 @@ fun StorefrontSubstitutionDialog(
         val scoped = if (selectedCategory == "All") activeCatalog else activeCatalog.filter {
             it.category.equals(selectedCategory, ignoreCase = true)
         }
-        listOf("All") + scoped.map { it.brand.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+        listOf("All") + scoped.flatMap { listOf(it.brand) + it.availableBrands }
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
     }
     val filteredCatalog = remember(activeCatalog, searchQuery, selectedCategory, selectedBrand) {
         val q = searchQuery.trim()
         activeCatalog.filter { prod ->
             val catOk = selectedCategory == "All" || prod.category.equals(selectedCategory, ignoreCase = true)
-            val brandOk = selectedBrand == "All" || prod.brand.equals(selectedBrand, ignoreCase = true)
+            val brandOk = selectedBrand == "All" ||
+                prod.brand.equals(selectedBrand, ignoreCase = true) ||
+                prod.availableBrands.any { it.equals(selectedBrand, ignoreCase = true) }
             val queryOk = q.isBlank() ||
                 prod.title.contains(q, ignoreCase = true) ||
                 prod.brand.contains(q, ignoreCase = true) ||
+                prod.availableBrands.any { it.contains(q, ignoreCase = true) } ||
                 prod.category.contains(q, ignoreCase = true) ||
                 prod.sku.contains(q, ignoreCase = true) ||
                 prod.description.contains(q, ignoreCase = true)
@@ -134,7 +147,14 @@ fun StorefrontSubstitutionDialog(
 
     val selectedItems = selectedMap.values.toList()
     val newProductsSubtotal = selectedItems.sumOf { it.lineTotal }
-    val newPayableAmount = (newProductsSubtotal + preservedDeliveryFee).coerceAtLeast(0.0)
+    val newProductsPromoSavings = selectedItems.sumOf { it.linePromoSavings }
+    val pricingPreview = initialSavings.computeAdjustedPayable(
+        newProductsSubtotal = newProductsSubtotal,
+        newProductsPromoSavings = newProductsPromoSavings,
+        preservedDeliveryFee = preservedDeliveryFee,
+        preservedVat = initialSavings.vatAmount
+    )
+    val newPayableAmount = pricingPreview.finalPayable
     val totalSelectedUnits = selectedItems.sumOf { it.quantity }
 
     Dialog(
@@ -350,6 +370,13 @@ fun StorefrontSubstitutionDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 selectedItems.forEach { item ->
+                                    val thumbReq = ProductImageHelper.rememberImageRequest(
+                                        imageUrl = item.imageUrl.ifBlank {
+                                            item.product.resolveColorImageUrl(item.selectedColor, item.selectedBrand, item.selectedSize)
+                                        },
+                                        category = item.product.category,
+                                        title = item.product.title
+                                    )
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = CyberCyan.copy(alpha = 0.14f),
@@ -357,15 +384,33 @@ fun StorefrontSubstitutionDialog(
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(start = 8.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+                                            modifier = Modifier.padding(start = 6.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
                                         ) {
-                                            Text(
-                                                text = "${item.quantity}x ${item.product.title}",
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                            AsyncImage(
+                                                model = thumbReq,
+                                                contentDescription = item.product.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(RoundedCornerShape(6.dp))
                                             )
+                                            Spacer(Modifier.width(6.dp))
+                                            Column(modifier = Modifier.padding(end = 2.dp)) {
+                                                Text(
+                                                    text = "${item.quantity}x ${item.product.title}",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${item.selectedBrand.ifBlank { item.product.brand }} • ${item.selectedSize} • ${item.selectedColor} • ${nairaFmt.format(item.lineTotal)}",
+                                                    fontSize = 9.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                             IconButton(
                                                 onClick = { selectedMap.remove(item.product.id) },
                                                 modifier = Modifier.size(48.dp)
@@ -416,6 +461,100 @@ fun StorefrontSubstitutionDialog(
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
+                            if (pricingPreview.carriedProductPromoDiscount > 0.0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Preserved Product Promo / Discount",
+                                        fontSize = 10.5.sp,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "-${nairaFmt.format(pricingPreview.carriedProductPromoDiscount)}",
+                                        fontSize = 10.5.sp,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            } else if (pricingPreview.newProductsPromoSavings > 0.0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Item Promo Discount (already applied)",
+                                        fontSize = 10.5.sp,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "-${nairaFmt.format(pricingPreview.newProductsPromoSavings)}",
+                                        fontSize = 10.5.sp,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
+                            if (pricingPreview.appliedCouponDiscount > 0.0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Preserved Coupon (${initialSavings.appliedCouponCode.ifBlank { "PROMO" }})",
+                                        fontSize = 10.5.sp,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "-${nairaFmt.format(pricingPreview.appliedCouponDiscount)}",
+                                        fontSize = 10.5.sp,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
+                            if (pricingPreview.appliedLoyaltyDiscount > 0.0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Preserved ${initialSavings.loyaltyOfferLabel.ifBlank { "Loyalty Offer" }}",
+                                        fontSize = 10.5.sp,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "-${nairaFmt.format(pricingPreview.appliedLoyaltyDiscount)}",
+                                        fontSize = 10.5.sp,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
+                            if (pricingPreview.appliedBargainDiscount > 0.0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Preserved Bargain Earnings",
+                                        fontSize = 10.5.sp,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "-${nairaFmt.format(pricingPreview.appliedBargainDiscount)}",
+                                        fontSize = 10.5.sp,
+                                        color = SuccessGreen,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
                             if (preservedDeliveryFee > 0.0) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -428,6 +567,23 @@ fun StorefrontSubstitutionDialog(
                                     )
                                     Text(
                                         text = nairaFmt.format(preservedDeliveryFee),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            if (pricingPreview.vatAmount > 0.0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "VAT (preserved)",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = nairaFmt.format(pricingPreview.vatAmount),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -451,7 +607,11 @@ fun StorefrontSubstitutionDialog(
                                         color = SuccessGreen
                                     )
                                     Text(
-                                        text = "Overrides initial price in Paystack & all order notifications",
+                                        text = if (pricingPreview.hasAnyDiscountOrEarning) {
+                                            "Reflects promo, discount, loyalty & bargain earnings • Synced to Paystack"
+                                        } else {
+                                            "Overrides initial price in Paystack & all order notifications"
+                                        },
                                         fontSize = 9.5.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -518,7 +678,13 @@ private fun StorefrontSubstitutionProductCard(
     onAddOrUpdate: (SubstitutedOrderItem) -> Unit,
     onRemove: () -> Unit
 ) {
-    val activeBrand = selection?.selectedBrand ?: product.brand
+    val brandChoices = remember(product) {
+        (listOf(product.brand) + product.availableBrands + product.variantPrices.map { it.brand })
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+    val activeBrand = selection?.selectedBrand ?: (brandChoices.firstOrNull() ?: product.brand)
     val activeSize = selection?.selectedSize ?: (product.availableSizes.firstOrNull() ?: "Standard")
     val activeColor = selection?.selectedColor ?: (product.availableColors.firstOrNull()?.name ?: "Default")
     val effectiveUnitPrice = remember(product, activeBrand, activeSize, activeColor) {
@@ -529,15 +695,17 @@ private fun StorefrontSubstitutionProductCard(
         )
     }
     val originalUnitPrice = remember(product, activeBrand, activeSize, activeColor) {
-        product.calculatePrice(
+        product.calculateUndiscountedPrice(
             selectedBrand = activeBrand,
             selectedSize = activeSize,
-            promoDiscountPercent = 0,
             selectedColor = activeColor
-        )
+        ).coerceAtLeast(effectiveUnitPrice)
+    }
+    val resolvedImgUrl = remember(product, activeColor, activeBrand, activeSize) {
+        product.resolveColorImageUrl(activeColor, activeBrand, activeSize)
     }
     val imgModel = ProductImageHelper.rememberImageRequest(
-        imageUrl = product.resolveColorImageUrl(activeColor, activeBrand, activeSize),
+        imageUrl = resolvedImgUrl,
         category = product.category,
         title = product.title
     )
@@ -563,7 +731,10 @@ private fun StorefrontSubstitutionProductCard(
                             selectedBrand = activeBrand,
                             selectedSize = activeSize,
                             selectedColor = activeColor,
-                            unitPrice = effectiveUnitPrice
+                            unitPrice = effectiveUnitPrice,
+                            originalUnitPrice = originalUnitPrice,
+                            discountPercent = product.discountPercent,
+                            imageUrl = resolvedImgUrl
                         )
                     )
                 }
@@ -599,7 +770,7 @@ private fun StorefrontSubstitutionProductCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${product.brand} • ${product.category}",
+                        text = "$activeBrand • ${product.category}",
                         fontSize = 10.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -646,38 +817,123 @@ private fun StorefrontSubstitutionProductCard(
                 }
             }
 
-            // Quick size / color pickers when selected
-            if (isSelected && (product.availableSizes.size > 1 || product.availableColors.size > 1)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Full brand, size, and color swatch pickers when selected
+            if (isSelected) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (product.availableSizes.size > 1) {
-                        product.availableSizes.forEach { sz ->
+                    Text(
+                        text = "Selected: $activeBrand • Size $activeSize • $activeColor • Qty ${selection!!.quantity}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CyberCyan,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+
+                if (brandChoices.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        brandChoices.forEach { br ->
                             FilterChip(
-                                selected = activeSize == sz,
+                                selected = activeBrand == br,
                                 onClick = {
-                                    val nextPrice = product.calculatePrice(activeBrand, sz, selectedColor = activeColor)
-                                    onAddOrUpdate(selection!!.copy(selectedSize = sz, unitPrice = nextPrice))
+                                    val nextPrice = product.calculatePrice(br, activeSize, selectedColor = activeColor)
+                                    val nextOriginal = product.calculateUndiscountedPrice(br, activeSize, activeColor).coerceAtLeast(nextPrice)
+                                    val nextImg = product.resolveColorImageUrl(activeColor, br, activeSize)
+                                    onAddOrUpdate(
+                                        selection!!.copy(
+                                            selectedBrand = br,
+                                            unitPrice = nextPrice,
+                                            originalUnitPrice = nextOriginal,
+                                            imageUrl = nextImg
+                                        )
+                                    )
                                 },
-                                label = { Text("Size: $sz", fontSize = 10.sp) },
-                                modifier = Modifier.heightIn(min = 48.dp)
+                                label = { Text("Brand: $br", fontSize = 10.sp) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("storefront_sub_brand_${product.id}_$br")
                             )
                         }
                     }
-                    if (product.availableColors.size > 1) {
-                        product.availableColors.forEach { clr ->
-                            FilterChip(
-                                selected = activeColor == clr.name,
-                                onClick = {
-                                    val nextPrice = product.calculatePrice(activeBrand, activeSize, selectedColor = clr.name)
-                                    onAddOrUpdate(selection!!.copy(selectedColor = clr.name, unitPrice = nextPrice))
-                                },
-                                label = { Text(clr.name, fontSize = 10.sp) },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            )
+                }
+
+                if (product.availableSizes.size > 1 || product.availableColors.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (product.availableSizes.size > 1) {
+                            product.availableSizes.forEach { sz ->
+                                FilterChip(
+                                    selected = activeSize == sz,
+                                    onClick = {
+                                        val nextPrice = product.calculatePrice(activeBrand, sz, selectedColor = activeColor)
+                                        val nextOriginal = product.calculateUndiscountedPrice(activeBrand, sz, activeColor).coerceAtLeast(nextPrice)
+                                        val nextImg = product.resolveColorImageUrl(activeColor, activeBrand, sz)
+                                        onAddOrUpdate(
+                                            selection!!.copy(
+                                                selectedSize = sz,
+                                                unitPrice = nextPrice,
+                                                originalUnitPrice = nextOriginal,
+                                                imageUrl = nextImg
+                                            )
+                                        )
+                                    },
+                                    label = { Text("Size: $sz", fontSize = 10.sp) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("storefront_sub_size_${product.id}_$sz")
+                                )
+                            }
+                        }
+                        if (product.availableColors.size > 1) {
+                            product.availableColors.forEach { clr ->
+                                val swatchColor = remember(clr.hex) {
+                                    try {
+                                        Color(android.graphics.Color.parseColor(clr.hex))
+                                    } catch (_: Exception) {
+                                        Color(0xFF6B7280)
+                                    }
+                                }
+                                FilterChip(
+                                    selected = activeColor == clr.name,
+                                    onClick = {
+                                        val nextPrice = product.calculatePrice(activeBrand, activeSize, selectedColor = clr.name)
+                                        val nextOriginal = product.calculateUndiscountedPrice(activeBrand, activeSize, clr.name).coerceAtLeast(nextPrice)
+                                        val nextImg = product.resolveColorImageUrl(clr.name, activeBrand, activeSize)
+                                        onAddOrUpdate(
+                                            selection!!.copy(
+                                                selectedColor = clr.name,
+                                                unitPrice = nextPrice,
+                                                originalUnitPrice = nextOriginal,
+                                                imageUrl = nextImg
+                                            )
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(swatchColor)
+                                        )
+                                    },
+                                    label = { Text(clr.name, fontSize = 10.sp) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("storefront_sub_color_${product.id}_${clr.name}")
+                                )
+                            }
                         }
                     }
                 }
@@ -699,7 +955,10 @@ private fun StorefrontSubstitutionProductCard(
                                     selectedBrand = activeBrand,
                                     selectedSize = activeSize,
                                     selectedColor = activeColor,
-                                    unitPrice = effectiveUnitPrice
+                                    unitPrice = effectiveUnitPrice,
+                                    originalUnitPrice = originalUnitPrice,
+                                    discountPercent = product.discountPercent,
+                                    imageUrl = resolvedImgUrl
                                 )
                             )
                         },

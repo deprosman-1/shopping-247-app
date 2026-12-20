@@ -186,7 +186,6 @@ import com.example.util.DeliveryZoneHelper
 import com.example.util.MerchantAppLauncher
 import com.example.util.PdfInvoiceExporter
 import com.example.util.ProductImageHelper
-import com.example.util.WhatsAppHelper
 import com.example.util.WordInvoiceExporter
 import android.content.Intent
 import android.os.Message
@@ -2290,7 +2289,7 @@ private fun PaymentConfirmedStatusStep(
                 }
             }
 
-            // Dedicated Outcome Page Banner: Payment Completed vs Payment Inconclusive vs Failed Transaction
+            // Dedicated Outcome Page Banner: Payment Completed vs Awaiting Arrival Payment vs Failed Transaction
             val isPickupOrder = remember(order) {
                 val hay = "${order?.deliveryAddress.orEmpty()} ${order?.paymentAccount.orEmpty()} ${order?.verificationNote.orEmpty()}".lowercase(Locale.US)
                 hay.contains("pickup station") || hay.contains("pickup hub") || hay.contains("cond_pickup") || hay.contains("zone_pickup")
@@ -2302,10 +2301,15 @@ private fun PaymentConfirmedStatusStep(
                 CheckoutPaymentOutcome.FAILED_TRANSACTION -> "payment_failed_transaction_page"
                 CheckoutPaymentOutcome.AWAITING_PAYMENT -> "payment_awaiting_page"
             }
+            val formattedOutcomeTotal = nairaFormat.format(
+                (order?.totalAmount ?: paymentOutcome.expectedNaira).coerceAtLeast(0.0)
+            )
+            val awaitingArrivalStatusMessage =
+                "ORDER SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT OR PICKUP STATION PAYMENT OF $formattedOutcomeTotal respectively."
             val outcomeHeaderTitle = when {
                 isConfirmed -> "ORDER AND PAYMENT CONFIRMED"
                 isDoorstep && !isFailedOutcome && !isInconclusiveOutcome -> "ORDER SUBMISSION RECEIVED AND CONFIRMED"
-                paymentOutcome.outcome == CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE -> "Payment Inconclusive"
+                paymentOutcome.outcome == CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE -> awaitingArrivalStatusMessage
                 paymentOutcome.outcome == CheckoutPaymentOutcome.FAILED_TRANSACTION -> "Failed Transaction"
                 else -> "Order Submitted — Awaiting Paystack Payment"
             }
@@ -2313,8 +2317,23 @@ private fun PaymentConfirmedStatusStep(
                 isConfirmed -> "Paystack has received and confirmed both your order and payment."
                 isDoorstep && !isFailedOutcome && !isInconclusiveOutcome ->
                     "(Awaiting digital payment at $arrivalDestinationLabel)"
+                paymentOutcome.outcome == CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE ->
+                    "Order ${order?.orderId.orEmpty()} is saved — awaiting doorstep or pickup station payment of $formattedOutcomeTotal."
                 else -> paymentOutcome.headline
             }
+            if (paymentOutcome.outcome == CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE) {
+                Text(
+                    text = awaitingArrivalStatusMessage,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Black,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                        .testTag("confirmation_categorical_title")
+                )
+            } else {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = statusBg,
@@ -2377,10 +2396,6 @@ private fun PaymentConfirmedStatusStep(
                                         "Transaction declined (gateway decline or paid amount did not equal exact stated payable of ${nairaFormat.format(order?.totalAmount ?: paymentOutcome.expectedNaira)})."
                                     }
                                 }
-                            paymentOutcome.outcome == CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE ->
-                                paymentOutcome.detailMessage.ifBlank {
-                                    "Paystack has received your order request and payment confirmation is still processing / inconclusive. Tap 'Re-Verify Paystack Payment' below to check live gateway confirmation."
-                                }
                             isDoorstep ->
                                 "ORDER SUBMISSION RECEIVED AND CONFIRMED (Order Only — No Money Sent Yet). Awaiting digital payment at $arrivalDestinationLabel via Paystack One-Time Account or QR / SMS Link once staff/rider inputs your Order ID (${order?.orderId.orEmpty()}) to generate a fresh batch & unlock Saved Card."
                             else ->
@@ -2436,26 +2451,6 @@ private fun PaymentConfirmedStatusStep(
                         }
                     }
 
-                    if (paymentOutcome.outcome == CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE && order != null && order.paymentReference.isNotBlank()) {
-                        Button(
-                            onClick = {
-                                viewModel.verifyPaystackPayment(order.paymentReference, order.orderId) { _, msg ->
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = Color.Black),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("reverify_inconclusive_payment_button")
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Re-Verify Paystack Payment", modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Re-Verify Paystack Payment", fontWeight = FontWeight.Black, fontSize = 12.sp)
-                        }
-                    }
-
                     if (paymentOutcome.outcome == CheckoutPaymentOutcome.FAILED_TRANSACTION) {
                         Button(
                             onClick = {
@@ -2475,6 +2470,7 @@ private fun PaymentConfirmedStatusStep(
                         }
                     }
                 }
+            }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -2821,49 +2817,279 @@ private fun PaymentConfirmedStatusStep(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // ORDERED ITEMS BREAKDOWN
+            // ORDERED / SUBSTITUTED ITEMS BREAKDOWN (FULL PRODUCT METADATA & IMAGE)
+            val checkoutCatalogForItems by viewModel.allProducts.collectAsState()
+            val isOrderSubstituted = order?.isSubstituted == true ||
+                order?.itemsSummary?.contains("[Substituted", ignoreCase = true) == true
+            val lineSnapshots = remember(order, checkoutCatalogForItems) {
+                if (order == null) {
+                    emptyList()
+                } else if (order.orderLineSnapshots.isNotEmpty()) {
+                    order.orderLineSnapshots
+                } else {
+                    OrderSlipFormatter.resolveOrderPackagingItems(order, checkoutCatalogForItems).map { pkg ->
+                        val matched = checkoutCatalogForItems.find { it.id == pkg.matchedProductId }
+                        val parsedUnit = pkg.unitPriceText.replace("₦", "").replace(",", "").trim().toDoubleOrNull()
+                        val parsedLine = pkg.lineTotalText.replace("₦", "").replace(",", "").trim().toDoubleOrNull()
+                        val resolvedUnit = parsedUnit ?: ((parsedLine ?: 0.0) / pkg.quantity.coerceAtLeast(1))
+                        val origUnit = matched?.calculateUndiscountedPrice(
+                            selectedBrand = pkg.brand.ifBlank { matched.brand },
+                            selectedSize = pkg.size.ifBlank { matched.availableSizes.firstOrNull() ?: "Standard" },
+                            selectedColor = pkg.colorName.ifBlank { matched.availableColors.firstOrNull()?.name ?: "Default" }
+                        )?.coerceAtLeast(resolvedUnit) ?: resolvedUnit
+                        com.example.data.model.SubstitutedItemSnapshot(
+                            productId = pkg.matchedProductId,
+                            title = pkg.productTitle,
+                            brand = pkg.brand,
+                            size = pkg.size,
+                            colorName = pkg.colorName,
+                            colorHex = pkg.colorHex?.let { String.format("#%06X", 0xFFFFFF and it.toInt()) }.orEmpty(),
+                            imageUrl = pkg.imageUrl,
+                            quantity = pkg.quantity,
+                            originalUnitPrice = origUnit,
+                            unitPrice = resolvedUnit,
+                            discountPercent = matched?.discountPercent ?: 0,
+                            sku = pkg.sku,
+                            category = pkg.category,
+                            isSubstituted = isOrderSubstituted
+                        )
+                    }
+                }
+            }
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
+                border = if (isOrderSubstituted) BorderStroke(1.2.dp, CyberCyan.copy(alpha = 0.65f)) else null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("checkout_purchased_items_card")
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.ShoppingBag, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Purchased Items Summary", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.ShoppingBag, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isOrderSubstituted) "Substituted Items Summary" else "Purchased Items Summary",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (isOrderSubstituted) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = CyberCyan.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.6f)),
+                                modifier = Modifier.testTag("checkout_order_substituted_badge")
+                            ) {
+                                Text(
+                                    text = "SUBSTITUTED (1HR)",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = CyberCyan,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    val parsedSlip = remember(order) { order?.let { OrderSlipFormatter.parseOrderSlipDetails(it) } }
-                    if (parsedSlip != null && parsedSlip.items.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            parsedSlip.items.forEachIndexed { idx, line ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Text(
-                                        text = "${idx + 1}. ${line.titleAndSpecs}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (line.lineTotalText.isNotBlank()) {
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = line.lineTotalText,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Black,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
+                    if (lineSnapshots.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            lineSnapshots.forEachIndexed { idx, snap ->
+                                val itemImgModel = ProductImageHelper.rememberImageRequest(
+                                    imageUrl = snap.imageUrl,
+                                    category = snap.category,
+                                    title = snap.title
+                                )
+                                val swatchColor = remember(snap.colorHex) {
+                                    try {
+                                        if (snap.colorHex.isNotBlank()) Color(android.graphics.Color.parseColor(snap.colorHex)) else Color(0xFF6B7280)
+                                    } catch (_: Exception) {
+                                        Color(0xFF6B7280)
                                     }
                                 }
-                                if (idx < parsedSlip.items.size - 1) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("checkout_order_line_item_$idx"),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = itemImgModel,
+                                        contentDescription = snap.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(60.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Text(
+                                                text = snap.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Black,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (snap.isSubstituted || isOrderSubstituted) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    color = AccentGold.copy(alpha = 0.2f)
+                                                ) {
+                                                    Text(
+                                                        text = "NEW",
+                                                        fontSize = 8.5.sp,
+                                                        fontWeight = FontWeight.Black,
+                                                        color = Color(0xFFB45309),
+                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        // Brand • Size • Colour • Quantity pills
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (snap.brand.isNotBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(5.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                                ) {
+                                                    Text(
+                                                        text = "Brand: ${snap.brand}",
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (snap.size.isNotBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(5.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                                ) {
+                                                    Text(
+                                                        text = "Size: ${snap.size}",
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (snap.colorName.isNotBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(5.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(swatchColor)
+                                                        )
+                                                        Text(
+                                                            text = snap.colorName,
+                                                            fontSize = 9.5.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(5.dp),
+                                                color = CyberCyan.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = "Qty: ${snap.quantity}",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = CyberCyan,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        // Unit Price, Promo Discount & Line Total
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                if (snap.unitPrice > 0.0) {
+                                                    Text(
+                                                        text = "${nairaFormat.format(snap.unitPrice)} ea",
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                if (snap.effectiveOriginalUnitPrice > snap.unitPrice + 0.5) {
+                                                    Text(
+                                                        text = nairaFormat.format(snap.effectiveOriginalUnitPrice),
+                                                        fontSize = 10.sp,
+                                                        textDecoration = TextDecoration.LineThrough,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                if (snap.discountPercent > 0) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(4.dp),
+                                                        color = Color(0xFFDC2626).copy(alpha = 0.14f)
+                                                    ) {
+                                                        Text(
+                                                            text = "-${snap.discountPercent}%",
+                                                            fontSize = 8.5.sp,
+                                                            fontWeight = FontWeight.Black,
+                                                            color = Color(0xFFDC2626),
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (snap.lineTotal > 0.0) {
+                                                Text(
+                                                    text = nairaFormat.format(snap.lineTotal),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (idx < lineSnapshots.lastIndex) {
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
                                 }
                             }
@@ -2880,13 +3106,82 @@ private fun PaymentConfirmedStatusStep(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // FINANCIAL TOTAL BREAKDOWN
+            // FINANCIAL TOTAL BREAKDOWN (WITH PRESERVED PROMO, DISCOUNT, LOYALTY & BARGAIN EARNINGS)
+            val orderSavings = remember(order) {
+                if (order == null) com.example.data.model.OrderSavingsBreakdown()
+                else order.savingsBreakdown.takeIf { it.hasAnySavings || it.deliveryFeeAmount > 0.0 || it.vatAmount > 0.0 }
+                    ?: com.example.data.model.OrderSavingsBreakdown.parseLegacyFromText(order.verificationNote, order.itemsSummary)
+            }
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("checkout_financial_total_card")
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (orderSavings.hasAnySavings || orderSavings.deliveryFeeAmount > 0.0 || orderSavings.vatAmount > 0.0) {
+                        if (orderSavings.initialSubtotalBeforeDiscounts > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Items Subtotal", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(nairaFormat.format(orderSavings.initialSubtotalBeforeDiscounts), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (orderSavings.productPromoDiscountAmount > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Product Promo / Discount", fontSize = 11.sp, color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                                Text("-${nairaFormat.format(orderSavings.productPromoDiscountAmount)}", fontSize = 11.sp, color = SuccessGreen, fontWeight = FontWeight.Black)
+                            }
+                        }
+                        if (orderSavings.couponDiscountAmount > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Promo Code (${orderSavings.appliedCouponCode.ifBlank { "COUPON" }})", fontSize = 11.sp, color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                                Text("-${nairaFormat.format(orderSavings.couponDiscountAmount)}", fontSize = 11.sp, color = SuccessGreen, fontWeight = FontWeight.Black)
+                            }
+                        }
+                        if (orderSavings.loyaltyDiscountAmount > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(orderSavings.loyaltyOfferLabel.ifBlank { "Loyalty Offer" }, fontSize = 11.sp, color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                                Text("-${nairaFormat.format(orderSavings.loyaltyDiscountAmount)}", fontSize = 11.sp, color = SuccessGreen, fontWeight = FontWeight.Black)
+                            }
+                        }
+                        if (orderSavings.bargainDiscountAmount > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Bargain Earnings", fontSize = 11.sp, color = SuccessGreen, fontWeight = FontWeight.SemiBold)
+                                Text("-${nairaFormat.format(orderSavings.bargainDiscountAmount)}", fontSize = 11.sp, color = SuccessGreen, fontWeight = FontWeight.Black)
+                            }
+                        }
+                        if (orderSavings.deliveryFeeAmount > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Delivery Fee", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(nairaFormat.format(orderSavings.deliveryFeeAmount), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (orderSavings.vatAmount > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("VAT", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(nairaFormat.format(orderSavings.vatAmount), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (orderSavings.totalAllSavings > 0.0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = SuccessGreen.copy(alpha = 0.12f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("checkout_order_total_savings_badge")
+                            ) {
+                                Text(
+                                    text = "Total Savings & Earnings Preserved: -${nairaFormat.format(orderSavings.totalAllSavings)}",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = SuccessGreen,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2899,13 +3194,19 @@ private fun PaymentConfirmedStatusStep(
                                 fontWeight = FontWeight.Black,
                                 color = if (isConfirmed) MaterialTheme.colorScheme.primary else themeColor
                             )
-                            Text("Official Settlement Amount", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                            Text(
+                                text = if (isOrderSubstituted) "Updated Settlement Amount (After Substitution)" else "Official Settlement Amount",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 11.sp
+                            )
                         }
                         Text(
                             text = nairaFormat.format(order?.totalAmount ?: 0.0),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Black,
-                            color = if (isConfirmed) SuccessGreen else themeColor
+                            color = if (isConfirmed) SuccessGreen else themeColor,
+                            modifier = Modifier.testTag("checkout_order_final_total_text")
                         )
                     }
                 }
@@ -3026,22 +3327,6 @@ private fun PaymentConfirmedStatusStep(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Save PDF (.pdf)", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Button(
-                    onClick = { WhatsAppHelper.sendCustomerOrderReceiptToStore(context, order, storeProfile) },
-                    colors = ButtonDefaults.buttonColors(containerColor = OPayGreen, contentColor = Color.White),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("checkout_whatsapp_receipt_button")
-                ) {
-                    Icon(Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Send Receipt via WhatsApp", fontWeight = FontWeight.Bold)
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))

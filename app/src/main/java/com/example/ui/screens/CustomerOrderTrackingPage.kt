@@ -263,6 +263,15 @@ fun CustomerOrderTrackingPage(
         storeProfile = storeProfile,
         returnRequests = customerDisputes,
         onOpenRequestRefund = { target -> refundClaimOrderTarget = target },
+        onLaunchActivatedCardUssdPortal = { orderId ->
+            viewModel.launchActivatedArrivalCardUssdPortal(orderId) { ok, url, ref, msg ->
+                if (ok && url.isNotBlank()) {
+                    activeDoorstepPortalSession = Triple(orderId, url, ref)
+                } else {
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        },
         modifier = modifier
     )
 
@@ -345,7 +354,8 @@ fun CustomerOrderTrackingContent(
     isPaymentOnArrivalLookup: (String) -> Boolean = { true },
     storeProfile: StoreProfileConfig = StoreProfileConfig(),
     returnRequests: List<ReturnRefundRequest> = emptyList(),
-    onOpenRequestRefund: (Order) -> Unit = {}
+    onOpenRequestRefund: (Order) -> Unit = {},
+    onLaunchActivatedCardUssdPortal: (String) -> Unit = {}
 ) {
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
@@ -726,6 +736,7 @@ fun CustomerOrderTrackingContent(
                     onCancelOrder = { reason -> onCancelOrder(order.orderId, reason) },
                     savedPaymentCards = savedPaymentCards,
                     onPayWithSavedCard = { card -> onPayWithSavedCard(order.orderId, card) },
+                    onLaunchActivatedCardUssdPortal = { onLaunchActivatedCardUssdPortal(order.orderId) },
                     storeProfile = storeProfile,
                     hasExistingRefundClaim = returnRequests.any { it.orderId == order.orderId },
                     onOpenRequestRefund = { onOpenRequestRefund(order) }
@@ -793,7 +804,8 @@ private fun TrackedOrderDetailCard(
     onPayWithSavedCard: (com.example.data.model.SavedPaymentCard) -> Unit = {},
     storeProfile: StoreProfileConfig = StoreProfileConfig(),
     hasExistingRefundClaim: Boolean = false,
-    onOpenRequestRefund: () -> Unit = {}
+    onOpenRequestRefund: () -> Unit = {},
+    onLaunchActivatedCardUssdPortal: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val packagingItems = remember(order.orderId, order.itemsSummary, catalogProducts) {
@@ -1241,7 +1253,8 @@ private fun TrackedOrderDetailCard(
                     onOpenPaystackUrl = onOpenPaystackUrl,
                     storeProfile = storeProfile,
                     savedPaymentCards = savedPaymentCards,
-                    onPayWithSavedCard = onPayWithSavedCard
+                    onPayWithSavedCard = onPayWithSavedCard,
+                    onLaunchCardUssdPortal = onLaunchActivatedCardUssdPortal
                 )
             }
 

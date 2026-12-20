@@ -40,8 +40,8 @@ data class OrderPackagingItem(
 
 object OrderSlipFormatter {
 
-    private val soldRegex = Regex("""\s*\[(?:Sold|Sourcing):[^\]]+\]""", RegexOption.IGNORE_CASE)
-    private val trailingOrderTagRegex = Regex("""\s*\[(?:Sold|Sourcing|Coupon|Loyalty|Shoppapp Wallet Applied|Regular Customer[^\]]*):[^\]]+\]""", RegexOption.IGNORE_CASE)
+    private val soldRegex = Regex("""\s*\[(?:Sold|Sourcing|Substituted within 1h):?[^\]]*\]""", RegexOption.IGNORE_CASE)
+    private val trailingOrderTagRegex = Regex("""\s*\[(?:Sold|Sourcing|Coupon|Loyalty|Bargain|Promo|Substituted within 1h|Shoppapp Wallet Applied|Regular Customer[^\]]*):?[^\]]*\]""", RegexOption.IGNORE_CASE)
     private val deliveryBracketRegex = Regex("""\s*\[Delivery:\s*([^\]]+)\]\s*""")
     private val richLineRegex = Regex("""^(.*?)\s*@\s*(₦[\d,]+(?:\.\d+)?)\s*each\s*=\s*(₦[\d,]+(?:\.\d+)?)$""")
     private val legacyLineRegex = Regex("""^(.*?)\s*[-–]\s*₦\s*([\d,]+(?:\.\d+)?)$""")

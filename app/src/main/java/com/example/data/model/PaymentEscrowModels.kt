@@ -178,7 +178,7 @@ enum class EscrowStatus(val label: String) {
 enum class CheckoutPaymentOutcome(val title: String) {
     AWAITING_PAYMENT("Awaiting Payment"),
     PAYMENT_COMPLETED("Payment Completed"),
-    PAYMENT_INCONCLUSIVE("Payment Inconclusive"),
+    PAYMENT_INCONCLUSIVE("Awaiting Doorstep or Pickup Payment"),
     FAILED_TRANSACTION("Failed Transaction")
 }
 
