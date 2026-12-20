@@ -7185,12 +7185,28 @@ private fun AdminFullOrderAndReceiptBlock(
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "Return/Refund Request ${rReq.id} • ${rReq.status.label}",
+                                text = "Dispute / Refund ${rReq.id} • ${rReq.status.label}",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Black,
                                 color = AccentGold
                             )
-                            Text("Reason: ${rReq.reason}", fontSize = 11.sp)
+                            Text("Reasons: ${rReq.reason}", fontSize = 11.sp)
+                            if (rReq.bankName.isNotBlank() || rReq.accountNumber.isNotBlank()) {
+                                Text(
+                                    text = "Settlement Preference: ${rReq.refundChoice.label} • ${rReq.bankName} ${rReq.accountNumber} (${rReq.accountName})",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CyberCyan
+                                )
+                            }
+                            if (rReq.customerFirstPayoutRef.isNotBlank()) {
+                                Text(
+                                    text = "Customer-First Ref: ${rReq.customerFirstPayoutRef} • Admin & Partner splits forfeited",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = SuccessGreen
+                                )
+                            }
                             OutlinedTextField(
                                 value = rNote,
                                 onValueChange = { rNote = it },
@@ -7217,16 +7233,16 @@ private fun AdminFullOrderAndReceiptBlock(
                                 ) { Text("Approve Return", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                                 Button(
                                     onClick = {
-                                        viewModel.updateReturnRefundStatus(
+                                        viewModel.resolveDisputeCustomerFirstRefund(
                                             requestId = rReq.id,
-                                            status = ReturnRefundStatus.REFUNDED,
-                                            adminNote = rNote.ifBlank { "Refund processed successfully." }
-                                        )
-                                        Toast.makeText(context, "Marked ${rReq.id} as Refunded", Toast.LENGTH_SHORT).show()
+                                            adminNote = rNote.ifBlank { "Resolved in Customer's favor — Customer-first Paystack bank release completed." }
+                                        ) { _, msg ->
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
                                     modifier = Modifier.heightIn(min = 48.dp)
-                                ) { Text("Mark Refunded", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                ) { Text("Release Refund Customer FIRST", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                                 OutlinedButton(
                                     onClick = {
                                         viewModel.updateReturnRefundStatus(
@@ -15393,6 +15409,30 @@ private fun ReturnsAndSupportAdminTab(
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold
                             )
+                            if (req.bankName.isNotBlank() || req.accountNumber.isNotBlank()) {
+                                Text(
+                                    text = "Preference: ${req.refundChoice.label} • Bank: ${req.bankName} ${req.accountNumber} (${req.accountName})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CyberCyan
+                                )
+                            }
+                            if (req.slaExpiresAt > 0L && req.status != ReturnRefundStatus.REFUNDED && req.status != ReturnRefundStatus.DECLINED) {
+                                Text(
+                                    text = "FROZEN BEYOND 1-HR • 30-Day SLA Deadline: ${com.example.data.model.formatTimestampSeconds(req.slaExpiresAt)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Black,
+                                    color = AccentGold
+                                )
+                            }
+                            if (req.customerFirstPayoutRef.isNotBlank()) {
+                                Text(
+                                    text = "Customer-First Settled (${req.customerFirstPayoutRef}) • Commissions Forfeited",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Black,
+                                    color = SuccessGreen
+                                )
+                            }
                             if (req.details.isNotBlank()) {
                                 Text(
                                     text = req.details,
@@ -15420,7 +15460,7 @@ private fun ReturnsAndSupportAdminTab(
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text(
-                                        text = "Tap to inspect proof photo",
+                                        text = "Tap to inspect ${req.proofMediaType} proof",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = CyberCyan
@@ -15457,18 +15497,18 @@ private fun ReturnsAndSupportAdminTab(
                                 ) { Text("Approve Return", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                                 Button(
                                     onClick = {
-                                        viewModel.updateReturnRefundStatus(
+                                        viewModel.resolveDisputeCustomerFirstRefund(
                                             requestId = req.id,
-                                            status = ReturnRefundStatus.REFUNDED,
-                                            adminNote = noteInput.ifBlank { "Refund processed successfully." }
-                                        )
-                                        Toast.makeText(context, "Marked ${req.id} as Refunded", Toast.LENGTH_SHORT).show()
+                                            adminNote = noteInput.ifBlank { "Resolved in Customer's favor — Customer-first Paystack bank release completed." }
+                                        ) { _, msg ->
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .testTag("admin_mark_refunded_${req.id}")
-                                ) { Text("Mark Refunded", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                ) { Text("Release Refund Customer FIRST", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                                 OutlinedButton(
                                     onClick = {
                                         viewModel.updateReturnRefundStatus(

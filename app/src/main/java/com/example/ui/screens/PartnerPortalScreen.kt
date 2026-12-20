@@ -1278,6 +1278,18 @@ fun PartnerPortalScreen(
                             }
                         }
 
+                        var partnerLegalName by rememberSaveable { mutableStateOf(activePartner?.partnerLegalPractitionerName.orEmpty()) }
+                        var partnerLegalRank by rememberSaveable { mutableStateOf(activePartner?.partnerLegalPractitionerRank.orEmpty()) }
+                        var partnerLegalSigStrokes by rememberSaveable { mutableStateOf(activePartner?.partnerLegalPractitionerSignatureStrokes.orEmpty()) }
+                        var partnerLegalTime by rememberSaveable {
+                            mutableStateOf(
+                                activePartner?.partnerLegalPractitionerSignedTime?.ifBlank {
+                                    java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+                                } ?: java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+                            )
+                        }
+                        var partnerLegalDate by rememberSaveable { mutableStateOf(activePartner?.partnerLegalPractitionerSignedDate?.ifBlank { agreementDate } ?: agreementDate) }
+
                         // 5. Memorandum of Understanding (MOU) & Dual Signatures
                         Card(
                             shape = RoundedCornerShape(16.dp),
@@ -1306,9 +1318,11 @@ fun PartnerPortalScreen(
                                             
                                             1. Category, Identifier & Supply: Partner ($badgePreview) supplies authentic '${selectedCategories.joinToString(", ")}' items at ${agreedQtyPerPeriod.ifBlank { "20" }} units ${periodUnit.label} for a hosting duration of $hostingDuration.
                                             2. Automated Per-Product MOU % Split: When a customer pays for a Partner product, $commVal% is automatically deducted to ${storeProfile.storeName}'s account and the remaining balance is deposited to the Partner's account via Paystack transaction split matched to $badgePreview.
-                                            3. Verifiable Conventional Business Bank & 30-Day Minimum Balance Rule: Partner must add a verifiable corporate/business bank account with any conventional commercial bank in Nigeria maintaining a residual minimum account balance of ₦100,000 (One Hundred Thousand Naira), from which the Monthly Hosting Fee of ${nairaFormat.format(feeAmt)} is automatically deducted every 30-day cycle to ${storeProfile.storeName}'s account.
-                                            4. End-of-Period Catalog Lock, Renewal & Termination: At the end of each hosting period, Admin clicks Catalog Lock to pause customer Add-to-Cart while keeping products displayed. On renewal, Admin unlocks the Catalog Lock. On contract termination, Admin permanently deletes all Partner product images and information.
-                                            5. Offline Sale Add-to-Cart Rule & Accrued Fee Right: Whenever a Partner sells any hosted product offline, Partner must log into this app (Tab 3: Offline Sale) and Add-to-Cart the sold product to remove the exact quantity sold. Automated per-product MOU split % still applies. If Partner fails to do so, ${storeProfile.storeName} reserves the right to collect the accrued hosting unit cost percentage ($commVal%) from that product.
+                                            3. Section 5.1 — Official Business Account & ₦100,000.00 Residual Balance: Partner must link a verifiable official business bank account in the partnership disbursement structure and maintain a minimum residual balance of ₦100,000.00 (One Hundred Thousand Naira) to support automated Monthly Hosting Fee deductions.
+                                            4. Section 5.2 — Automated Paystack Hosting Fee Debit & Transfer: Paystack automatically deducts the Monthly Hosting Fee of ${nairaFormat.format(feeAmt)} from the Partner's official business account and transfers it into Admin's official account on the 1st day of every new hosting month.
+                                            5. Section 5.3 — Catalog Pause & Lock on Insufficient Funds: If funds are insufficient on the 1st day of the hosting month (or Paystack deduction fails), Admin immediately pauses and locks Partner's product catalog ("CATALOG LOCKED — HOSTING FEE UNPAID") until Partner credits their account and Paystack completes deduction and transfer.
+                                            6. Paystack Escrow Freeze & 30-Day Customer-First Settlement: Standard escrow releases after the 1-hour inspection window unless interrupted. The exact second a Customer submits "Request Refund", Paystack freezes the locked amount beyond 1 hour and resolves/refunds within 30 days. Winning claims execute Customer-first Paystack bank release FIRST (even if Customer selected reuse), after which Customer may reorder; both Admin and Partner forfeit split commissions.
+                                            7. Offline Sale Rule ("Mark Offline Sale as Sold"): Whenever Partner sells any hosted product offline, Partner must click "Mark Offline Sale as Sold" to deduct stock accurately; unremoved offline sales trigger "Not Removed from Catalog" MOU warnings/holds and accrued hosting % deductions ($commVal%).
                                         """.trimIndent(),
                                         fontSize = 11.sp,
                                         lineHeight = 16.sp,
@@ -1337,6 +1351,78 @@ fun PartnerPortalScreen(
                                         ?: "Shoppapp Management (Counter-signs upon review)",
                                     roleLabel = "SHOPPAPP COUNTER-SIGNATURE STATUS"
                                 )
+
+                                HorizontalDivider()
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "LEGAL PRACTITIONER ATTESTATION COLUMNS",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = CyberCyan
+                                        )
+                                        OutlinedTextField(
+                                            value = partnerLegalName,
+                                            onValueChange = { partnerLegalName = it },
+                                            label = { Text("Partner's Legal Practitioner Name") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("partner_legal_practitioner_name_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = partnerLegalRank,
+                                            onValueChange = { partnerLegalRank = it },
+                                            label = { Text("Rank / Title (e.g. Esq., SAN, Principal Counsel)") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("partner_legal_practitioner_rank_input")
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = partnerLegalTime,
+                                                onValueChange = { partnerLegalTime = it },
+                                                label = { Text("Time") },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            OutlinedTextField(
+                                                value = partnerLegalDate,
+                                                onValueChange = { partnerLegalDate = it },
+                                                label = { Text("Date") },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        SignaturePadBox(
+                                            strokesData = partnerLegalSigStrokes,
+                                            onStrokesChanged = { partnerLegalSigStrokes = it },
+                                            title = "Partner's Legal Practitioner Signature",
+                                            testTagPrefix = "partner_legal_practitioner_sig"
+                                        )
+                                        if (activePartner?.adminLegalPractitionerName?.isNotBlank() == true) {
+                                            Text(
+                                                text = "Admin's Legal Practitioner: ${activePartner.adminLegalPractitionerName} (${activePartner.adminLegalPractitionerRank}) • ${activePartner.adminLegalPractitionerSignedDate} ${activePartner.adminLegalPractitionerSignedTime}",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = SuccessGreen
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "Admin's Legal Practitioner column completes when Shoppapp Admin counter-signs.",
+                                                fontSize = 10.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
 
                                 HorizontalDivider()
 
@@ -1514,7 +1600,12 @@ fun PartnerPortalScreen(
                                     loyaltyAgreed = mouLoyaltyAgreed,
                                     isBusinessAccountVerified = isBusinessAccountVerified,
                                     verifiedBusinessBankName = verifiedBusinessBankName,
-                                    mouTermsAccepted = (mouTermsDecision == "ACCEPTED")
+                                    mouTermsAccepted = (mouTermsDecision == "ACCEPTED"),
+                                    partnerLegalPractitionerName = partnerLegalName,
+                                    partnerLegalPractitionerRank = partnerLegalRank,
+                                    partnerLegalPractitionerSignatureStrokes = partnerLegalSigStrokes,
+                                    partnerLegalPractitionerSignedTime = partnerLegalTime,
+                                    partnerLegalPractitionerSignedDate = partnerLegalDate
                                 ) { created ->
                                     viewModel.clearPendingPartnershipDraft()
                                     selectedPartnerId = created.id
@@ -2556,6 +2647,29 @@ fun PartnerPortalScreen(
                                         )
                                     }
                                 }
+                            } else if (loggedPartner.isCatalogLocked) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color(0xFFEF4444).copy(alpha = 0.14f),
+                                    border = BorderStroke(1.2.dp, Color(0xFFEF4444)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("partner_portal_catalog_locked_banner")
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = loggedPartner.catalogLockReason.ifBlank { "CATALOG LOCKED — HOSTING FEE UNPAID" },
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color(0xFFEF4444)
+                                        )
+                                        Text(
+                                            text = "Sec 5.1–5.3: Maintain ₦100,000 residual balance + monthly hosting fee to unlock catalog.",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
                             }
 
                             var restockTargetProduct by remember { mutableStateOf<com.example.data.model.Product?>(null) }
@@ -2801,6 +2915,30 @@ fun PartnerPortalScreen(
                                                         fontWeight = FontWeight.Black
                                                     )
                                                 }
+                                            }
+                                            Button(
+                                                enabled = prod.stockQuantity > 0,
+                                                onClick = {
+                                                    viewModel.markOfflineSaleAsSold(
+                                                        partnerId = loggedPartner.id,
+                                                        productId = prod.id,
+                                                        quantitySold = 1
+                                                    ) { _, msg ->
+                                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                    }
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = Color.Black),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("partner_mark_offline_sold_${prod.id}")
+                                            ) {
+                                                Text(
+                                                    text = "Mark Offline Sale as Sold (-1 Stock • MOU Compliance)",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Black
+                                                )
                                             }
                                             Row(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),

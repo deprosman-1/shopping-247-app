@@ -379,6 +379,11 @@ data class EscrowPayoutRecord(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+fun formatTimestampSeconds(millis: Long): String {
+    if (millis <= 0L) return "—"
+    return java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(millis))
+}
+
 @Immutable
 data class EscrowAuditLogEntry(
     val id: String = "AUD-${UUID.randomUUID().toString().take(8).uppercase()}",
@@ -387,7 +392,56 @@ data class EscrowAuditLogEntry(
     val actorId: String = "",
     val action: String = "",
     val summary: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val partnerId: String = "",
+    val beforeState: String = "",
+    val afterState: String = ""
+)
+
+@Immutable
+data class IntervalEscrowBreakdown(
+    val period: SalesReportPeriod,
+    val grossSalesNaira: Double = 0.0,
+    val adminSplitShareNaira: Double = 0.0,
+    val partnerSplitShareNaira: Double = 0.0,
+    val unitsSold: Int = 0,
+    val orderCount: Int = 0
+)
+
+@Immutable
+data class EscrowTimelineEvent(
+    val id: String,
+    val timestampMillis: Long,
+    val timestampFormatted: String,
+    val partnerId: String,
+    val partnerName: String,
+    val orderId: String,
+    val eventType: String,
+    val description: String,
+    val grossNaira: Double = 0.0,
+    val adminSplitNaira: Double = 0.0,
+    val partnerSplitNaira: Double = 0.0,
+    val statusBadge: String = ""
+)
+
+@Immutable
+data class AdminMasterEscrowMetrics(
+    val period: SalesReportPeriod = SalesReportPeriod.MONTHLY,
+    val partnerFilterId: String? = null,
+    val totalLockedInEscrowNaira: Double = 0.0,
+    val activeWaitingDeliveryNaira: Double = 0.0,
+    val activeOneHourInspectionNaira: Double = 0.0,
+    val frozenDisputedFundsNaira: Double = 0.0,
+    val dailySplitReleasedAdminNaira: Double = 0.0,
+    val dailySplitReleasedPartnerNaira: Double = 0.0,
+    val totalUnitsSold: Int = 0,
+    val totalSalesGrossNaira: Double = 0.0,
+    val adminSplitPerProductAvgNaira: Double = 0.0,
+    val adminTotalSplitShareNaira: Double = 0.0,
+    val partnerSplitPerProductAvgNaira: Double = 0.0,
+    val partnerTotalSplitShareNaira: Double = 0.0,
+    val intervalBreakdowns: List<IntervalEscrowBreakdown> = emptyList(),
+    val activityStream: List<EscrowTimelineEvent> = emptyList()
 )
 
 @Immutable
@@ -500,7 +554,9 @@ data class PartnerEscrowTransactionRow(
     val payoutRef: String = "",
     val heldAt: Long = 0L,
     val releaseAfterAt: Long = 0L,
-    val releasedAt: Long = 0L
+    val releasedAt: Long = 0L,
+    val slaExpiresAt: Long = 0L,
+    val commissionForfeited: Boolean = false
 )
 
 @Immutable
@@ -520,7 +576,18 @@ data class PartnerEscrowDashboardSummary(
     val awaitingPaymentNaira: Double = 0.0,
     val lastReleasedAt: Long = 0L,
     val transactions: List<PartnerEscrowTransactionRow> = emptyList(),
-    val payouts: List<EscrowPayoutRecord> = emptyList()
+    val payouts: List<EscrowPayoutRecord> = emptyList(),
+    val partnerLogoUrl: String = "",
+    val adminSplitPerProductAvgNaira: Double = 0.0,
+    val partnerSplitPerProductAvgNaira: Double = 0.0,
+    val dailySplitReleaseNaira: Double = 0.0,
+    val offlineSoldUnits: Int = 0,
+    val notRemovedFromCatalogUnits: Int = 0,
+    val remainingInventoryUnits: Int = 0,
+    val hostingFeeStatus: String = "PAID",
+    val catalogLockReason: String = "",
+    val intervalBreakdowns: List<IntervalEscrowBreakdown> = emptyList(),
+    val activityFeed: List<EscrowTimelineEvent> = emptyList()
 )
 
 enum class PartnerMouActivationStatus {

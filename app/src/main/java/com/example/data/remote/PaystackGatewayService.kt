@@ -1527,12 +1527,17 @@ class PaystackGatewayService {
         supabaseUrl: String,
         supabaseAnonKey: String,
         overrideEdgeBaseUrl: String,
-        action: String, // "freeze_dispute" | "execute_refund"
+        action: String, // "freeze_dispute" | "execute_refund" | "submit_refund_claim"
         orderId: String,
         faultCategory: String = "",
         reason: String = "",
         photoUrl: String = "",
-        actorId: String = "customer"
+        actorId: String = "customer",
+        refundChoice: String = "",
+        bankName: String = "",
+        accountNumber: String = "",
+        accountName: String = "",
+        mediaType: String = "IMAGE"
     ): EscrowActionResult = withContext(Dispatchers.IO) {
         val edgeBase = resolveEdgeBaseUrl(supabaseUrl, overrideEdgeBaseUrl)
         if (edgeBase.isBlank() || supabaseAnonKey.isBlank()) {
@@ -1549,6 +1554,11 @@ class PaystackGatewayService {
             if (reason.isNotBlank()) put("reason", reason)
             if (photoUrl.isNotBlank()) put("photo_url", photoUrl)
             put("actor_id", actorId)
+            if (refundChoice.isNotBlank()) put("refund_choice", refundChoice)
+            if (bankName.isNotBlank()) put("customer_bank_name", bankName)
+            if (accountNumber.isNotBlank()) put("customer_account_number", accountNumber)
+            if (accountName.isNotBlank()) put("customer_account_name", accountName)
+            if (mediaType.isNotBlank()) put("media_type", mediaType)
         }
         try {
             val req = Request.Builder()

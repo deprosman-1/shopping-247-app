@@ -122,11 +122,17 @@ object PartnerDocumentExporter {
             "Hosting Duration: ${partner.hostingDuration} | Monthly Fee: ${naira.format(partner.monthlyHostingPayment)}",
             "Commission: ${String.format(Locale.US, "%.1f", partner.stipulatedCommissionPercent)}% per product sold",
             bargainClauseText,
-            "Settlement Bank: ${partner.verifiedBusinessBankName.ifBlank { partner.paystackBankCode.ifBlank { "Conventional Nigerian Bank" } }} | Acct: ${partner.paystackAccountNumber} (${partner.paystackAccountName.ifBlank { partner.businessName }})",
-            "Business Account Rule: Verifiable conventional Nigerian bank business account, N100,000 min residual balance deductible every 30 days.",
-            "3. SIGNATORIES",
+            "Settlement Bank: ${partner.verifiedBusinessBankName.ifBlank { partner.paystackBankCode.ifBlank { "Official Business Bank" } }} | Acct: ${partner.paystackAccountNumber} (${partner.paystackAccountName.ifBlank { partner.businessName }})",
+            "Sec 5.1 Official Business Account & N100,000 Residual Balance: Verifiable official business bank account holding >= N100,000.00 min residual balance.",
+            "Sec 5.2 Automated Paystack Hosting Debit: Paystack auto-debits Monthly Hosting Fee from Partner business account into Admin official account on the 1st of every new hosting month.",
+            "Sec 5.3 Catalog Pause & Lock on Insufficient Funds: Insufficient funds on Day 1 triggers immediate CATALOG LOCKED - HOSTING FEE UNPAID until credited and deducted.",
+            "Sec 5.4 Escrow Freeze & Customer-First Refund: 1-hr inspection window freezes immediately on Customer Request Refund (30-day SLA); winning claims pay Customer FIRST & forfeit split commissions.",
+            "Sec 5.5 Offline Sales: Use 'Mark Offline Sale as Sold' cleanly; unremoved items trigger 'Not Removed from Catalog' MOU warning/hold.",
+            "3. PARTY SIGNATORIES & LEGAL PRACTITIONER ATTESTATION",
             "Partner Signature: ${partner.partnerSignatureName.ifBlank { partner.ownerName }} (Terms Accepted: ${if (partner.mouTermsAccepted) "YES" else "NO"})",
-            "Admin Counter-Signature: ${partner.adminCounterSignatureName.ifBlank { "Pending Admin Counter-Signature" }}"
+            "Admin Counter-Signature: ${partner.adminCounterSignatureName.ifBlank { "Pending Admin Counter-Signature" }}",
+            "Admin Legal Practitioner: ${partner.adminLegalPractitionerName.ifBlank { "Pending" }} (${partner.adminLegalPractitionerRank.ifBlank { "-" }}) | ${partner.adminLegalPractitionerSignedDate} ${partner.adminLegalPractitionerSignedTime}",
+            "Partner Legal Practitioner: ${partner.partnerLegalPractitionerName.ifBlank { "Pending" }} (${partner.partnerLegalPractitionerRank.ifBlank { "-" }}) | ${partner.partnerLegalPractitionerSignedDate} ${partner.partnerLegalPractitionerSignedTime}"
         )
         fun escPdf(s: String): String = s
             .replace("\\", "\\\\")
@@ -274,44 +280,83 @@ object PartnerDocumentExporter {
         val clauses = listOf(
             "a) Partner uploads products & images strictly to Admin Control Room; verified items sync to Cloud.",
             "b) Automated Split: On customer payment, Shoppapp % deducts automatically; balance credits Partner.",
-            "c) Business Bank & N100,000 Residual Rule: Partner must link a verifiable business account at any",
-            "   conventional bank in Nigeria holding N100,000 min residual balance deductible every 30 days.",
-            "d) End of Hosting Period: Admin activates Catalog Lock (display-only; customer Add-to-Cart disabled).",
-            "e) Renewal unlocks Catalog Lock; Termination authorizes Admin to delete all product images & info.",
-            "f) Offline Sales: Partner logs in & Adds-to-Cart sold items to remove qty; usual MOU % split applies."
+            "5.1 Official Business Account & N100,000.00 Residual Balance: Partner must maintain a verifiable official",
+            "    business bank account with a minimum residual balance of N100,000.00 for Monthly Hosting debits.",
+            "5.2 Automated Paystack Hosting Debit: Paystack auto-debits Monthly Hosting Fee & transfers to Admin",
+            "    official account on the 1st day of every new hosting month.",
+            "5.3 Catalog Lock on Unpaid Fee: On insufficient funds/failed Day-1 debit, Admin immediately enforces",
+            "    'CATALOG LOCKED - HOSTING FEE UNPAID' until Partner funds account and Paystack completes transfer.",
+            "5.4 Paystack Escrow Freeze & 30-Day Customer-First Settlement: 1-hr release freezes immediately when a",
+            "    Customer submits 'Request Refund' (30-day SLA). Resolved claims pay Customer FIRST (even if reuse",
+            "    selected), after which Customer may reorder; Admin & Partner split commissions are forfeited.",
+            "5.5 Offline Sales & 'Not Removed from Catalog': Partner uses 'Mark Offline Sale as Sold' to deduct stock;",
+            "    unremoved offline sales trigger 'Not Removed from Catalog' MOU warning/payout hold."
         ) + bargainClauses
         clauses.forEach { clause ->
             canvas.drawText(clause.take(102), 36f, y, clausePaint)
-            y += 11.8f
+            y += 11.2f
         }
 
-        y += 8f
+        val footerPaint = Paint().apply { color = Color.parseColor("#6B7280"); textSize = 9f; isAntiAlias = true }
         val boxPaint = Paint().apply {
-            color = Color.parseColor("#E2E8F0")
+            color = Color.parseColor("#CBD5E1")
             style = Paint.Style.STROKE
             strokeWidth = 1f
         }
-        // Left box: Partner Owner signature
-        canvas.drawRect(36f, y, 280f, y + 100f, boxPaint)
-        canvas.drawText("PARTNERING BUSINESS OWNER", 44f, y + 16f, labelPaint)
-        drawSerializedSignature(canvas, partner.partnerSignatureStrokes, 44f, y + 22f, 224f, 52f)
-        canvas.drawText("Signed: ${partner.partnerSignatureName.ifBlank { partner.ownerName }}", 44f, y + 90f, valuePaint)
+        canvas.drawText("Official Partnership Agreement Document (Page 1) • ${storeProfile.storeName}", 36f, 820f, footerPaint)
+        doc.finishPage(page)
 
-        // Right box: Shoppapp Admin signature
-        canvas.drawRect(310f, y, 559f, y + 100f, boxPaint)
-        canvas.drawText("FOR: ${storeProfile.storeName.uppercase()}", 318f, y + 16f, labelPaint)
-        drawSerializedSignature(canvas, partner.adminCounterSignatureStrokes, 318f, y + 22f, 228f, 52f)
+        // Page 2: Execution Blocks + Two-Column Legal Practitioner Attestation
+        val page2 = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, 2).create())
+        val c2 = page2.canvas
+        var y2 = 48f
+        c2.drawText("5. EXECUTION & PARTY SIGNATURES", 36f, y2, sectionPaint); y2 += 16f
+
+        c2.drawRect(36f, y2, 282f, y2 + 115f, boxPaint)
+        c2.drawText("PARTNERING BUSINESS OWNER", 44f, y2 + 18f, labelPaint)
+        drawSerializedSignature(c2, partner.partnerSignatureStrokes, 44f, y2 + 26f, 224f, 54f)
+        c2.drawText("Name: ${partner.partnerSignatureName.ifBlank { partner.ownerName }}", 44f, y2 + 95f, valuePaint)
+        c2.drawText("Date: ${partner.agreementDate}", 44f, y2 + 108f, labelPaint)
+
+        c2.drawRect(310f, y2, 559f, y2 + 115f, boxPaint)
+        c2.drawText("FOR: ${storeProfile.storeName.uppercase()} (ADMIN)", 318f, y2 + 18f, labelPaint)
+        drawSerializedSignature(c2, partner.adminCounterSignatureStrokes, 318f, y2 + 26f, 228f, 54f)
         val adminLabel = if (partner.adminCounterSignatureName.isNotBlank()) {
-            "Signed: ${partner.adminCounterSignatureName}"
+            "Name: ${partner.adminCounterSignatureName}"
         } else {
             "Pending Admin Counter-Signature"
         }
-        canvas.drawText(adminLabel, 318f, y + 90f, valuePaint)
+        c2.drawText(adminLabel, 318f, y2 + 95f, valuePaint)
+        val adminDt = if (partner.adminSignedAt > 0L) SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(partner.adminSignedAt)) else "Pending"
+        c2.drawText("Signed: $adminDt", 318f, y2 + 108f, labelPaint)
 
-        val footerPaint = Paint().apply { color = Color.parseColor("#6B7280"); textSize = 9f; isAntiAlias = true }
-        canvas.drawText("Official Partnership Agreement Document • ${storeProfile.storeName}", 36f, 812f, footerPaint)
+        y2 += 142f
+        c2.drawText("6. LEGAL PRACTITIONER ATTESTATION BLOCK", 36f, y2, sectionPaint); y2 += 18f
 
-        doc.finishPage(page)
+        // Column 1: Admin's Legal Practitioner
+        c2.drawRect(36f, y2, 282f, y2 + 185f, boxPaint)
+        c2.drawText("ADMIN'S LEGAL PRACTITIONER", 44f, y2 + 18f, labelPaint)
+        c2.drawText("Name: ${partner.adminLegalPractitionerName.ifBlank { "________________________" }.take(28)}", 44f, y2 + 40f, valuePaint)
+        c2.drawText("Rank/Title: ${partner.adminLegalPractitionerRank.ifBlank { "____________________" }.take(26)}", 44f, y2 + 60f, valuePaint)
+        c2.drawText("Signature:", 44f, y2 + 80f, labelPaint)
+        drawSerializedSignature(c2, partner.adminLegalPractitionerSignatureStrokes, 44f, y2 + 86f, 220f, 48f)
+        c2.drawLine(44f, y2 + 136f, 270f, y2 + 136f, linePaint)
+        c2.drawText("Time: ${partner.adminLegalPractitionerSignedTime.ifBlank { "__________" }}", 44f, y2 + 154f, valuePaint)
+        c2.drawText("Date: ${partner.adminLegalPractitionerSignedDate.ifBlank { "____________" }}", 44f, y2 + 172f, valuePaint)
+
+        // Column 2: Partner's Legal Practitioner
+        c2.drawRect(310f, y2, 559f, y2 + 185f, boxPaint)
+        c2.drawText("PARTNER'S LEGAL PRACTITIONER", 318f, y2 + 18f, labelPaint)
+        c2.drawText("Name: ${partner.partnerLegalPractitionerName.ifBlank { "________________________" }.take(28)}", 318f, y2 + 40f, valuePaint)
+        c2.drawText("Rank/Title: ${partner.partnerLegalPractitionerRank.ifBlank { "____________________" }.take(26)}", 318f, y2 + 60f, valuePaint)
+        c2.drawText("Signature:", 318f, y2 + 80f, labelPaint)
+        drawSerializedSignature(c2, partner.partnerLegalPractitionerSignatureStrokes, 318f, y2 + 86f, 220f, 48f)
+        c2.drawLine(318f, y2 + 136f, 545f, y2 + 136f, linePaint)
+        c2.drawText("Time: ${partner.partnerLegalPractitionerSignedTime.ifBlank { "__________" }}", 318f, y2 + 154f, valuePaint)
+        c2.drawText("Date: ${partner.partnerLegalPractitionerSignedDate.ifBlank { "____________" }}", 318f, y2 + 172f, valuePaint)
+
+        c2.drawText("Official Partnership Agreement Document (Page 2 • Legal Attestation) • ${storeProfile.storeName}", 36f, 812f, footerPaint)
+        doc.finishPage(page2)
         doc.writeTo(outputStream)
         } finally {
             try { doc.close() } catch (_: Throwable) {}
@@ -528,4 +573,29 @@ object PartnerDocumentExporter {
             Toast.makeText(context, "Could not generate report PDF.", Toast.LENGTH_SHORT).show()
         }
     }
+
+    fun shareCsvReport(
+        context: Context,
+        fileName: String,
+        subject: String,
+        csvContent: String
+    ) {
+        try {
+            val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
+            val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val file = File(dir, if (safeName.endsWith(".csv")) safeName else "$safeName.csv")
+            file.writeText(csvContent, Charsets.UTF_8)
+            val uri = FileProvider.getUriForFile(context, "com.aistudio.deprosboutique.kqwmxp.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/csv"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, subject))
+        } catch (_: Exception) {
+            Toast.makeText(context, "Could not export CSV report.", Toast.LENGTH_SHORT).show()
+        }
+    }
 }
+

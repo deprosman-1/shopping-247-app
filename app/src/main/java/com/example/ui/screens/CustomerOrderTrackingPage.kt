@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AssignmentReturn
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
@@ -92,6 +93,7 @@ import com.example.data.model.StatusUpdate
 import com.example.data.model.OrderPickupBatch
 import com.example.data.model.PickupStationPolicy
 import com.example.data.model.Product
+import com.example.data.model.ReturnRefundRequest
 import com.example.data.model.StoreProfileConfig
 import com.example.data.remote.PaystackOneTimeAccountResult
 import com.example.ui.components.CustomerActivePickupBatchesSection
@@ -101,6 +103,8 @@ import com.example.ui.components.OneHourInspectionCountdownCard
 import com.example.ui.components.OrderOneHourActionWindowCard
 import com.example.ui.components.OrderProgressStepper
 import com.example.ui.components.PickupStationConditionsAndReturnPolicyCard
+import com.example.ui.components.RequestRefundClaimDialog
+import com.example.ui.components.SynchronizedDisputeResolutionPanel
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CodOrange
 import com.example.ui.theme.CyberCyan
@@ -133,6 +137,7 @@ fun CustomerOrderTrackingPage(
     val podGeneratedAccounts by viewModel.podGeneratedAccounts.collectAsState()
     val savedPaymentCards by viewModel.savedPaymentCards.collectAsState()
     val storeProfile by viewModel.storeProfile.collectAsState()
+    val allReturnRequests by viewModel.returnRequests.collectAsState()
     val scopedPickupBatches = remember(orderPickupBatches, scopedOrders, currentCustomer?.id) {
         val scopedIds = scopedOrders.map { it.orderId }.toSet()
         if (scopedIds.isNotEmpty()) {
@@ -141,6 +146,13 @@ fun CustomerOrderTrackingPage(
             orderPickupBatches
         } else {
             emptyList()
+        }
+    }
+    val customerDisputes = remember(allReturnRequests, scopedOrders, currentCustomer?.id) {
+        val cid = currentCustomer?.id.orEmpty()
+        val orderIds = scopedOrders.map { it.orderId }.toSet()
+        allReturnRequests.filter { req ->
+            req.orderId in orderIds || (cid.isNotBlank() && req.customerId == cid)
         }
     }
 
@@ -152,6 +164,7 @@ fun CustomerOrderTrackingPage(
     }
 
     var activeDoorstepPortalSession by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var refundClaimOrderTarget by remember { mutableStateOf<Order?>(null) }
 
     CustomerOrderTrackingContent(
         trackingState = trackingState,
@@ -248,8 +261,37 @@ fun CustomerOrderTrackingPage(
             scopedOrders.find { it.orderId == orderId }?.let { viewModel.isOrderPaymentOnArrival(it) } ?: true
         },
         storeProfile = storeProfile,
+        returnRequests = customerDisputes,
+        onOpenRequestRefund = { target -> refundClaimOrderTarget = target },
         modifier = modifier
     )
+
+    refundClaimOrderTarget?.let { targetOrder ->
+        val prevBankReq = customerDisputes.firstOrNull { it.bankName.isNotBlank() && it.accountNumber.isNotBlank() }
+        RequestRefundClaimDialog(
+            order = targetOrder,
+            defaultBankName = prevBankReq?.bankName.orEmpty(),
+            defaultAccountNumber = prevBankReq?.accountNumber.orEmpty(),
+            defaultAccountName = prevBankReq?.accountName.orEmpty().ifBlank { targetOrder.customerName },
+            onDismiss = { refundClaimOrderTarget = null },
+            onSubmitClaim = { reasons, details, proofUri, mediaType, choice, bankName, acctNum, acctName ->
+                viewModel.submitCustomerRefundDisputeFreeze(
+                    orderId = targetOrder.orderId,
+                    selectedReasons = reasons,
+                    additionalDetails = details,
+                    proofUri = proofUri,
+                    proofMediaType = mediaType,
+                    refundChoice = choice,
+                    bankName = bankName,
+                    accountNumber = acctNum,
+                    accountName = acctName
+                ) { ok, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    if (ok) refundClaimOrderTarget = null
+                }
+            }
+        )
+    }
 
     activeDoorstepPortalSession?.let { (ordId, portalUrl, portalRef) ->
         PaystackPortalWebViewDialog(
@@ -301,7 +343,9 @@ fun CustomerOrderTrackingContent(
     savedPaymentCards: List<com.example.data.model.SavedPaymentCard> = emptyList(),
     onPayWithSavedCard: (orderId: String, card: com.example.data.model.SavedPaymentCard) -> Unit = { _, _ -> },
     isPaymentOnArrivalLookup: (String) -> Boolean = { true },
-    storeProfile: StoreProfileConfig = StoreProfileConfig()
+    storeProfile: StoreProfileConfig = StoreProfileConfig(),
+    returnRequests: List<ReturnRefundRequest> = emptyList(),
+    onOpenRequestRefund: (Order) -> Unit = {}
 ) {
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
@@ -588,6 +632,15 @@ fun CustomerOrderTrackingContent(
             initiallyExpanded = false
         )
 
+        if (returnRequests.isNotEmpty()) {
+            val ordersMap = remember(scopedOrders) { scopedOrders.associateBy { it.orderId } }
+            SynchronizedDisputeResolutionPanel(
+                role = "CUSTOMER",
+                requests = returnRequests,
+                ordersById = ordersMap
+            )
+        }
+
         if (displayedOrders.isEmpty()) {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -673,7 +726,9 @@ fun CustomerOrderTrackingContent(
                     onCancelOrder = { reason -> onCancelOrder(order.orderId, reason) },
                     savedPaymentCards = savedPaymentCards,
                     onPayWithSavedCard = { card -> onPayWithSavedCard(order.orderId, card) },
-                    storeProfile = storeProfile
+                    storeProfile = storeProfile,
+                    hasExistingRefundClaim = returnRequests.any { it.orderId == order.orderId },
+                    onOpenRequestRefund = { onOpenRequestRefund(order) }
                 )
             }
         }
@@ -736,7 +791,9 @@ private fun TrackedOrderDetailCard(
     onCancelOrder: (String) -> Unit = {},
     savedPaymentCards: List<com.example.data.model.SavedPaymentCard> = emptyList(),
     onPayWithSavedCard: (com.example.data.model.SavedPaymentCard) -> Unit = {},
-    storeProfile: StoreProfileConfig = StoreProfileConfig()
+    storeProfile: StoreProfileConfig = StoreProfileConfig(),
+    hasExistingRefundClaim: Boolean = false,
+    onOpenRequestRefund: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val packagingItems = remember(order.orderId, order.itemsSummary, catalogProducts) {
@@ -1234,6 +1291,27 @@ private fun TrackedOrderDetailCard(
                     Icon(Icons.Default.Receipt, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("View Receipt", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (!hasExistingRefundClaim && (
+                    order.status == OrderStatus.DELIVERED ||
+                        order.escrowStatus == EscrowStatus.HELD ||
+                        order.escrowStatus == EscrowStatus.DELIVERY_CONFIRMED
+                    )
+            ) {
+                OutlinedButton(
+                    onClick = onOpenRequestRefund,
+                    border = BorderStroke(1.2.dp, AccentGold.copy(alpha = 0.75f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("tracking_request_refund_button_${order.orderId}")
+                ) {
+                    Icon(Icons.Default.AssignmentReturn, contentDescription = null, tint = AccentGold, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Request Refund (Freeze Paystack Escrow)", fontSize = 12.sp, fontWeight = FontWeight.Black, color = AccentGold)
                 }
             }
         }

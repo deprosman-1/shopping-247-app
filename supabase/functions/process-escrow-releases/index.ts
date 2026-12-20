@@ -258,9 +258,12 @@ async function releaseSingleEscrowOrder(
   await supabase.from("audit_logs").insert({
     id: `AUD-REL-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     order_id: orderId,
+    partner_id: partnerId,
     actor_role: triggerSource === "admin_force_release" ? "ADMIN" : triggerSource === "buyer_early_release" ? "CUSTOMER" : "PG_CRON",
     actor_id: actorId,
     action: "ESCROW_SPLIT_RELEASED",
+    before_state: `Escrow: ${currentStatus}`,
+    after_state: `Escrow: released (${releaseMode})`,
     details_json: {
       trigger_source: triggerSource,
       release_mode: releaseMode,
@@ -285,6 +288,164 @@ async function releaseSingleEscrowOrder(
   return { ok: true, orderId, message: `Escrow released (${releaseMode}) & split payout executed (${triggerSource}).` };
 }
 
+async function runMonthlyHostingSweep(
+  supabase: ReturnType<typeof createClient>,
+  paystackSecret: string,
+  adminRecipientCode: string,
+  targetPartnerId: string,
+  actorId: string,
+): Promise<{ status: boolean; paidCount: number; lockedCount: number; results: Array<Record<string, unknown>> }> {
+  const billingMonth = new Date().toISOString().slice(0, 7);
+  let query = supabase.from("partner_mous").select("*").eq("is_signed", true);
+  if (targetPartnerId) {
+    query = query.eq("partner_id", targetPartnerId);
+  }
+  const { data: partners, error: queryErr } = await query;
+  if (queryErr) {
+    throw new Error(queryErr.message);
+  }
+
+  let paidCount = 0;
+  let lockedCount = 0;
+  const results: Array<Record<string, unknown>> = [];
+
+  for (const p of partners ?? []) {
+    const pid = String(p.partner_id ?? "").trim();
+    if (!pid) continue;
+
+    const minResidual = Math.max(100000, Number(p.minimum_residual_balance_naira ?? 100000));
+    const hostingFee = Math.max(0, Number(p.monthly_hosting_fee_naira ?? 0));
+    const residualBefore = Number(p.residual_balance_naira ?? 0);
+    const verifiedOfficialBank = Boolean(p.is_official_business_account_verified);
+    const feeKobo = Math.round(hostingFee * 100);
+
+    if (verifiedOfficialBank && residualBefore >= (minResidual + hostingFee)) {
+      const txRef = `HST-${billingMonth}-${pid}`;
+      const xfer = await initiatePaystackTransfer(
+        paystackSecret,
+        feeKobo,
+        adminRecipientCode,
+        txRef,
+        `1st-of-Month Hosting Fee Debit (${pid} • ${billingMonth})`,
+      );
+
+      if (xfer.ok) {
+        const residualAfter = residualBefore - hostingFee;
+        const nowIso = new Date().toISOString();
+        await supabase
+          .from("partner_mous")
+          .update({
+            residual_balance_naira: residualAfter,
+            hosting_fee_status: "PAID",
+            last_hosting_debit_at: nowIso,
+            last_hosting_debit_ref: xfer.transferRef,
+            is_catalog_locked: false,
+            catalog_lock_reason: "",
+            updated_at: nowIso,
+          })
+          .eq("partner_id", pid);
+
+        await supabase
+          .from("partner_subaccounts")
+          .update({
+            residual_balance_naira: residualAfter,
+            hosting_fee_status: "PAID",
+            is_catalog_locked: false,
+            catalog_lock_reason: "",
+            updated_at: nowIso,
+          })
+          .eq("partner_id", pid);
+
+        await supabase.from("partner_products").update({ is_catalog_locked: false }).eq("partner_id", pid);
+        await supabase.from("products").update({ is_catalog_locked: false }).eq("partner_id", pid);
+
+        await supabase.from("partner_hosting_debits").insert({
+          id: `HDB-${Date.now()}-${pid}`.slice(0, 48),
+          partner_id: pid,
+          billing_month: billingMonth,
+          hosting_fee_naira: hostingFee,
+          residual_before_naira: residualBefore,
+          residual_after_naira: residualAfter,
+          status: "PAID",
+          paystack_transfer_ref: xfer.transferRef,
+          note: "1st-of-Month Paystack Monthly Hosting Fee transferred to Admin Official Account.",
+        });
+
+        await supabase.from("audit_logs").insert({
+          id: `AUD-HST-${Date.now()}-${pid}`.slice(0, 48),
+          order_id: txRef,
+          partner_id: pid,
+          actor_role: "PG_CRON",
+          actor_id: actorId,
+          action: "HOSTING_FEE_AUTO_DEBIT_PAID",
+          before_state: `Residual ₦${residualBefore} | Locked ${Boolean(p.is_catalog_locked)}`,
+          after_state: `Residual ₦${residualAfter} | PAID | Unlocked`,
+          details_json: { billing_month: billingMonth, hosting_fee_naira: hostingFee, transfer_ref: xfer.transferRef },
+        });
+
+        paidCount += 1;
+        results.push({ partner_id: pid, status: "PAID", transfer_ref: xfer.transferRef, residual_after: residualAfter });
+        continue;
+      }
+    }
+
+    // Insufficient residual balance below ₦100,000 + fee or Paystack debit failure -> Lock Catalog immediately
+    const nowIso = new Date().toISOString();
+    const lockReason = "CATALOG LOCKED — HOSTING FEE UNPAID";
+    await supabase
+      .from("partner_mous")
+      .update({
+        hosting_fee_status: "UNPAID",
+        is_catalog_locked: true,
+        catalog_lock_reason: lockReason,
+        updated_at: nowIso,
+      })
+      .eq("partner_id", pid);
+
+    await supabase
+      .from("partner_subaccounts")
+      .update({
+        hosting_fee_status: "UNPAID",
+        is_catalog_locked: true,
+        catalog_lock_reason: lockReason,
+        updated_at: nowIso,
+      })
+      .eq("partner_id", pid);
+
+    await supabase.from("partner_products").update({ is_catalog_locked: true }).eq("partner_id", pid);
+    await supabase.from("products").update({ is_catalog_locked: true }).eq("partner_id", pid);
+
+    await supabase.from("partner_hosting_debits").insert({
+      id: `HDB-LOCK-${Date.now()}-${pid}`.slice(0, 48),
+      partner_id: pid,
+      billing_month: billingMonth,
+      hosting_fee_naira: hostingFee,
+      residual_before_naira: residualBefore,
+      residual_after_naira: residualBefore,
+      status: "UNPAID_CATALOG_LOCKED",
+      paystack_transfer_ref: "",
+      note: `${lockReason} (Minimum required: ₦${minResidual + hostingFee})`,
+    });
+
+    await supabase.from("audit_logs").insert({
+      id: `AUD-LOCK-${Date.now()}-${pid}`.slice(0, 48),
+      order_id: billingMonth,
+      partner_id: pid,
+      actor_role: "PG_CRON",
+      actor_id: actorId,
+      action: "CATALOG_LOCKED_HOSTING_UNPAID",
+      before_state: `Residual ₦${residualBefore} | Locked ${Boolean(p.is_catalog_locked)}`,
+      after_state: lockReason,
+      details_json: { billing_month: billingMonth, hosting_fee_naira: hostingFee, residual_before_naira: residualBefore },
+    });
+
+    lockedCount += 1;
+    results.push({ partner_id: pid, status: "UNPAID_CATALOG_LOCKED", reason: lockReason });
+  }
+
+  return { status: true, paidCount, lockedCount, results };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return jsonResp({ status: false, message: "Method not allowed" }, 405);
@@ -306,6 +467,7 @@ Deno.serve(async (req: Request) => {
     const body = await req.json();
     const action = String(body.action ?? "cron_auto_release").trim().toLowerCase();
     const orderId = String(body.order_id ?? "").trim();
+    const targetPartnerId = String(body.target_partner_id ?? "").trim();
     const actorId = String(body.actor_id ?? "system").trim();
 
     if (action === "cron_auto_release") {
@@ -338,6 +500,22 @@ Deno.serve(async (req: Request) => {
         overdue_pickup_flagged: overduePickupFlagged,
         results,
         message: `1-min cron evaluated ${results.length} due escrow order(s); released ${releasedCount}; flagged ${overduePickupFlagged} overdue pickup batch(es).`,
+      });
+    }
+
+    if (action === "monthly_hosting_sweep") {
+      const reqCronSecret = req.headers.get("x-cron-secret")?.trim() || "";
+      if (cronSecret && !targetPartnerId && reqCronSecret !== cronSecret) {
+        return jsonResp({ status: false, message: "Unauthorized monthly hosting sweep invocation." }, 401);
+      }
+      const sweep = await runMonthlyHostingSweep(supabase, paystackSecret, adminRecipientCode, targetPartnerId, actorId);
+      return jsonResp({
+        status: true,
+        action,
+        paid_count: sweep.paidCount,
+        locked_count: sweep.lockedCount,
+        results: sweep.results,
+        message: `Monthly hosting fee sweep complete: ${sweep.paidCount} paid & active, ${sweep.lockedCount} catalog(s) locked.`,
       });
     }
 

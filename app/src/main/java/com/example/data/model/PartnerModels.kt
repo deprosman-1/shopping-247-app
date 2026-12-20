@@ -34,13 +34,21 @@ enum class PartnerTransactionType(val label: String) {
     HOSTING_CONTRACT_RENEWED("Hosting Contract Renewed & Unlocked"),
     CONTRACT_TERMINATED_DELETED("Contract Terminated • Products Deleted Outright"),
     PARTNER_OFFLINE_SALE_REMOVAL("Partner Offline Sale (Add-to-Cart Stock Removal)"),
-    UNREPORTED_OFFLINE_SALE_PENALTY("Unreported Offline Sale • Accrued Hosting % Fee")
+    UNREPORTED_OFFLINE_SALE_PENALTY("Unreported Offline Sale • Accrued Hosting % Fee"),
+    HOSTING_FEE_AUTO_DEBIT_SUCCESS("1st-of-Month Paystack Hosting Fee Debit -> Admin"),
+    CATALOG_LOCKED_HOSTING_UNPAID("CATALOG LOCKED — HOSTING FEE UNPAID"),
+    CATALOG_UNLOCKED_HOSTING_PAID("Catalog Unlocked • Hosting Fee Paid"),
+    DISPUTE_ESCROW_FROZEN("Customer Dispute Freeze • 30-Day Window"),
+    CUSTOMER_FIRST_REFUND_SETTLED("Customer-First Refund Settled • Split Forfeited")
 }
 
 enum class SalesReportPeriod(val label: String, val shortLabel: String, val lookbackDays: Long) {
     DAILY("Daily Report (24 Hours)", "Daily", 1L),
     WEEKLY("Weekly Report (7 Days)", "Weekly", 7L),
-    MONTHLY("Monthly Report (30 Days)", "Monthly", 30L)
+    MONTHLY("Monthly Report (30 Days)", "Monthly", 30L),
+    QUARTERLY("Quarterly Report (90 Days)", "Quarterly", 90L),
+    SIX_MONTHLY("Six-Monthly Report (180 Days)", "Six-Monthly", 180L),
+    YEARLY("Yearly Report (365 Days)", "Yearly", 365L)
 }
 
 data class PartnerOrganization(
@@ -99,7 +107,47 @@ data class PartnerOrganization(
     val loyaltyAgreed: Boolean = false,
     val isBusinessAccountVerified: Boolean = false,
     val verifiedBusinessBankName: String = "",
-    val mouTermsAccepted: Boolean = true
+    val mouTermsAccepted: Boolean = true,
+    val logoUrl: String = "",
+    val catalogLockReason: String = "",
+    val hostingFeeStatus: String = "PAID",
+    val residualBalanceNaira: Double = 100_000.0,
+    val notRemovedOfflineSaleQty: Int = 0,
+    val mouComplianceStatus: String = "COMPLIANT",
+    val defaultPaymentDisbursed: Boolean = true,
+    val adminLegalPractitionerName: String = "",
+    val adminLegalPractitionerRank: String = "",
+    val adminLegalPractitionerSignatureStrokes: String = "",
+    val adminLegalPractitionerSignedTime: String = "",
+    val adminLegalPractitionerSignedDate: String = "",
+    val partnerLegalPractitionerName: String = "",
+    val partnerLegalPractitionerRank: String = "",
+    val partnerLegalPractitionerSignatureStrokes: String = "",
+    val partnerLegalPractitionerSignedTime: String = "",
+    val partnerLegalPractitionerSignedDate: String = ""
+)
+
+data class PartnerComplianceTableRow(
+    val partnerId: String,
+    val partnerName: String,
+    val partnerLogoUrl: String,
+    val primaryCategory: String,
+    val productsSoldUnits: Int,
+    val grossSalesNaira: Double,
+    val outOfStockCount: Int,
+    val restockedQty: Int,
+    val newStockBalanceUnits: Int,
+    val offlineSaleQty: Int,
+    val offlineRemovedFromCatalogQty: Int,
+    val notRemovedOfflineSaleQty: Int,
+    val defaultPaymentDisbursed: Boolean,
+    val defaultPaymentLabel: String,
+    val hostingFeeStatus: String,
+    val monthlyHostingFeeNaira: Double,
+    val residualBalanceNaira: Double,
+    val isCatalogLocked: Boolean,
+    val catalogLockStatusLabel: String,
+    val mouComplianceStatus: String
 )
 
 enum class PartnershipInterestStatus(val label: String) {

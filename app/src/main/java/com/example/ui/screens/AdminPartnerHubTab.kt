@@ -374,7 +374,7 @@ fun AdminPartnerHubTab(
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         }
                     },
-                    onCounterSignAndFinalize = { partnerId, adminSigName, adminStrokes, comm, qty, unit, fee, dur, opayN, opayNm, monieN, monieNm, idLabel, idIcon ->
+                    onCounterSignAndFinalize = { partnerId, adminSigName, adminStrokes, comm, qty, unit, fee, dur, opayN, opayNm, monieN, monieNm, idLabel, idIcon, adminLegalName, adminLegalRank, adminLegalSig, adminLegalTime, adminLegalDate ->
                         viewModel.finalizePartnerAgreement(
                             partnerId = partnerId,
                             adminSignatoryName = adminSigName,
@@ -389,7 +389,12 @@ fun AdminPartnerHubTab(
                             moniepointNumber = monieN,
                             moniepointName = monieNm,
                             partnerIdentifierLabel = idLabel,
-                            partnerIdentifierIcon = idIcon
+                            partnerIdentifierIcon = idIcon,
+                            adminLegalPractitionerName = adminLegalName,
+                            adminLegalPractitionerRank = adminLegalRank,
+                            adminLegalPractitionerSignatureStrokes = adminLegalSig,
+                            adminLegalPractitionerSignedTime = adminLegalTime,
+                            adminLegalPractitionerSignedDate = adminLegalDate
                         ) { _, msg ->
                             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                         }
@@ -896,7 +901,7 @@ private fun AdminPartnerAgreementsSection(
     usdRateSource: String,
     isFetchingFx: Boolean,
     onRefreshFx: () -> Unit,
-    onCounterSignAndFinalize: (String, String, String, Double, Int, HostingPeriodUnit, Double, String, String, String, String, String, String, String) -> Unit,
+    onCounterSignAndFinalize: (String, String, String, Double, Int, HostingPeriodUnit, Double, String, String, String, String, String, String, String, String, String, String, String, String) -> Unit,
     onUpdateTerms: (String, Double, Int, HostingPeriodUnit, Double, String, String, String, String, String, String, String) -> Unit,
     onShareMouPdf: (PartnerOrganization) -> Unit,
     onSaveMouPdf: (PartnerOrganization) -> Unit
@@ -975,6 +980,23 @@ private fun AdminPartnerAgreementsSection(
         var editIdentifierIcon by remember(partner.id, partner.partnerIdentifierIcon) { mutableStateOf(partner.partnerIdentifierIcon.ifBlank { "🏷️" }) }
         var adminSignatoryName by remember(partner.id) { mutableStateOf(partner.adminCounterSignatureName.ifBlank { "Shoppapp Management" }) }
         var adminSigStrokes by remember(partner.id) { mutableStateOf(partner.adminCounterSignatureStrokes) }
+        var adminLegalName by remember(partner.id) { mutableStateOf(partner.adminLegalPractitionerName) }
+        var adminLegalRank by remember(partner.id) { mutableStateOf(partner.adminLegalPractitionerRank.ifBlank { "Legal Practitioner / Counsel" }) }
+        var adminLegalSigStrokes by remember(partner.id) { mutableStateOf(partner.adminLegalPractitionerSignatureStrokes) }
+        var adminLegalTime by remember(partner.id) {
+            mutableStateOf(
+                partner.adminLegalPractitionerSignedTime.ifBlank {
+                    java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+                }
+            )
+        }
+        var adminLegalDate by remember(partner.id) {
+            mutableStateOf(
+                partner.adminLegalPractitionerSignedDate.ifBlank {
+                    java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                }
+            )
+        }
 
         Card(
             shape = RoundedCornerShape(16.dp),
@@ -1327,6 +1349,65 @@ private fun AdminPartnerAgreementsSection(
                             title = "Shoppapp Counter-Signature *",
                             testTagPrefix = "admin_mou_counter_sig_${partner.id}"
                         )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "ADMIN LEGAL PRACTITIONER ATTESTATION COLUMN",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = CyberCyan
+                                )
+                                OutlinedTextField(
+                                    value = adminLegalName,
+                                    onValueChange = { adminLegalName = it },
+                                    label = { Text("Admin's Legal Practitioner Name") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("admin_legal_practitioner_name_${partner.id}")
+                                )
+                                OutlinedTextField(
+                                    value = adminLegalRank,
+                                    onValueChange = { adminLegalRank = it },
+                                    label = { Text("Rank / Title") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = adminLegalTime,
+                                        onValueChange = { adminLegalTime = it },
+                                        label = { Text("Time") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = adminLegalDate,
+                                        onValueChange = { adminLegalDate = it },
+                                        label = { Text("Date") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                SignaturePadBox(
+                                    strokesData = adminLegalSigStrokes,
+                                    onStrokesChanged = { adminLegalSigStrokes = it },
+                                    title = "Admin's Legal Practitioner Signature",
+                                    testTagPrefix = "admin_legal_practitioner_sig_${partner.id}"
+                                )
+                                if (partner.partnerLegalPractitionerName.isNotBlank()) {
+                                    Text(
+                                        text = "Partner's Legal Practitioner: ${partner.partnerLegalPractitionerName} (${partner.partnerLegalPractitionerRank}) • ${partner.partnerLegalPractitionerSignedDate} ${partner.partnerLegalPractitionerSignedTime}",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = SuccessGreen
+                                    )
+                                }
+                            }
+                        }
                         Button(
                             onClick = {
                                 if (adminSigStrokes.isBlank()) {
@@ -1347,7 +1428,12 @@ private fun AdminPartnerAgreementsSection(
                                     "",
                                     "",
                                     editIdentifierLabel,
-                                    editIdentifierIcon
+                                    editIdentifierIcon,
+                                    adminLegalName,
+                                    adminLegalRank,
+                                    adminLegalSigStrokes,
+                                    adminLegalTime,
+                                    adminLegalDate
                                 )
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = Color.Black),
@@ -1414,7 +1500,12 @@ private fun AdminPartnerAgreementsSection(
                                         "",
                                         "",
                                         editIdentifierLabel,
-                                        editIdentifierIcon
+                                        editIdentifierIcon,
+                                        adminLegalName,
+                                        adminLegalRank,
+                                        adminLegalSigStrokes,
+                                        adminLegalTime,
+                                        adminLegalDate
                                     )
                                     showCounterSignPad = false
                                     Toast.makeText(context, "✅ Admin MOU Counter-Signature saved!", Toast.LENGTH_SHORT).show()

@@ -71,11 +71,14 @@ import com.example.data.model.CashlessEscrowState
 import com.example.data.model.EscrowLedgerEntry
 import com.example.data.model.EscrowStatus
 import com.example.data.model.Order
+import com.example.data.model.PartnerComplianceTableRow
+import com.example.data.model.SalesReportPeriod
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.PaystackNavy
 import com.example.ui.theme.PaystackTeal
 import com.example.ui.theme.SuccessGreen
+import com.example.util.PartnerDocumentExporter
 import kotlinx.coroutines.delay
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -107,10 +110,17 @@ fun AdminEscrowLedgerSection(
     val escrowAuditLogs by viewModel.escrowAuditLogs.collectAsState()
     val storeProfile by viewModel.storeProfile.collectAsState()
     val allProducts by viewModel.allProducts.collectAsState()
+    val partnerOrganizations by viewModel.partnerOrganizations.collectAsState()
+    val partnerTransactions by viewModel.partnerTransactions.collectAsState()
+    val partnerSubmissions by viewModel.partnerSubmissions.collectAsState()
+    val returnRequests by viewModel.returnRequests.collectAsState()
 
     var isSyncing by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(AdminEscrowFilter.ALL) }
+    var selectedPeriod by remember { mutableStateOf(SalesReportPeriod.MONTHLY) }
+    var drilldownPartnerId by remember { mutableStateOf<String?>(null) }
+    var flagTargetPartner by remember { mutableStateOf<PartnerComplianceTableRow?>(null) }
     var releaseTarget by remember { mutableStateOf<EscrowLedgerEntry?>(null) }
     var refundTarget by remember { mutableStateOf<EscrowLedgerEntry?>(null) }
     var otpTargetOrderId by remember { mutableStateOf<String?>(null) }
@@ -148,6 +158,16 @@ fun AdminEscrowLedgerSection(
     }
     val customerSummaries = remember(orders, ledgerEntries) {
         viewModel.computeCustomerEscrowSummaries()
+    }
+    val masterMetrics = remember(selectedPeriod, drilldownPartnerId, orders, ledgerEntries, partnerTransactions, partnerOrganizations, liveNowMs) {
+        viewModel.computeAdminMasterEscrowMetrics(
+            period = selectedPeriod,
+            partnerFilterId = drilldownPartnerId,
+            nowMs = liveNowMs
+        )
+    }
+    val partnerComplianceRows = remember(partnerOrganizations, allProducts, partnerTransactions, partnerSubmissions, escrowPayouts, orders) {
+        viewModel.computeAdminPartnerComplianceRows()
     }
 
     val combinedEntries = remember(ledgerEntries, orders) {
@@ -404,6 +424,27 @@ fun AdminEscrowLedgerSection(
             )
         }
 
+        item(key = "admin_master_timeframe_panel") {
+            AdminGlobalTimeframeAndSplitPanel(
+                selectedPeriod = selectedPeriod,
+                selectedDrilldownPartnerId = drilldownPartnerId,
+                partners = partnerOrganizations,
+                masterMetrics = masterMetrics,
+                nairaFormat = nairaFormat,
+                onSelectPeriod = { selectedPeriod = it },
+                onSelectPartnerDrilldown = { drilldownPartnerId = it },
+                onExportCsv = {
+                    val csv = viewModel.buildEscrowCsvReport("ADMIN", drilldownPartnerId, selectedPeriod)
+                    PartnerDocumentExporter.shareCsvReport(
+                        context = context,
+                        fileName = "Admin_Escrow_${drilldownPartnerId ?: "Master"}_${selectedPeriod.shortLabel}",
+                        subject = "Admin Master Escrow CSV (${selectedPeriod.shortLabel})",
+                        csvContent = csv
+                    )
+                }
+            )
+        }
+
         item(key = "escrow_search") {
             OutlinedTextField(
                 value = searchQuery,
@@ -656,6 +697,33 @@ fun AdminEscrowLedgerSection(
                     modifier = Modifier.testTag("admin_partner_ledger_card_shoppapp_direct")
                 )
             }
+            item(key = "admin_partner_compliance_table") {
+                AdminPartnerDirectoryComplianceCard(
+                    complianceRows = partnerComplianceRows,
+                    nairaFormat = nairaFormat,
+                    onDrillDownPartner = { pid ->
+                        drilldownPartnerId = pid
+                        Toast.makeText(context, "Drilled into isolated view for $pid", Toast.LENGTH_SHORT).show()
+                    },
+                    onRunHostingSweep = {
+                        viewModel.runFirstOfMonthHostingFeeAutoDebitJob { _, _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    onFlagUnremovedOfflineSale = { row ->
+                        flagTargetPartner = row
+                    },
+                    onToggleCatalogLock = { row ->
+                        viewModel.togglePartnerCatalogLock(
+                            partnerId = row.partnerId,
+                            lock = !row.isCatalogLocked,
+                            reason = if (!row.isCatalogLocked) "CATALOG LOCKED — HOSTING FEE UNPAID" else "Catalog unlocked by Admin"
+                        ) { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                )
+            }
             if (partnerSummaries.isEmpty()) {
                 item(key = "admin_partner_ledgers_empty") {
                     Card(
@@ -686,6 +754,28 @@ fun AdminEscrowLedgerSection(
                         modifier = Modifier.testTag("admin_partner_ledger_card_${pSummary.partnerId}")
                     )
                 }
+            }
+        } else if (selectedFilter == AdminEscrowFilter.DISPUTED) {
+            item(key = "admin_synchronized_disputes_panel") {
+                SynchronizedDisputeResolutionPanel(
+                    role = "ADMIN",
+                    partnerFilterId = drilldownPartnerId,
+                    requests = returnRequests,
+                    ordersById = ordersById,
+                    onApproveReturn = { reqId, note ->
+                        viewModel.updateReturnRefundStatus(reqId, com.example.data.model.ReturnRefundStatus.APPROVED_RETURN, note)
+                        Toast.makeText(context, "Approved return $reqId", Toast.LENGTH_SHORT).show()
+                    },
+                    onExecuteCustomerFirstRefund = { reqId, note ->
+                        viewModel.resolveDisputeCustomerFirstRefund(reqId, note) { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    onDecline = { reqId, note ->
+                        viewModel.updateReturnRefundStatus(reqId, com.example.data.model.ReturnRefundStatus.DECLINED, note)
+                        Toast.makeText(context, "Declined dispute $reqId", Toast.LENGTH_SHORT).show()
+                    }
+                )
             }
         } else if (selectedFilter == AdminEscrowFilter.PAYOUTS_LOGS) {
             item(key = "poa_eligibility_editor") {
@@ -1086,6 +1176,80 @@ fun AdminEscrowLedgerSection(
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     if (ok) otpTargetOrderId = null
                 }
+            }
+        )
+    }
+
+    flagTargetPartner?.let { row ->
+        val pProds = remember(allProducts, row.partnerId) { allProducts.filter { it.partnerId == row.partnerId } }
+        var selectedProdId by remember(row.partnerId) { mutableStateOf(pProds.firstOrNull()?.id.orEmpty()) }
+        var qtyInput by remember(row.partnerId) { mutableStateOf("1") }
+        var reasonInput by remember(row.partnerId) { mutableStateOf("Sold offline but Not Removed from Catalog") }
+        BackHandler { flagTargetPartner = null }
+        AlertDialog(
+            onDismissRequest = { flagTargetPartner = null },
+            title = { Text("Flag 'Not Removed from Catalog' (${row.partnerName})", fontWeight = FontWeight.Black) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Record unremoved offline sales and deduct catalog stock for MOU compliance tracking.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (pProds.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            pProds.take(8).forEach { prod ->
+                                FilterChip(
+                                    selected = selectedProdId == prod.id,
+                                    onClick = { selectedProdId = prod.id },
+                                    label = { Text("${prod.title.take(18)} (${prod.stockQuantity})", fontSize = 10.5.sp) }
+                                )
+                            }
+                        }
+                    } else {
+                        Text("Partner has no catalog SKUs to flag.", fontSize = 11.sp, color = Color(0xFFEF4444))
+                    }
+                    OutlinedTextField(
+                        value = qtyInput,
+                        onValueChange = { qtyInput = it.filter { c -> c.isDigit() } },
+                        label = { Text("Unremoved Offline Units *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = reasonInput,
+                        onValueChange = { reasonInput = it },
+                        label = { Text("MOU Audit Reason") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = selectedProdId.isNotBlank() && (qtyInput.toIntOrNull() ?: 0) >= 1,
+                    onClick = {
+                        val qty = qtyInput.toIntOrNull() ?: 1
+                        viewModel.flagUnremovedOfflineSale(
+                            partnerId = row.partnerId,
+                            productId = selectedProdId,
+                            unreportedQty = qty,
+                            reason = reasonInput
+                        ) { ok, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            if (ok) flagTargetPartner = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = PaystackNavy),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Flag Violation", fontWeight = FontWeight.Black)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { flagTargetPartner = null }) { Text("Cancel") }
             }
         )
     }

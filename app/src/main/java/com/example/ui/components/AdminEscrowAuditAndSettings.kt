@@ -665,9 +665,20 @@ fun AdminEscrowAuditLogsCard(
                             }
                         }
                         Text(log.summary, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
+                        if (log.beforeState.isNotBlank() || log.afterState.isNotBlank()) {
+                            Text(
+                                text = "Transition: ${log.beforeState.ifBlank { "—" }} → ${log.afterState.ifBlank { "—" }}" +
+                                    if (log.partnerId.isNotBlank()) " • Partner: ${log.partnerId}" else "",
+                                fontSize = 9.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = AccentGold
+                            )
+                        }
                         Text(
-                            text = dateFormat.format(Date(log.createdAt)),
+                            text = com.example.data.model.formatTimestampSeconds(log.createdAt),
                             fontSize = 9.5.sp,
+                            fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }

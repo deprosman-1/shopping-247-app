@@ -126,7 +126,9 @@ import com.example.ui.components.OrderOneHourActionWindowCard
 import com.example.ui.components.OrderProgressStepper
 import com.example.ui.components.PreOrderRequestCard
 import com.example.ui.components.PreOrderRequestDialog
+import com.example.ui.components.RequestRefundClaimDialog
 import com.example.ui.components.ReturnRefundRequestDialog
+import com.example.ui.components.SynchronizedDisputeResolutionPanel
 import com.example.util.OrderSlipFormatter
 import com.example.util.ProductImageHelper
 
@@ -236,6 +238,13 @@ fun OrdersReceiptsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) { _, _ ->
+            val myCustomerDisputes = remember(returnRequests, orders, currentCustomer?.id) {
+                val cid = currentCustomer?.id.orEmpty()
+                val orderIds = orders.map { it.orderId }.toSet()
+                returnRequests.filter { r ->
+                    r.orderId in orderIds || (cid.isNotBlank() && r.customerId == cid)
+                }
+            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -346,6 +355,17 @@ fun OrdersReceiptsScreen(
 
                 item {
                     PreOrderRequestCard(viewModel = viewModel)
+                }
+
+                if (myCustomerDisputes.isNotEmpty()) {
+                    item(key = "customer_dispute_tracker_panel") {
+                        val ordersMap = orders.associateBy { it.orderId }
+                        SynchronizedDisputeResolutionPanel(
+                            role = "CUSTOMER",
+                            requests = myCustomerDisputes,
+                            ordersById = ordersMap
+                        )
+                    }
                 }
 
                 // Section 2: Live Encrypted Order Tracking Shortcut & Order Receipts History
@@ -695,18 +715,29 @@ fun OrdersReceiptsScreen(
             }
 
             returningOrder?.let { targetOrder ->
-                ReturnRefundRequestDialog(
+                val prevBankReq = returnRequests.firstOrNull {
+                    it.customerId == (currentCustomer?.id ?: targetOrder.customerId) && it.bankName.isNotBlank()
+                }
+                RequestRefundClaimDialog(
                     order = targetOrder,
+                    defaultBankName = prevBankReq?.bankName.orEmpty(),
+                    defaultAccountNumber = prevBankReq?.accountNumber.orEmpty(),
+                    defaultAccountName = prevBankReq?.accountName.orEmpty().ifBlank { targetOrder.customerName },
                     onDismiss = { returningOrder = null },
-                    onSubmit = { reason, details, proofUri ->
-                        viewModel.submitReturnRefundRequest(
+                    onSubmitClaim = { reasons, details, proofUri, mediaType, choice, bankName, acctNum, acctName ->
+                        viewModel.submitCustomerRefundDisputeFreeze(
                             orderId = targetOrder.orderId,
-                            reason = reason,
-                            details = details,
-                            proofImageUri = proofUri
-                        ) { _, msg ->
+                            selectedReasons = reasons,
+                            additionalDetails = details,
+                            proofUri = proofUri,
+                            proofMediaType = mediaType,
+                            refundChoice = choice,
+                            bankName = bankName,
+                            accountNumber = acctNum,
+                            accountName = acctName
+                        ) { ok, msg ->
                             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            returningOrder = null
+                            if (ok) returningOrder = null
                         }
                     }
                 )
@@ -1110,16 +1141,23 @@ private fun OrderReceiptCard(
                         }
                     }
 
-                    if (order.status == OrderStatus.DELIVERED && existingReturn == null) {
+                    val canRequestRefund = existingReturn == null && (
+                        order.status == OrderStatus.DELIVERED ||
+                            order.escrowStatus == EscrowStatus.HELD ||
+                            order.escrowStatus == EscrowStatus.DELIVERY_CONFIRMED
+                        )
+                    if (canRequestRefund) {
                         OutlinedButton(
                             onClick = onRequestReturn,
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.7f)),
-                            modifier = Modifier.testTag("return_order_button_${order.orderId}")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("return_order_button_${order.orderId}")
                         ) {
                             Icon(Icons.Default.AssignmentReturn, contentDescription = null, tint = AccentGold, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Return", fontSize = 11.5.sp, color = AccentGold)
+                            Text("Request Refund", fontSize = 11.5.sp, color = AccentGold, fontWeight = FontWeight.Bold)
                         }
                     }
 

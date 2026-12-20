@@ -1291,5 +1291,93 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN NULL;
 END $$;
 
+-- 6B. MOU GOVERNANCE, ₦100K RESIDUAL HOSTING SWEEP, LEGAL ATTESTATION & 30-DAY DISPUTES
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS logo_url TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS official_bank_name TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS official_bank_code TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS official_account_number TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS official_account_name TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS is_official_business_account_verified BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS minimum_residual_balance_naira NUMERIC NOT NULL DEFAULT 100000.00;
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS residual_balance_naira NUMERIC NOT NULL DEFAULT 100000.00;
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS monthly_hosting_fee_naira NUMERIC NOT NULL DEFAULT 0.00;
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS hosting_fee_status TEXT NOT NULL DEFAULT 'PAID';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS last_hosting_debit_at TIMESTAMPTZ;
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS last_hosting_debit_ref TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS is_catalog_locked BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS catalog_lock_reason TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS not_removed_offline_qty INT NOT NULL DEFAULT 0;
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS compliance_warning_status TEXT NOT NULL DEFAULT 'COMPLIANT';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS default_payment_status TEXT NOT NULL DEFAULT 'Disbursed';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS admin_legal_name TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS admin_legal_rank_title TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS admin_legal_signature TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS admin_legal_signed_time TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS admin_legal_signed_date TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS partner_legal_name TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS partner_legal_rank_title TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS partner_legal_signature TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS partner_legal_signed_time TEXT DEFAULT '';
+ALTER TABLE public.partner_mous ADD COLUMN IF NOT EXISTS partner_legal_signed_date TEXT DEFAULT '';
+
+ALTER TABLE public.partner_subaccounts ADD COLUMN IF NOT EXISTS residual_balance_naira NUMERIC NOT NULL DEFAULT 100000.00;
+ALTER TABLE public.partner_subaccounts ADD COLUMN IF NOT EXISTS monthly_hosting_fee_naira NUMERIC NOT NULL DEFAULT 0.00;
+ALTER TABLE public.partner_subaccounts ADD COLUMN IF NOT EXISTS hosting_fee_status TEXT NOT NULL DEFAULT 'PAID';
+ALTER TABLE public.partner_subaccounts ADD COLUMN IF NOT EXISTS is_catalog_locked BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.partner_subaccounts ADD COLUMN IF NOT EXISTS catalog_lock_reason TEXT DEFAULT '';
+ALTER TABLE public.partner_subaccounts ADD COLUMN IF NOT EXISTS is_official_business_account_verified BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE public.disputes ADD COLUMN IF NOT EXISTS sla_expires_at TIMESTAMPTZ DEFAULT (NOW() + INTERVAL '30 days');
+ALTER TABLE public.disputes ADD COLUMN IF NOT EXISTS refund_choice TEXT NOT NULL DEFAULT 'DIRECT_ACCOUNT_CREDIT';
+ALTER TABLE public.disputes ADD COLUMN IF NOT EXISTS customer_bank_name TEXT DEFAULT '';
+ALTER TABLE public.disputes ADD COLUMN IF NOT EXISTS customer_account_number TEXT DEFAULT '';
+ALTER TABLE public.disputes ADD COLUMN IF NOT EXISTS customer_account_name TEXT DEFAULT '';
+ALTER TABLE public.disputes ADD COLUMN IF NOT EXISTS proof_media_type TEXT DEFAULT 'IMAGE';
+ALTER TABLE public.disputes ADD COLUMN IF NOT EXISTS selected_reasons TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];
+ALTER TABLE public.disputes ADD COLUMN IF NOT EXISTS customer_first_payout_ref TEXT DEFAULT '';
+ALTER TABLE public.disputes ADD COLUMN IF NOT EXISTS customer_first_settled_at TIMESTAMPTZ;
+ALTER TABLE public.disputes ADD COLUMN IF NOT EXISTS admin_commission_forfeited BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.disputes ADD COLUMN IF NOT EXISTS partner_commission_forfeited BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE public.escrow_transactions ADD COLUMN IF NOT EXISTS dispute_sla_expires_at TIMESTAMPTZ;
+ALTER TABLE public.escrow_transactions ADD COLUMN IF NOT EXISTS refund_choice TEXT DEFAULT '';
+ALTER TABLE public.escrow_transactions ADD COLUMN IF NOT EXISTS customer_first_payout_ref TEXT DEFAULT '';
+ALTER TABLE public.escrow_transactions ADD COLUMN IF NOT EXISTS customer_first_settled_at TIMESTAMPTZ;
+ALTER TABLE public.escrow_transactions ADD COLUMN IF NOT EXISTS admin_commission_forfeited BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.escrow_transactions ADD COLUMN IF NOT EXISTS partner_commission_forfeited BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS partner_id TEXT DEFAULT '';
+ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS before_state TEXT DEFAULT '';
+ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS after_state TEXT DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS public.partner_hosting_debits (
+    id TEXT PRIMARY KEY,
+    partner_id TEXT NOT NULL,
+    billing_month TEXT NOT NULL,
+    hosting_fee_naira NUMERIC NOT NULL DEFAULT 0,
+    residual_before_naira NUMERIC NOT NULL DEFAULT 0,
+    residual_after_naira NUMERIC NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'PAID',
+    paystack_transfer_ref TEXT DEFAULT '',
+    note TEXT DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.partner_offline_sales (
+    id TEXT PRIMARY KEY,
+    partner_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    product_title TEXT DEFAULT '',
+    quantity_sold INT NOT NULL DEFAULT 1,
+    stock_before INT NOT NULL DEFAULT 0,
+    stock_after INT NOT NULL DEFAULT 0,
+    flagged_not_removed BOOLEAN NOT NULL DEFAULT FALSE,
+    actor_id TEXT DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+GRANT SELECT, INSERT, UPDATE ON TABLE public.partner_hosting_debits TO anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.partner_offline_sales TO anon, authenticated, service_role;
+
 -- 7. FORCE POSTGREST SCHEMA CACHE RELOAD
 NOTIFY pgrst, 'reload schema';

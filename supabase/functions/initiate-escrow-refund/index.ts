@@ -33,11 +33,20 @@ Deno.serve(async (req: Request) => {
 
   try {
     const body = await req.json();
-    const action = String(body.action ?? "freeze_dispute").trim().toLowerCase();
+    const rawAction = String(body.action ?? "freeze_dispute").trim().toLowerCase();
+    const action = rawAction === "submit_refund_claim" ? "freeze_dispute" : rawAction;
     const orderId = String(body.order_id ?? "").trim();
     const faultCategory = String(body.fault_category ?? "").trim();
     const reason = String(body.reason ?? "").trim();
     const photoUrl = String(body.photo_url ?? "").trim();
+    const mediaType = String(body.media_type ?? "IMAGE").trim().toUpperCase();
+    const refundChoice = String(body.refund_choice ?? "DIRECT_ACCOUNT_CREDIT").trim().toUpperCase();
+    const bankName = String(body.customer_bank_name ?? body.bank_name ?? "").trim();
+    const accountNumber = String(body.customer_account_number ?? body.account_number ?? "").trim();
+    const accountName = String(body.customer_account_name ?? body.account_name ?? "").trim();
+    const selectedReasons: string[] = Array.isArray(body.selected_reasons)
+      ? body.selected_reasons.map((item: unknown) => String(item ?? "").trim()).filter(Boolean)
+      : (faultCategory ? [faultCategory] : []);
     const actorId = String(body.actor_id ?? "customer").trim();
 
     if (!orderId) return jsonResp({ status: false, message: "order_id is required." }, 400);
@@ -51,36 +60,44 @@ Deno.serve(async (req: Request) => {
     if (!tx) return jsonResp({ status: false, message: `Escrow record not found for order ${orderId}.` }, 404);
 
     if (action === "freeze_dispute") {
-      if (tx.escrow_status !== "in_escrow_1hr_inspection") {
+      if (tx.escrow_status === "released") {
         return jsonResp(
-          { status: false, message: `Dispute freeze is only permitted during in_escrow_1hr_inspection (current: ${tx.escrow_status}).` },
+          { status: false, message: "Escrow split payout was already released before refund claim submission." },
           409,
         );
       }
-
-      if (tx.escrow_expires_at && new Date(tx.escrow_expires_at).getTime() <= Date.now()) {
+      if (tx.escrow_status === "refunded") {
         return jsonResp(
-          { status: false, message: "The 1-hour inspection window has already expired; escrow cannot be frozen." },
-          409,
+          { status: true, order_id: orderId, escrow_status: "refunded", message: "Order is already refunded." },
+          200,
         );
       }
-
-      if (!faultCategory || !photoUrl) {
+      if (!faultCategory && selectedReasons.length === 0) {
         return jsonResp(
-          { status: false, message: "Both fault_category and unboxing photo_url are required to freeze escrow." },
+          { status: false, message: "At least one fault reason is required to freeze Paystack escrow." },
           400,
         );
       }
 
-      const freezeNote = `DISPUTED HOLD (${faultCategory}) — Frozen during 1-hr inspection${reason ? `: ${reason}` : ""}`;
+      const categoryLabel = faultCategory || selectedReasons.join(", ");
+      const slaExpiresAtIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+      const beforeState = `Escrow: ${String(tx.escrow_status)} | Mode: ${String(tx.escrow_release_mode ?? "HELD")}`;
+      const afterState = `Escrow: disputed_hold | 30-Day SLA Until: ${slaExpiresAtIso.slice(0, 10)}`;
+      const freezeNote =
+        `DISPUTED HOLD (${categoryLabel}) — Paystack escrow frozen beyond 1-hr release window • ` +
+        `30-Day SLA until ${slaExpiresAtIso.slice(0, 10)} • Choice: ${refundChoice}` +
+        (reason ? ` • ${reason}` : "");
+
       await supabase
         .from("escrow_transactions")
         .update({
           escrow_status: "disputed_hold",
           escrow_release_mode: "FROZEN_DISPUTE",
           dispute_flag: true,
-          dispute_category: faultCategory,
+          dispute_category: categoryLabel,
           dispute_photo_url: photoUrl,
+          dispute_sla_expires_at: slaExpiresAtIso,
+          refund_choice: refundChoice,
           note: freezeNote,
         })
         .eq("order_id", orderId);
@@ -92,9 +109,16 @@ Deno.serve(async (req: Request) => {
           batch_id: String(tx.batch_id ?? ""),
           customer_id: String(tx.customer_id ?? ""),
           partner_id: String(tx.partner_id ?? ""),
-          fault_category: faultCategory,
+          fault_category: categoryLabel,
+          selected_reasons: selectedReasons.length > 0 ? selectedReasons : [categoryLabel],
           reason,
           evidence_urls: photoUrl ? [photoUrl] : [],
+          proof_media_type: mediaType || "IMAGE",
+          refund_choice: refundChoice,
+          customer_bank_name: bankName,
+          customer_account_number: accountNumber,
+          customer_account_name: accountName,
+          sla_expires_at: slaExpiresAtIso,
           refund_status: "OPEN_FROZEN",
         },
         { onConflict: "id" },
@@ -118,10 +142,23 @@ Deno.serve(async (req: Request) => {
       await supabase.from("audit_logs").insert({
         id: `AUD-DISP-${Date.now()}`,
         order_id: orderId,
+        partner_id: String(tx.partner_id ?? ""),
         actor_role: "CUSTOMER",
         actor_id: actorId,
-        action: "DISPUTE_FREEZE_1HR_ESCROW",
-        details_json: { fault_category: faultCategory, reason, photo_url: photoUrl },
+        action: "DISPUTE_FREEZE_30DAY_ESCROW",
+        before_state: beforeState,
+        after_state: afterState,
+        details_json: {
+          fault_category: categoryLabel,
+          selected_reasons: selectedReasons,
+          refund_choice: refundChoice,
+          media_type: mediaType,
+          sla_expires_at: slaExpiresAtIso,
+          bank_name: bankName,
+          account_number_last4: accountNumber.slice(-4),
+          reason,
+          photo_url: photoUrl,
+        },
       });
       await supabase.from("paystack_audit_logs").insert({
         id: `PSAUD-DISP-${Date.now()}`,
@@ -132,14 +169,19 @@ Deno.serve(async (req: Request) => {
         actor_role: "CUSTOMER",
         expected_amount_kobo: Number(tx.amount_kobo ?? 0),
         paid_amount_kobo: Number(tx.amount_kobo ?? 0),
-        payload_json: { fault_category: faultCategory, reason, photo_url: photoUrl },
+        payload_json: {
+          fault_category: categoryLabel,
+          refund_choice: refundChoice,
+          sla_expires_at: slaExpiresAtIso,
+        },
       });
 
       return jsonResp({
         status: true,
         order_id: orderId,
         escrow_status: "disputed_hold",
-        message: "Dispute registered — 1-hour escrow countdown frozen and split payouts blocked.",
+        sla_expires_at: slaExpiresAtIso,
+        message: "Dispute registered — Paystack escrow frozen beyond 1-hr window with 30-day resolution SLA.",
       });
     }
 
@@ -158,6 +200,8 @@ Deno.serve(async (req: Request) => {
         return jsonResp({ status: false, message: "Missing verified Paystack transaction reference for refund." }, 400);
       }
 
+      // Customer-First Refund Settlement Execution:
+      // Always execute the refund / transfer to Customer's account FIRST (even if Customer checked "Reuse money").
       const refundRes = await fetch("https://api.paystack.co/refund", {
         method: "POST",
         headers: {
@@ -168,8 +212,13 @@ Deno.serve(async (req: Request) => {
           transaction: paystackRef,
           amount: amountKobo,
           currency: "NGN",
-          customer_note: reason || `Refund after return pickup (${orderId})`,
-          merchant_note: `Disputed 1-hr escrow refund (${faultCategory || tx.dispute_category || "dispute"})`,
+          customer_note:
+            reason ||
+            `Customer-first escrow refund settled (${orderId}).` +
+              (refundChoice === "REUSE_AFTER_CUSTOMER_CREDIT"
+                ? " Released to customer account first; available for optional reorder."
+                : ""),
+          merchant_note: `Disputed escrow refund (${faultCategory || tx.dispute_category || "dispute"}) • Admin & Partner splits forfeited`,
         }),
       });
       const refundJson = await refundRes.json();
@@ -180,10 +229,14 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const refundRef = String(refundJson?.data?.id ?? refundJson?.data?.transaction?.reference ?? `RF-${paystackRef}`);
+      const refundRef = String(refundJson?.data?.id ?? refundJson?.data?.transaction?.reference ?? `RF-CUSTFIRST-${paystackRef}`);
       const nowIso = new Date().toISOString();
       const nowMs = Date.now();
-      const refundNote = `Paystack Cashless Refund Issued (${refundRef}) • ₦${Math.round(amountKobo / 100).toLocaleString("en-NG")}`;
+      const beforeState = `Escrow: ${String(tx.escrow_status)} | Frozen: ₦${Math.round(amountKobo / 100)}`;
+      const afterState = `Settled Customer FIRST (${refundRef}) | Admin & Partner Commissions Forfeited (₦0)`;
+      const refundNote =
+        `Customer-First Paystack Escrow Refund Settled (${refundRef}) • ₦${Math.round(amountKobo / 100).toLocaleString("en-NG")} • ` +
+        `Admin & Partner split commissions forfeited.`;
 
       await supabase
         .from("escrow_transactions")
@@ -192,18 +245,37 @@ Deno.serve(async (req: Request) => {
           payment_status: "REFUNDED",
           escrow_release_mode: "REFUNDED",
           refunded_at: nowIso,
+          customer_first_payout_ref: refundRef,
+          customer_first_settled_at: nowIso,
+          admin_commission_forfeited: true,
+          partner_commission_forfeited: true,
+          admin_split_kobo: 0,
+          partner_split_kobo: 0,
           note: refundNote,
         })
         .eq("order_id", orderId);
 
       await supabase
         .from("disputes")
-        .update({ refund_status: "REFUNDED", resolved_at: nowIso })
+        .update({
+          refund_status: "REFUNDED",
+          resolved_at: nowIso,
+          customer_first_payout_ref: refundRef,
+          customer_first_settled_at: nowIso,
+          admin_commission_forfeited: true,
+          partner_commission_forfeited: true,
+        })
         .eq("order_id", orderId);
 
       await supabase
         .from("escrow_ledger")
-        .update({ status: "REFUNDED", refunded_at: nowMs, note: refundNote })
+        .update({
+          status: "REFUNDED",
+          platform_fee_amount: 0,
+          vendor_payout_amount: 0,
+          refunded_at: nowMs,
+          note: refundNote,
+        })
         .eq("order_id", orderId);
 
       await supabase
@@ -220,27 +292,44 @@ Deno.serve(async (req: Request) => {
       await supabase.from("audit_logs").insert({
         id: `AUD-REF-${Date.now()}`,
         order_id: orderId,
+        partner_id: String(tx.partner_id ?? ""),
         actor_role: "ADMIN",
         actor_id: actorId,
-        action: "PAYSTACK_CASHLESS_REFUND_EXECUTED",
-        details_json: { paystack_reference: paystackRef, refund_reference: refundRef, amount_kobo: amountKobo },
+        action: "PAYSTACK_CUSTOMER_FIRST_REFUND_EXECUTED",
+        before_state: beforeState,
+        after_state: afterState,
+        details_json: {
+          paystack_reference: paystackRef,
+          customer_first_payout_ref: refundRef,
+          amount_kobo: amountKobo,
+          refund_choice: refundChoice || tx.refund_choice,
+          admin_commission_forfeited: true,
+          partner_commission_forfeited: true,
+        },
       });
       await supabase.from("paystack_audit_logs").insert({
         id: `PSAUD-REF-${Date.now()}`,
         order_id: orderId,
         reference: paystackRef,
         partner_id: String(tx.partner_id ?? ""),
-        event_type: "PAYSTACK_REFUND_EXECUTED",
+        event_type: "PAYSTACK_CUSTOMER_FIRST_REFUND",
         actor_role: "ADMIN",
         expected_amount_kobo: amountKobo,
         paid_amount_kobo: amountKobo,
-        payload_json: { refund_reference: refundRef },
+        payload_json: {
+          refund_reference: refundRef,
+          admin_commission_forfeited: true,
+          partner_commission_forfeited: true,
+        },
       });
 
       return jsonResp({
         status: true,
         order_id: orderId,
         refund_reference: refundRef,
+        customer_first_payout_ref: refundRef,
+        admin_commission_forfeited: true,
+        partner_commission_forfeited: true,
         message: refundNote,
       });
     }

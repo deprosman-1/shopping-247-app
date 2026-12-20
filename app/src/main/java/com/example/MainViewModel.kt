@@ -64,8 +64,15 @@ import com.example.data.model.ProductColor
 import com.example.data.model.ProductReview
 import com.example.data.model.ProductSourcingOrigin
 import com.example.data.model.PromoCoupon
+import com.example.data.model.AdminMasterEscrowMetrics
+import com.example.data.model.EscrowTimelineEvent
+import com.example.data.model.IntervalEscrowBreakdown
+import com.example.data.model.PartnerComplianceTableRow
+import com.example.data.model.RefundReasonCategory
+import com.example.data.model.RefundSettlementChoice
 import com.example.data.model.ReturnRefundRequest
 import com.example.data.model.ReturnRefundStatus
+import com.example.data.model.SalesReportPeriod
 import com.example.data.model.SavedAddress
 import com.example.data.model.StatusUpdate
 import com.example.data.model.StoreProfileConfig
@@ -73,6 +80,7 @@ import com.example.data.model.SubstitutedOrderItem
 import com.example.data.model.SupabaseConfig
 import com.example.data.model.SupportTicket
 import com.example.data.model.SupportTicketStatus
+import com.example.data.model.formatTimestampSeconds
 import com.example.data.remote.CustomerOnlinePresence
 import com.example.data.remote.LiveCallMessage
 import com.example.data.remote.LiveCallMode
@@ -8621,7 +8629,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     loyaltyAgreed = obj.optBoolean("loyaltyAgreed", false),
                     isBusinessAccountVerified = obj.optBoolean("isBusinessAccountVerified", false),
                     verifiedBusinessBankName = obj.optString("verifiedBusinessBankName", ""),
-                    mouTermsAccepted = obj.optBoolean("mouTermsAccepted", true)
+                    mouTermsAccepted = obj.optBoolean("mouTermsAccepted", true),
+                    logoUrl = obj.optString("logoUrl", ""),
+                    catalogLockReason = obj.optString("catalogLockReason", ""),
+                    hostingFeeStatus = obj.optString("hostingFeeStatus", "PAID"),
+                    residualBalanceNaira = obj.optDouble("residualBalanceNaira", 100_000.0),
+                    notRemovedOfflineSaleQty = obj.optInt("notRemovedOfflineSaleQty", 0),
+                    mouComplianceStatus = obj.optString("mouComplianceStatus", "COMPLIANT"),
+                    defaultPaymentDisbursed = obj.optBoolean("defaultPaymentDisbursed", true),
+                    adminLegalPractitionerName = obj.optString("adminLegalPractitionerName", ""),
+                    adminLegalPractitionerRank = obj.optString("adminLegalPractitionerRank", ""),
+                    adminLegalPractitionerSignatureStrokes = obj.optString("adminLegalPractitionerSignatureStrokes", ""),
+                    adminLegalPractitionerSignedTime = obj.optString("adminLegalPractitionerSignedTime", ""),
+                    adminLegalPractitionerSignedDate = obj.optString("adminLegalPractitionerSignedDate", ""),
+                    partnerLegalPractitionerName = obj.optString("partnerLegalPractitionerName", ""),
+                    partnerLegalPractitionerRank = obj.optString("partnerLegalPractitionerRank", ""),
+                    partnerLegalPractitionerSignatureStrokes = obj.optString("partnerLegalPractitionerSignatureStrokes", ""),
+                    partnerLegalPractitionerSignedTime = obj.optString("partnerLegalPractitionerSignedTime", ""),
+                    partnerLegalPractitionerSignedDate = obj.optString("partnerLegalPractitionerSignedDate", "")
                 )
             }
         } catch (_: Exception) {
@@ -8668,6 +8693,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("totalAutoPartnerNetDeposited", p.totalAutoPartnerNetDeposited)
                 put("totalAccruedOfflinePenalty", p.totalAccruedOfflinePenalty)
                 put("paystackSubaccountCode", p.paystackSubaccountCode)
+                put("paystackRecipientCode", p.paystackRecipientCode)
                 put("paystackBankCode", p.paystackBankCode)
                 put("paystackAccountNumber", p.paystackAccountNumber)
                 put("paystackAccountName", p.paystackAccountName)
@@ -8690,6 +8716,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("isBusinessAccountVerified", p.isBusinessAccountVerified)
                 put("verifiedBusinessBankName", p.verifiedBusinessBankName)
                 put("mouTermsAccepted", p.mouTermsAccepted)
+                put("logoUrl", p.logoUrl)
+                put("catalogLockReason", p.catalogLockReason)
+                put("hostingFeeStatus", p.hostingFeeStatus)
+                put("residualBalanceNaira", p.residualBalanceNaira)
+                put("notRemovedOfflineSaleQty", p.notRemovedOfflineSaleQty)
+                put("mouComplianceStatus", p.mouComplianceStatus)
+                put("defaultPaymentDisbursed", p.defaultPaymentDisbursed)
+                put("adminLegalPractitionerName", p.adminLegalPractitionerName)
+                put("adminLegalPractitionerRank", p.adminLegalPractitionerRank)
+                put("adminLegalPractitionerSignatureStrokes", p.adminLegalPractitionerSignatureStrokes)
+                put("adminLegalPractitionerSignedTime", p.adminLegalPractitionerSignedTime)
+                put("adminLegalPractitionerSignedDate", p.adminLegalPractitionerSignedDate)
+                put("partnerLegalPractitionerName", p.partnerLegalPractitionerName)
+                put("partnerLegalPractitionerRank", p.partnerLegalPractitionerRank)
+                put("partnerLegalPractitionerSignatureStrokes", p.partnerLegalPractitionerSignatureStrokes)
+                put("partnerLegalPractitionerSignedTime", p.partnerLegalPractitionerSignedTime)
+                put("partnerLegalPractitionerSignedDate", p.partnerLegalPractitionerSignedDate)
             })
         }
         adminPrefs.edit().putString("partner_organizations_json", arr.toString()).apply()
@@ -8893,6 +8936,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         const val THIRTY_DAYS_MS: Long = 30L * 86_400_000L
+        const val THIRTY_DAYS_REFUND_WINDOW_MS: Long = 30L * 86_400_000L
+        const val MINIMUM_PARTNER_RESIDUAL_NAIRA: Double = 100_000.0
         const val ORDER_MODIFICATION_WINDOW_MS: Long = 60L * 60L * 1000L
         const val FAILED_NETWORK_CURE_WINDOW_MS: Long = 60L * 60L * 1000L
         const val ONE_HOUR_INSPECTION_ESCROW_MS: Long = 60L * 60L * 1000L
@@ -9671,6 +9716,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isBusinessAccountVerified: Boolean = false,
         verifiedBusinessBankName: String = "",
         mouTermsAccepted: Boolean = true,
+        logoUrl: String = "",
+        residualBalanceNaira: Double = MINIMUM_PARTNER_RESIDUAL_NAIRA,
+        partnerLegalPractitionerName: String = "",
+        partnerLegalPractitionerRank: String = "",
+        partnerLegalPractitionerSignatureStrokes: String = "",
+        partnerLegalPractitionerSignedTime: String = "",
+        partnerLegalPractitionerSignedDate: String = "",
         onComplete: (PartnerOrganization) -> Unit
     ) {
         val cleanPaystackBank = paystackBankCode.trim().ifBlank {
@@ -9743,7 +9795,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             loyaltyAgreed = loyaltyAgreed,
             isBusinessAccountVerified = isBusinessAccountVerified,
             verifiedBusinessBankName = resolvedBankLabel,
-            mouTermsAccepted = mouTermsAccepted
+            mouTermsAccepted = mouTermsAccepted,
+            logoUrl = logoUrl.trim().ifBlank { sampleProductImageUrl.trim() },
+            residualBalanceNaira = residualBalanceNaira.coerceAtLeast(0.0),
+            partnerLegalPractitionerName = partnerLegalPractitionerName.trim(),
+            partnerLegalPractitionerRank = partnerLegalPractitionerRank.trim(),
+            partnerLegalPractitionerSignatureStrokes = partnerLegalPractitionerSignatureStrokes,
+            partnerLegalPractitionerSignedTime = partnerLegalPractitionerSignedTime.trim(),
+            partnerLegalPractitionerSignedDate = partnerLegalPractitionerSignedDate.trim()
         )
         val updated = listOf(newPartner) + _partnerOrganizations.value
         _partnerOrganizations.value = updated
@@ -9797,6 +9856,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         autoDeductHostingFromPaystackSplit: Boolean? = null,
         partnerIdentifierLabel: String? = null,
         partnerIdentifierIcon: String? = null,
+        adminLegalPractitionerName: String = "",
+        adminLegalPractitionerRank: String = "",
+        adminLegalPractitionerSignatureStrokes: String = "",
+        adminLegalPractitionerSignedTime: String = "",
+        adminLegalPractitionerSignedDate: String = "",
+        partnerLegalPractitionerName: String? = null,
+        partnerLegalPractitionerRank: String? = null,
+        partnerLegalPractitionerSignatureStrokes: String? = null,
+        partnerLegalPractitionerSignedTime: String? = null,
+        partnerLegalPractitionerSignedDate: String? = null,
         onComplete: (Boolean, String) -> Unit
     ) {
         val current = _partnerOrganizations.value
@@ -9811,6 +9880,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val safeHostingFee = monthlyHostingPayment.coerceAtLeast(0.0)
         val alreadyBilledCycles = existing.hostingCyclesBilled
         val billInitialCycle = safeHostingFee > 0.0 && alreadyBilledCycles == 0
+        val defaultSignedTime = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(now))
+        val defaultSignedDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
 
         val finalized = existing.copy(
             adminCounterSignatureName = adminSignatoryName.trim().ifBlank { "Shoppapp Management" },
@@ -9828,6 +9899,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             status = PartnerAgreementStatus.FINALIZED,
             isCatalogLocked = false,
             catalogLockedAt = 0L,
+            catalogLockReason = "",
+            hostingFeeStatus = "PAID",
             hostingContractStartAt = existing.hostingContractStartAt.takeIf { it > 0L } ?: now,
             hostingContractEndAt = (existing.hostingContractStartAt.takeIf { it > 0L } ?: now) + (durationDays * 86_400_000L),
             lastHostingBillingAt = if (billInitialCycle) now else existing.lastHostingBillingAt,
@@ -9842,7 +9915,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             partnerIdentifierLabel = partnerIdentifierLabel?.trim()?.ifBlank { existing.partnerIdentifierLabel }
                 ?: existing.partnerIdentifierLabel,
             partnerIdentifierIcon = partnerIdentifierIcon?.trim()?.ifBlank { existing.partnerIdentifierIcon }
-                ?: existing.partnerIdentifierIcon
+                ?: existing.partnerIdentifierIcon,
+            adminLegalPractitionerName = adminLegalPractitionerName.trim().ifBlank { existing.adminLegalPractitionerName },
+            adminLegalPractitionerRank = adminLegalPractitionerRank.trim().ifBlank { existing.adminLegalPractitionerRank },
+            adminLegalPractitionerSignatureStrokes = adminLegalPractitionerSignatureStrokes.ifBlank { existing.adminLegalPractitionerSignatureStrokes },
+            adminLegalPractitionerSignedTime = adminLegalPractitionerSignedTime.trim().ifBlank {
+                if (adminLegalPractitionerName.isNotBlank()) defaultSignedTime else existing.adminLegalPractitionerSignedTime
+            },
+            adminLegalPractitionerSignedDate = adminLegalPractitionerSignedDate.trim().ifBlank {
+                if (adminLegalPractitionerName.isNotBlank()) defaultSignedDate else existing.adminLegalPractitionerSignedDate
+            },
+            partnerLegalPractitionerName = partnerLegalPractitionerName?.trim() ?: existing.partnerLegalPractitionerName,
+            partnerLegalPractitionerRank = partnerLegalPractitionerRank?.trim() ?: existing.partnerLegalPractitionerRank,
+            partnerLegalPractitionerSignatureStrokes = partnerLegalPractitionerSignatureStrokes ?: existing.partnerLegalPractitionerSignatureStrokes,
+            partnerLegalPractitionerSignedTime = partnerLegalPractitionerSignedTime?.trim() ?: existing.partnerLegalPractitionerSignedTime,
+            partnerLegalPractitionerSignedDate = partnerLegalPractitionerSignedDate?.trim() ?: existing.partnerLegalPractitionerSignedDate
         )
         val updated = current.map { if (it.id == partnerId) finalized else it }
         _partnerOrganizations.value = updated
@@ -11522,7 +11609,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         ReturnRefundStatus.valueOf(obj.optString("status", ReturnRefundStatus.PENDING_REVIEW.name))
                     } catch (_: Exception) { ReturnRefundStatus.PENDING_REVIEW },
                     adminNote = obj.optString("adminNote", ""),
-                    createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                    partnerId = obj.optString("partnerId", ""),
+                    partnerName = obj.optString("partnerName", ""),
+                    selectedReasons = run {
+                        val rArr = obj.optJSONArray("selectedReasons")
+                        if (rArr == null) emptyList() else (0 until rArr.length()).mapNotNull { idx ->
+                            runCatching { RefundReasonCategory.valueOf(rArr.optString(idx)) }.getOrNull()
+                        }
+                    },
+                    proofMediaType = obj.optString("proofMediaType", "IMAGE"),
+                    refundChoice = try {
+                        RefundSettlementChoice.valueOf(obj.optString("refundChoice", RefundSettlementChoice.DIRECT_ACCOUNT_CREDIT.name))
+                    } catch (_: Exception) { RefundSettlementChoice.DIRECT_ACCOUNT_CREDIT },
+                    bankName = obj.optString("bankName", ""),
+                    accountNumber = obj.optString("accountNumber", ""),
+                    accountName = obj.optString("accountName", ""),
+                    orderSubmittedAt = obj.optLong("orderSubmittedAt", 0L),
+                    itemsBreakdownLabel = obj.optString("itemsBreakdownLabel", ""),
+                    frozenAt = obj.optLong("frozenAt", 0L),
+                    slaExpiresAt = obj.optLong("slaExpiresAt", 0L),
+                    customerFirstPayoutRef = obj.optString("customerFirstPayoutRef", ""),
+                    customerFirstSettledAt = obj.optLong("customerFirstSettledAt", 0L),
+                    adminCommissionForfeited = obj.optBoolean("adminCommissionForfeited", false),
+                    partnerCommissionForfeited = obj.optBoolean("partnerCommissionForfeited", false),
+                    resolvedAt = obj.optLong("resolvedAt", 0L)
                 )
             }
         } catch (_: Exception) {
@@ -11546,6 +11657,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("status", r.status.name)
                 put("adminNote", r.adminNote)
                 put("createdAt", r.createdAt)
+                put("partnerId", r.partnerId)
+                put("partnerName", r.partnerName)
+                put("selectedReasons", JSONArray().apply { r.selectedReasons.forEach { put(it.name) } })
+                put("proofMediaType", r.proofMediaType)
+                put("refundChoice", r.refundChoice.name)
+                put("bankName", r.bankName)
+                put("accountNumber", r.accountNumber)
+                put("accountName", r.accountName)
+                put("orderSubmittedAt", r.orderSubmittedAt)
+                put("itemsBreakdownLabel", r.itemsBreakdownLabel)
+                put("frozenAt", r.frozenAt)
+                put("slaExpiresAt", r.slaExpiresAt)
+                put("customerFirstPayoutRef", r.customerFirstPayoutRef)
+                put("customerFirstSettledAt", r.customerFirstSettledAt)
+                put("adminCommissionForfeited", r.adminCommissionForfeited)
+                put("partnerCommissionForfeited", r.partnerCommissionForfeited)
+                put("resolvedAt", r.resolvedAt)
             })
         }
         adminPrefs.edit().putString("return_requests_json", arr.toString()).apply()
@@ -11941,27 +12069,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         adminNote: String
     ) {
         val target = _returnRequests.value.find { it.id == requestId } ?: return
+        if (status == ReturnRefundStatus.REFUNDED) {
+            resolveDisputeCustomerFirstRefund(
+                requestId = requestId,
+                adminNote = adminNote.ifBlank { "Customer-first Paystack escrow refund settled (${target.refundChoice.label})." },
+                onComplete = { _, _ -> }
+            )
+            return
+        }
+        val now = System.currentTimeMillis()
         val updated = _returnRequests.value.map { r ->
-            if (r.id == requestId) r.copy(status = status, adminNote = adminNote.trim()) else r
+            if (r.id == requestId) {
+                r.copy(
+                    status = status,
+                    adminNote = adminNote.trim(),
+                    resolvedAt = if (status == ReturnRefundStatus.DECLINED) now else r.resolvedAt
+                )
+            } else r
         }
         _returnRequests.value = updated
         persistReturnRequests(updated)
-        if (status == ReturnRefundStatus.REFUNDED) {
-            viewModelScope.launch {
-                val returnOrd = allOrders.value.find { it.orderId == target.orderId }
-                repository.updateOrderStatus(
-                    target.orderId,
-                    OrderStatus.CANCELLED,
-                    "Refunded to Shoppapp Wallet (${target.id}): ${adminNote.ifBlank { target.reason }}"
-                )
-                if (returnOrd != null && target.refundAmount > 0.0) {
-                    creditInternalWalletRefund(
-                        order = returnOrd,
-                        refundAmountNaira = target.refundAmount,
-                        reason = "Approved Return Refund (${target.id}): ${adminNote.ifBlank { target.reason }}"
-                    )
-                }
-            }
+        if (status == ReturnRefundStatus.DECLINED) {
+            recordEscrowAuditLog(
+                orderId = target.orderId,
+                actorRole = "ADMIN",
+                actorId = "admin",
+                action = "DISPUTE_CLAIM_DECLINED",
+                summary = "Admin ruled dispute ${target.id} declined: ${adminNote.trim()}",
+                partnerId = target.partnerId,
+                beforeState = target.status.name,
+                afterState = ReturnRefundStatus.DECLINED.name
+            )
         }
         ShopNotificationHelper.notifyReturnRefundUpdate(
             context = getApplication(),
@@ -16157,7 +16295,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     actorId = o.optString("actorId", ""),
                     action = o.optString("action", ""),
                     summary = o.optString("summary", ""),
-                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                    partnerId = o.optString("partnerId", ""),
+                    beforeState = o.optString("beforeState", ""),
+                    afterState = o.optString("afterState", "")
                 )
             }
         }.getOrDefault(emptyList())
@@ -16165,7 +16306,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun persistEscrowAuditLogs(list: List<EscrowAuditLogEntry>) {
         val arr = JSONArray()
-        list.take(250).forEach { a ->
+        list.take(350).forEach { a ->
             arr.put(JSONObject().apply {
                 put("id", a.id)
                 put("orderId", a.orderId)
@@ -16174,6 +16315,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("action", a.action)
                 put("summary", a.summary)
                 put("createdAt", a.createdAt)
+                put("partnerId", a.partnerId)
+                put("beforeState", a.beforeState)
+                put("afterState", a.afterState)
             })
         }
         adminPrefs.edit().putString("escrow_audit_logs_json", arr.toString()).apply()
@@ -16187,7 +16331,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         actorRole: String,
         actorId: String,
         action: String,
-        summary: String
+        summary: String,
+        partnerId: String = "",
+        beforeState: String = "",
+        afterState: String = ""
     ) {
         val entry = EscrowAuditLogEntry(
             orderId = orderId,
@@ -16195,7 +16342,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             actorId = actorId,
             action = action,
             summary = summary,
-            createdAt = System.currentTimeMillis()
+            createdAt = System.currentTimeMillis(),
+            partnerId = partnerId,
+            beforeState = beforeState,
+            afterState = afterState
         )
         val next = listOf(entry) + _escrowAuditLogs.value
         _escrowAuditLogs.value = next
@@ -18132,7 +18282,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun executeVerifiedReturnPaystackRefund(
         orderId: String,
-        reason: String = "Return pickup verified — Paystack refund completed",
+        reason: String = "Return pickup verified — Paystack Customer-first refund completed",
         onResult: (Boolean, String) -> Unit
     ) {
         viewModelScope.launch {
@@ -18141,7 +18291,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onResult(false, "Order $orderId not found.")
                 return@launch
             }
+            val now = System.currentTimeMillis()
             val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+            val payoutRef = "PSK-CUST-FIRST-${orderId.takeLast(6)}-${now.toString().takeLast(4)}"
             setOrderEscrowMeta(
                 orderId,
                 prevMeta.copy(
@@ -18150,15 +18302,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     disputeFlag = true
                 )
             )
-            creditInternalWalletRefund(ord, ord.totalAmount, reason)
-            repository.updateOrderStatus(orderId, OrderStatus.CANCELLED, "Paystack Escrow Refunded ($reason)")
+            // Update matching ReturnRefundRequest for Customer-First Settlement & Commission Forfeiture
+            val matchedRequests = _returnRequests.value.map { req ->
+                if (req.orderId == orderId && req.status != ReturnRefundStatus.REFUNDED) {
+                    req.copy(
+                        status = ReturnRefundStatus.REFUNDED,
+                        adminNote = reason.trim().ifBlank { req.adminNote },
+                        customerFirstPayoutRef = payoutRef,
+                        customerFirstSettledAt = now,
+                        adminCommissionForfeited = true,
+                        partnerCommissionForfeited = true,
+                        resolvedAt = now
+                    )
+                } else req
+            }
+            if (matchedRequests != _returnRequests.value) {
+                _returnRequests.value = matchedRequests
+                persistReturnRequests(matchedRequests)
+            }
+            // Also update ledger entry so refundedAt & forfeited split state stay in sync
+            val updatedLedger = _escrowLedger.value.map { entry ->
+                if (entry.orderId == orderId) {
+                    entry.copy(
+                        status = EscrowStatus.REFUNDED,
+                        cashlessState = CashlessEscrowState.REFUNDED,
+                        refundedAt = now,
+                        disputeFlag = true,
+                        platformFeeAmount = 0.0,
+                        vendorPayoutAmount = 0.0,
+                        note = "Customer-First Refund ($payoutRef): Admin & Partner split commissions forfeited. ${reason.trim()}"
+                    )
+                } else entry
+            }
+            _escrowLedger.value = updatedLedger
+            persistEscrowLedger(updatedLedger)
 
+            creditInternalWalletRefund(ord, ord.totalAmount, reason)
+            repository.updateOrderStatus(orderId, OrderStatus.CANCELLED, "Paystack Customer-First Escrow Refunded ($payoutRef): $reason")
+
+            val primaryPid = resolvePartnerSplitsForOrder(ord).firstOrNull()?.partnerId ?: ord.partnerId
             recordEscrowAuditLog(
                 orderId = orderId,
                 actorRole = "ADMIN",
                 actorId = "admin",
-                action = "PAYSTACK_ESCROW_REFUND_EXECUTED",
-                summary = "Processed Paystack refund of ₦${ord.totalAmount.toInt()} for $orderId ($reason)."
+                action = "CUSTOMER_FIRST_REFUND_SETTLED",
+                summary = "Paystack released frozen ₦${ord.totalAmount.toInt()} to Customer account FIRST ($payoutRef); Admin & Partner commissions forfeited ($reason).",
+                partnerId = primaryPid,
+                beforeState = prevMeta.cashlessState.name,
+                afterState = CashlessEscrowState.REFUNDED.name
             )
             if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
                 val sbCfg = repository.supabaseSync.getConfig()
@@ -18172,7 +18363,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     actorId = "admin"
                 )
             }
-            onResult(true, "Paystack refund executed for $orderId!")
+            onResult(true, "Paystack Customer-First refund executed for $orderId ($payoutRef)!")
         }
     }
 
@@ -19110,6 +19301,998 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             orderCount = dayOrders.size,
             perCustomerSales = rows
         )
+    }
+
+    // =========================================================================
+    // PART 1-6: CUSTOMER-FIRST REFUND FREEZE (30-DAY SLA), OFFLINE COMPLIANCE,
+    // DAY-1 HOSTING AUTO-DEBIT & ROLE-SCOPED ESCROW METRICS / EXPORTS
+    // =========================================================================
+
+    fun submitCustomerRefundDisputeFreeze(
+        orderId: String,
+        selectedReasons: List<RefundReasonCategory>,
+        additionalDetails: String,
+        proofUri: String,
+        proofMediaType: String,
+        refundChoice: RefundSettlementChoice,
+        bankName: String,
+        accountNumber: String,
+        accountName: String,
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val ord = allOrders.value.find { it.orderId == orderId }
+        if (ord == null) {
+            onComplete(false, "Order $orderId not found.")
+            return
+        }
+        if (selectedReasons.isEmpty()) {
+            onComplete(false, "Select at least one dispute reason checkbox.")
+            return
+        }
+        val cleanBank = bankName.trim()
+        val cleanAcctNum = accountNumber.filter { it.isDigit() }
+        val cleanAcctName = accountName.trim()
+        if (cleanBank.isBlank() || cleanAcctNum.length < 10 || cleanAcctName.isBlank()) {
+            onComplete(false, "Enter your valid Bank Name, 10-digit Account Number, and Account Name for Customer-first Paystack credit.")
+            return
+        }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val reqId = "RET-${UUID.randomUUID().toString().take(6).uppercase()}"
+            val persistedProof = if (proofUri.isNotBlank()) {
+                repository.persistReturnProofImage(reqId, proofUri)
+            } else ""
+            val primarySplit = resolvePartnerSplitsForOrder(ord).firstOrNull()
+            val resolvedPartnerId = primarySplit?.partnerId ?: ord.partnerId
+            val resolvedPartnerName = primarySplit?.partnerName?.ifBlank { ord.partnerName } ?: ord.partnerName
+            val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+            val prevStateLabel = prevMeta.cashlessState.name
+
+            // Immediately freeze escrow beyond 1-hr window and anchor 30-day SLA resolution timer
+            val frozenUntilSla = now + THIRTY_DAYS_REFUND_WINDOW_MS
+            val combinedReasons = selectedReasons.joinToString("; ") { it.label }
+            setOrderEscrowMeta(
+                orderId,
+                prevMeta.copy(
+                    escrowStatus = EscrowStatus.DISPUTED,
+                    cashlessState = CashlessEscrowState.DISPUTED_HOLD,
+                    disputeFlag = true,
+                    disputeCategory = combinedReasons,
+                    disputeReason = additionalDetails.trim().ifBlank { combinedReasons },
+                    disputePhotoUri = persistedProof
+                )
+            )
+            val nextLedger = _escrowLedger.value.map { entry ->
+                if (entry.orderId == orderId) {
+                    entry.copy(
+                        status = EscrowStatus.DISPUTED,
+                        cashlessState = CashlessEscrowState.DISPUTED_HOLD,
+                        disputeFlag = true,
+                        disputeCategory = combinedReasons,
+                        disputePhotoUri = persistedProof,
+                        note = "FROZEN BEYOND 1-HR WINDOW • 30-Day Refund SLA Active (${refundChoice.label})"
+                    )
+                } else entry
+            }
+            _escrowLedger.value = nextLedger
+            persistEscrowLedger(nextLedger)
+
+            val splitSummary = ord.partnerSplits.takeIf { it.isNotEmpty() }?.joinToString("\n") { sp ->
+                val grossFmt = String.format(Locale.US, "₦%,.0f", sp.grossAmount)
+                "• ${sp.partnerName} (${sp.unitsCount} unit(s)) • Gross: $grossFmt"
+            }
+            val itemBreakdown = listOfNotNull(
+                ord.itemsSummary.takeIf { it.isNotBlank() },
+                splitSummary
+            ).joinToString("\n\n").ifBlank { ord.itemsSummary }
+
+            val req = ReturnRefundRequest(
+                id = reqId,
+                orderId = ord.orderId,
+                customerId = ord.customerId.ifBlank { _currentCustomer.value?.id.orEmpty() },
+                customerName = ord.customerName,
+                customerPhone = ord.customerPhone,
+                reason = combinedReasons,
+                details = additionalDetails.trim(),
+                proofImageUrl = persistedProof,
+                refundAmount = ord.totalAmount,
+                status = ReturnRefundStatus.PENDING_REVIEW,
+                createdAt = now,
+                partnerId = resolvedPartnerId,
+                partnerName = resolvedPartnerName,
+                selectedReasons = selectedReasons,
+                proofMediaType = proofMediaType.ifBlank { "IMAGE" },
+                refundChoice = refundChoice,
+                bankName = cleanBank,
+                accountNumber = cleanAcctNum,
+                accountName = cleanAcctName,
+                orderSubmittedAt = ord.createdAt,
+                itemsBreakdownLabel = itemBreakdown,
+                frozenAt = now,
+                slaExpiresAt = frozenUntilSla
+            )
+            val updatedReqs = listOf(req) + _returnRequests.value
+            _returnRequests.value = updatedReqs
+            persistReturnRequests(updatedReqs)
+
+            repository.updateOrderStatus(
+                orderId,
+                ord.status,
+                "PAYSTACK ESCROW FROZEN ($reqId) — 30-Day Refund Window (${formatTimestampSeconds(frozenUntilSla)})"
+            )
+
+            recordEscrowAuditLog(
+                orderId = orderId,
+                actorRole = "CUSTOMER",
+                actorId = ord.customerId.ifBlank { "customer" },
+                action = "CUSTOMER_REFUND_ESCROW_FROZEN",
+                summary = "Customer submitted Request Refund ($reqId). Paystack froze ₦${ord.totalAmount.toInt()} beyond 1-hr window; 30-day resolution SLA active. Choice: ${refundChoice.label}. Bank: $cleanBank ••••${cleanAcctNum.takeLast(4)}.",
+                partnerId = resolvedPartnerId,
+                beforeState = prevStateLabel,
+                afterState = CashlessEscrowState.DISPUTED_HOLD.name
+            )
+
+            if (resolvedPartnerId.isNotBlank()) {
+                appendPartnerTransaction(
+                    PartnerFolderTransaction(
+                        partnerId = resolvedPartnerId,
+                        partnerName = resolvedPartnerName.ifBlank { resolvedPartnerId },
+                        type = PartnerTransactionType.DISPUTE_ESCROW_FROZEN,
+                        orderId = orderId,
+                        customerName = ord.customerName,
+                        customerPhone = ord.customerPhone,
+                        grossAmount = ord.totalAmount,
+                        paymentMethod = "Paystack Escrow Freeze ($reqId)",
+                        paymentAccount = "$cleanBank ($cleanAcctNum)",
+                        alertSentToAdmin = true,
+                        alertSentToPartner = true,
+                        timestamp = now,
+                        note = "Customer refund dispute $reqId froze ₦${ord.totalAmount.toInt()} beyond 1-hr window (30-day SLA)."
+                    )
+                )
+            }
+
+            dispatchSupabasePushNotification(
+                title = "Paystack Escrow Frozen: Dispute $reqId ($orderId)",
+                body = "Locked amount frozen for 30-day resolution SLA. Reasons: $combinedReasons",
+                category = "DISPUTE",
+                referenceId = orderId,
+                dedupKey = "dispute_freeze_$reqId",
+                targetCustomerId = ord.customerId,
+                targetPhone = ord.customerPhone,
+                audience = "ADMIN"
+            )
+
+            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                val sbCfg = repository.supabaseSync.getConfig()
+                paystackGateway.initiateEscrowRefund(
+                    supabaseUrl = sbCfg.url,
+                    supabaseAnonKey = sbCfg.anonKey,
+                    overrideEdgeBaseUrl = _storeProfile.value.paystackEdgeFunctionBaseUrl,
+                    action = "freeze_dispute",
+                    orderId = orderId,
+                    faultCategory = combinedReasons,
+                    reason = additionalDetails.trim().ifBlank { combinedReasons },
+                    photoUrl = persistedProof,
+                    actorId = ord.customerId.ifBlank { "customer" },
+                    refundChoice = refundChoice.name,
+                    bankName = cleanBank,
+                    accountNumber = cleanAcctNum,
+                    accountName = cleanAcctName,
+                    mediaType = proofMediaType
+                )
+            }
+            onComplete(
+                true,
+                "Dispute $reqId sent! Paystack froze ₦${String.format(Locale.US, "%,.0f", ord.totalAmount)} beyond the 1-hr window (30-day SLA active)."
+            )
+        }
+    }
+
+    fun resolveDisputeCustomerFirstRefund(
+        requestId: String,
+        adminNote: String = "Resolved in Customer's favor — Customer-first Paystack payout executed",
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val target = _returnRequests.value.find { it.id == requestId }
+        if (target == null) {
+            onComplete(false, "Dispute request $requestId not found.")
+            return
+        }
+        val ord = allOrders.value.find { it.orderId == target.orderId }
+        if (ord == null) {
+            onComplete(false, "Order ${target.orderId} not found.")
+            return
+        }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val payoutRef = "PSK-CUST-FIRST-${target.id}-${now.toString().takeLast(4)}"
+            val prevMeta = _orderEscrowMetaMap.value[target.orderId] ?: OrderEscrowMeta()
+
+            // Customer-First Payout: ALWAYS releases frozen escrow to Customer's bank account FIRST
+            // (even when Customer ticked "Reuse money to purchase another item").
+            val updatedReqs = _returnRequests.value.map { r ->
+                if (r.id == requestId) {
+                    r.copy(
+                        status = ReturnRefundStatus.REFUNDED,
+                        adminNote = adminNote.trim(),
+                        customerFirstPayoutRef = payoutRef,
+                        customerFirstSettledAt = now,
+                        adminCommissionForfeited = true,
+                        partnerCommissionForfeited = true,
+                        resolvedAt = now
+                    )
+                } else r
+            }
+            _returnRequests.value = updatedReqs
+            persistReturnRequests(updatedReqs)
+
+            setOrderEscrowMeta(
+                target.orderId,
+                prevMeta.copy(
+                    escrowStatus = EscrowStatus.REFUNDED,
+                    cashlessState = CashlessEscrowState.REFUNDED,
+                    disputeFlag = true
+                )
+            )
+            val nextLedger = _escrowLedger.value.map { e ->
+                if (e.orderId == target.orderId) {
+                    e.copy(
+                        status = EscrowStatus.REFUNDED,
+                        cashlessState = CashlessEscrowState.REFUNDED,
+                        refundedAt = now,
+                        disputeFlag = true,
+                        platformFeeAmount = 0.0,
+                        vendorPayoutAmount = 0.0,
+                        note = "Customer-First Bank Release ($payoutRef) -> ${target.bankName} ••••${target.accountNumber.takeLast(4)}; Admin & Partner splits forfeited."
+                    )
+                } else e
+            }
+            _escrowLedger.value = nextLedger
+            persistEscrowLedger(nextLedger)
+
+            creditInternalWalletRefund(
+                order = ord,
+                refundAmountNaira = target.refundAmount,
+                reason = "Customer-First Paystack Payout ($payoutRef -> ${target.bankName} ${target.accountNumber})"
+            )
+            repository.updateOrderStatus(
+                target.orderId,
+                OrderStatus.CANCELLED,
+                "Customer-First Paystack Refund Settled ($payoutRef) • Commissions Forfeited"
+            )
+
+            val pid = target.partnerId.ifBlank { resolvePartnerSplitsForOrder(ord).firstOrNull()?.partnerId ?: ord.partnerId }
+            if (pid.isNotBlank()) {
+                val pName = target.partnerName.ifBlank {
+                    _partnerOrganizations.value.find { it.id == pid }?.businessName.orEmpty().ifBlank { pid }
+                }
+                appendPartnerTransaction(
+                    PartnerFolderTransaction(
+                        partnerId = pid,
+                        partnerName = pName,
+                        type = PartnerTransactionType.CUSTOMER_FIRST_REFUND_SETTLED,
+                        orderId = target.orderId,
+                        customerName = target.customerName,
+                        customerPhone = target.customerPhone,
+                        grossAmount = target.refundAmount,
+                        commissionProfitAmount = 0.0,
+                        partnerNetAmount = 0.0,
+                        paymentMethod = "Customer-First Bank Payout ($payoutRef)",
+                        paymentAccount = "${target.bankName} ••••${target.accountNumber.takeLast(4)} (${target.accountName})",
+                        alertSentToAdmin = true,
+                        alertSentToPartner = true,
+                        timestamp = now,
+                        note = "Refunded to Customer FIRST before any reuse/reorder (${target.refundChoice.label}). Both Admin & Partner commissions forfeited."
+                    )
+                )
+            }
+
+            recordEscrowAuditLog(
+                orderId = target.orderId,
+                actorRole = "ADMIN",
+                actorId = "admin",
+                action = "CUSTOMER_FIRST_REFUND_SETTLED",
+                summary = "Paystack released ₦${target.refundAmount.toInt()} to Customer account (${target.bankName} ••••${target.accountNumber.takeLast(4)}) FIRST [${target.refundChoice.label}]. Admin & Partner commissions forfeited.",
+                partnerId = pid,
+                beforeState = "${prevMeta.cashlessState.name} (${target.status.name})",
+                afterState = "${CashlessEscrowState.REFUNDED.name} (COMMISSIONS_FORFEITED)"
+            )
+
+            ShopNotificationHelper.notifyReturnRefundUpdate(
+                context = getApplication(),
+                requestId = target.id,
+                orderId = target.orderId,
+                statusLabel = "Customer-First Bank Payout Completed",
+                adminNote = "₦${target.refundAmount.toInt()} sent to ${target.bankName} (${target.accountNumber}) first ($payoutRef)."
+            )
+
+            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                val sbCfg = repository.supabaseSync.getConfig()
+                paystackGateway.initiateEscrowRefund(
+                    supabaseUrl = sbCfg.url,
+                    supabaseAnonKey = sbCfg.anonKey,
+                    overrideEdgeBaseUrl = _storeProfile.value.paystackEdgeFunctionBaseUrl,
+                    action = "execute_refund",
+                    orderId = target.orderId,
+                    reason = adminNote,
+                    actorId = "admin",
+                    refundChoice = target.refundChoice.name,
+                    bankName = target.bankName,
+                    accountNumber = target.accountNumber,
+                    accountName = target.accountName
+                )
+            }
+            val reuseHint = if (target.refundChoice == RefundSettlementChoice.REUSE_AFTER_CUSTOMER_CREDIT) {
+                " Customer may now choose to reorder a new product."
+            } else ""
+            onComplete(
+                true,
+                "Customer-First Paystack release ($payoutRef) sent ₦${String.format(Locale.US, "%,.0f", target.refundAmount)} to ${target.bankName} FIRST! Commissions forfeited.$reuseHint"
+            )
+        }
+    }
+
+    fun markOfflineSaleAsSold(
+        partnerId: String,
+        productId: String,
+        quantitySold: Int = 1,
+        note: String = "Offline Sale Marked Sold by Partner",
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val partner = _partnerOrganizations.value.find { it.id == partnerId }
+        val prod = allProducts.value.find { it.id == productId && it.partnerId == partnerId }
+        if (partner == null || prod == null) {
+            onComplete(false, "Partner product not found.")
+            return
+        }
+        val beforeStock = prod.stockQuantity
+        processPartnerOfflineSaleCart(
+            partnerId = partnerId,
+            quantitiesByProductId = mapOf(productId to quantitySold.coerceAtLeast(1)),
+            note = note
+        ) { ok, msg ->
+            if (ok) {
+                val afterStock = (beforeStock - quantitySold.coerceAtLeast(1)).coerceAtLeast(0)
+                recordEscrowAuditLog(
+                    orderId = "OFFLINE-${productId.takeLast(6)}",
+                    actorRole = "PARTNER",
+                    actorId = partnerId,
+                    action = "OFFLINE_SALE_MARKED_SOLD",
+                    summary = "${partner.businessName} marked ${quantitySold.coerceAtLeast(1)}x '${prod.title}' as Sold Offline. New Stock Balance: $afterStock.",
+                    partnerId = partnerId,
+                    beforeState = "STOCK=$beforeStock",
+                    afterState = "STOCK=$afterStock (OFFLINE_SOLD)"
+                )
+            }
+            onComplete(ok, msg)
+        }
+    }
+
+    fun flagUnremovedOfflineSale(
+        partnerId: String,
+        productId: String,
+        unreportedQty: Int,
+        reason: String = "Sold offline but Not Removed from Catalog",
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val partner = _partnerOrganizations.value.find { it.id == partnerId }
+        if (partner == null) {
+            onComplete(false, "Partner not found.")
+            return
+        }
+        val safeQty = unreportedQty.coerceAtLeast(1)
+        val beforeCount = partner.notRemovedOfflineSaleQty
+        collectUnreportedOfflineSalePenalty(partnerId, productId, safeQty, reason) { ok, msg ->
+            if (ok) {
+                val nextOrgs = _partnerOrganizations.value.map { org ->
+                    if (org.id == partnerId) {
+                        val nextNotRemoved = org.notRemovedOfflineSaleQty + safeQty
+                        org.copy(
+                            notRemovedOfflineSaleQty = nextNotRemoved,
+                            mouComplianceStatus = "WARNING_NOT_REMOVED",
+                            defaultPaymentDisbursed = false
+                        )
+                    } else org
+                }
+                _partnerOrganizations.value = nextOrgs
+                persistPartnerOrganizations(nextOrgs)
+                recordEscrowAuditLog(
+                    orderId = "FLAG-${productId.takeLast(6)}",
+                    actorRole = "ADMIN",
+                    actorId = "admin",
+                    action = "OFFLINE_NOT_REMOVED_FROM_CATALOG",
+                    summary = "Flagged $safeQty unit(s) as 'Not Removed from Catalog' for ${partner.businessName}: $reason",
+                    partnerId = partnerId,
+                    beforeState = "NOT_REMOVED=$beforeCount",
+                    afterState = "NOT_REMOVED=${beforeCount + safeQty} (WARNING_NOT_REMOVED)"
+                )
+            }
+            onComplete(ok, msg)
+        }
+    }
+
+    fun runFirstOfMonthHostingFeeAutoDebitJob(
+        nowMs: Long = System.currentTimeMillis(),
+        targetPartnerId: String? = null,
+        onComplete: (Int, Int, String) -> Unit = { _, _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val orgs = _partnerOrganizations.value
+            val targetStoreAccount = _storeProfile.value.extraBankAccountNumber
+                .ifBlank { "Admin Official Paystack Account" }
+            var debitedCount = 0
+            var lockedCount = 0
+            val newlyLockedIds = mutableListOf<String>()
+            val newlyUnlockedIds = mutableListOf<String>()
+            val newTxns = mutableListOf<PartnerFolderTransaction>()
+
+            val updatedOrgs = orgs.map { p ->
+                if (targetPartnerId != null && p.id != targetPartnerId) {
+                    return@map p
+                }
+                if (p.status != PartnerAgreementStatus.FINALIZED && p.status != PartnerAgreementStatus.SUSPENDED) {
+                    return@map p
+                }
+                val hostingFee = p.monthlyHostingPayment.coerceAtLeast(0.0)
+                if (hostingFee <= 0.0) {
+                    return@map p.copy(
+                        hostingFeeStatus = "PAID",
+                        isCatalogLocked = false,
+                        catalogLockReason = "",
+                        mouComplianceStatus = if (p.notRemovedOfflineSaleQty > 0) "WARNING_NOT_REMOVED" else "COMPLIANT"
+                    )
+                }
+                // MOU Sec 5.1 & 5.2: Minimum ₦100,000 residual balance + monthly hosting fee required
+                val hasVerifiedBizAcct = p.paystackAccountNumber.isNotBlank() || p.paystackSubaccountCode.isNotBlank() || p.isBusinessAccountVerified
+                val hasSufficientResidual = hasVerifiedBizAcct && (p.residualBalanceNaira >= (MINIMUM_PARTNER_RESIDUAL_NAIRA + hostingFee))
+
+                if (hasSufficientResidual) {
+                    debitedCount++
+                    newlyUnlockedIds.add(p.id)
+                    val remainingResidual = (p.residualBalanceNaira - hostingFee).coerceAtLeast(MINIMUM_PARTNER_RESIDUAL_NAIRA)
+                    val partnerAcct = p.paystackAccountNumber.ifBlank { p.paystackSubaccountCode }.ifBlank { "Partner Official Bank" }
+                    newTxns.add(
+                        PartnerFolderTransaction(
+                            partnerId = p.id,
+                            partnerName = p.businessName,
+                            type = PartnerTransactionType.HOSTING_FEE_AUTO_DEBIT_SUCCESS,
+                            category = p.primaryCategory,
+                            grossAmount = hostingFee,
+                            commissionProfitAmount = hostingFee,
+                            partnerNetAmount = 0.0,
+                            paymentMethod = "Paystack 1st-of-Month Hosting Debit -> Admin",
+                            paymentAccount = "$partnerAcct -> $targetStoreAccount",
+                            alertSentToAdmin = true,
+                            alertSentToPartner = true,
+                            timestamp = nowMs,
+                            note = "Sec 5.2: Automated Paystack debit of ₦${hostingFee.toInt()} completed on 1st of month; residual balance ₦${remainingResidual.toInt()} preserved."
+                        )
+                    )
+                    recordEscrowAuditLog(
+                        orderId = "HOST-${p.id}-${nowMs.toString().takeLast(5)}",
+                        actorRole = "SYSTEM",
+                        actorId = "paystack_day1_cron",
+                        action = "HOSTING_FEE_AUTO_DEBIT_SUCCESS",
+                        summary = "Paystack auto-debited ₦${hostingFee.toInt()} hosting fee from ${p.businessName} -> $targetStoreAccount.",
+                        partnerId = p.id,
+                        beforeState = "RESIDUAL=₦${p.residualBalanceNaira.toInt()}, STATUS=${p.hostingFeeStatus}",
+                        afterState = "RESIDUAL=₦${remainingResidual.toInt()}, STATUS=PAID, CATALOG=ACTIVE"
+                    )
+                    p.copy(
+                        status = PartnerAgreementStatus.FINALIZED,
+                        isCatalogLocked = false,
+                        catalogLockedAt = 0L,
+                        catalogLockReason = "",
+                        hostingFeeStatus = "PAID",
+                        pendingHostingFeeBalance = 0.0,
+                        residualBalanceNaira = remainingResidual,
+                        lastHostingBillingAt = nowMs,
+                        nextHostingBillingDueAt = nowMs + THIRTY_DAYS_MS,
+                        hostingCyclesBilled = p.hostingCyclesBilled + 1,
+                        totalHostingFeesAutoDeducted = p.totalHostingFeesAutoDeducted + hostingFee,
+                        mouComplianceStatus = if (p.notRemovedOfflineSaleQty > 0) "WARNING_NOT_REMOVED" else "COMPLIANT"
+                    )
+                } else {
+                    lockedCount++
+                    newlyLockedIds.add(p.id)
+                    val lockReason = "CATALOG LOCKED — HOSTING FEE UNPAID"
+                    newTxns.add(
+                        PartnerFolderTransaction(
+                            partnerId = p.id,
+                            partnerName = p.businessName,
+                            type = PartnerTransactionType.CATALOG_LOCKED_HOSTING_UNPAID,
+                            category = p.primaryCategory,
+                            grossAmount = hostingFee,
+                            commissionProfitAmount = 0.0,
+                            partnerNetAmount = 0.0,
+                            paymentMethod = "Paystack Day-1 Debit Failed",
+                            paymentAccount = "Insufficient residual (< ₦100,000 + fee) or unverified account",
+                            alertSentToAdmin = true,
+                            alertSentToPartner = true,
+                            timestamp = nowMs,
+                            note = "$lockReason — Residual balance ₦${p.residualBalanceNaira.toInt()} below ₦${(MINIMUM_PARTNER_RESIDUAL_NAIRA + hostingFee).toInt()} threshold (Sec 5.1/5.3)."
+                        )
+                    )
+                    recordEscrowAuditLog(
+                        orderId = "LOCK-${p.id}-${nowMs.toString().takeLast(5)}",
+                        actorRole = "ADMIN",
+                        actorId = "paystack_day1_cron",
+                        action = "CATALOG_LOCKED_HOSTING_UNPAID",
+                        summary = "$lockReason for ${p.businessName} (Residual ₦${p.residualBalanceNaira.toInt()} < ₦${(MINIMUM_PARTNER_RESIDUAL_NAIRA + hostingFee).toInt()}).",
+                        partnerId = p.id,
+                        beforeState = "CATALOG=${if (p.isCatalogLocked) "LOCKED" else "ACTIVE"}, HOSTING=${p.hostingFeeStatus}",
+                        afterState = "$lockReason, HOSTING=UNPAID"
+                    )
+                    p.copy(
+                        isCatalogLocked = true,
+                        catalogLockedAt = nowMs,
+                        catalogLockReason = lockReason,
+                        hostingFeeStatus = "UNPAID",
+                        pendingHostingFeeBalance = hostingFee,
+                        mouComplianceStatus = "LOCKED_HOSTING_UNPAID"
+                    )
+                }
+            }
+
+            _partnerOrganizations.value = updatedOrgs
+            persistPartnerOrganizations(updatedOrgs)
+            newlyLockedIds.forEach { pid ->
+                repository.setPartnerProductsCatalogLocked(pid, true)
+                _cartItems.value = _cartItems.value.filterNot { it.product.partnerId == pid }
+            }
+            newlyUnlockedIds.forEach { pid ->
+                repository.setPartnerProductsCatalogLocked(pid, false)
+            }
+            if (newTxns.isNotEmpty()) {
+                val mergedTxns = (newTxns.sortedByDescending { it.timestamp } + _partnerTransactions.value).take(400)
+                _partnerTransactions.value = mergedTxns
+                persistPartnerTransactions(mergedTxns)
+                pushPartnerLedgerAsync(preferLocal = true)
+            }
+            onComplete(
+                debitedCount,
+                lockedCount,
+                "1st-of-Month Hosting Fee Sweep: $debitedCount partner(s) debited & active; $lockedCount catalog(s) locked ($debitedCount Paid / $lockedCount Unpaid)."
+            )
+        }
+    }
+
+    fun creditPartnerHostingAndUnlockCatalog(
+        partnerId: String,
+        depositAmountNaira: Double,
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val partner = _partnerOrganizations.value.find { it.id == partnerId }
+        if (partner == null) {
+            onComplete(false, "Partner not found.")
+            return
+        }
+        val fee = partner.monthlyHostingPayment.coerceAtLeast(0.0)
+        val safeDeposit = depositAmountNaira.coerceAtLeast(0.0)
+        val nextResidual = partner.residualBalanceNaira + safeDeposit
+        val updatedOrgs = _partnerOrganizations.value.map { org ->
+            if (org.id == partnerId) org.copy(residualBalanceNaira = nextResidual) else org
+        }
+        _partnerOrganizations.value = updatedOrgs
+        persistPartnerOrganizations(updatedOrgs)
+
+        if (nextResidual >= (MINIMUM_PARTNER_RESIDUAL_NAIRA + fee)) {
+            runFirstOfMonthHostingFeeAutoDebitJob(targetPartnerId = partnerId) { debited, locked, _ ->
+                if (debited > 0 && locked == 0) {
+                    onComplete(true, "Paystack deducted ₦${fee.toInt()} -> Admin official account and UNLOCKED ${partner.businessName}'s catalog!")
+                } else {
+                    onComplete(false, "Credit applied, but residual balance must cover ₦100,000 + hosting fee (₦${fee.toInt()}).")
+                }
+            }
+        } else {
+            val needed = (MINIMUM_PARTNER_RESIDUAL_NAIRA + fee - nextResidual).coerceAtLeast(0.0)
+            onComplete(false, "Deposit added. Add ₦${needed.toInt()} more so residual >= ₦100,000 + hosting fee before Paystack unlocks catalog.")
+        }
+    }
+
+    private fun buildEscrowTimelineForPeriod(
+        partnerFilterId: String?,
+        period: SalesReportPeriod,
+        nowMs: Long
+    ): List<EscrowTimelineEvent> {
+        val cutoff = nowMs - (period.lookbackDays * 86_400_000L)
+        val partnerNameLookup = _partnerOrganizations.value.associate { it.id to it.businessName }
+        val events = mutableListOf<EscrowTimelineEvent>()
+
+        allOrders.value.filter { it.createdAt >= cutoff }.forEach { ord ->
+            val splits = resolvePartnerSplitsForOrder(ord)
+            if (partnerFilterId != null && splits.none { it.partnerId == partnerFilterId } && ord.partnerId != partnerFilterId) {
+                return@forEach
+            }
+            val relevantSplits = if (partnerFilterId != null) {
+                splits.filter { it.partnerId == partnerFilterId }
+            } else splits
+            val pid = partnerFilterId ?: relevantSplits.firstOrNull()?.partnerId ?: ord.partnerId
+            val pName = partnerNameLookup[pid] ?: relevantSplits.firstOrNull()?.partnerName ?: ord.partnerName.ifBlank { "Shoppapp Direct" }
+            val isRefunded = ord.escrowStatus == EscrowStatus.REFUNDED || ord.cashlessState == CashlessEscrowState.REFUNDED
+            val gross = if (partnerFilterId != null) {
+                relevantSplits.sumOf { it.grossAmount }.takeIf { it > 0.0 } ?: ord.totalAmount
+            } else ord.totalAmount
+            val adminSplit = if (isRefunded) 0.0 else if (partnerFilterId != null) {
+                relevantSplits.sumOf { it.adminCommissionAmount }
+            } else {
+                splits.sumOf { it.adminCommissionAmount }.takeIf { it > 0.0 } ?: (ord.totalAmount - ord.partnerNetPayout).coerceAtLeast(0.0)
+            }
+            val partnerSplit = if (isRefunded) 0.0 else if (partnerFilterId != null) {
+                relevantSplits.sumOf { it.partnerNetAmount }
+            } else {
+                splits.sumOf { it.partnerNetAmount }.takeIf { it > 0.0 } ?: ord.partnerNetPayout.coerceAtLeast(0.0)
+            }
+            val statusBadge = when {
+                isRefunded -> "REFUNDED"
+                ord.cashlessState == CashlessEscrowState.DISPUTED_HOLD || ord.disputeFlag -> "FROZEN_30D"
+                ord.cashlessState == CashlessEscrowState.RELEASED || ord.escrowStatus == EscrowStatus.RELEASED -> "RELEASED"
+                ord.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION -> "1HR_INSPECTION"
+                ord.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY -> "LOCKED_ESCROW"
+                else -> "UNPAID"
+            }
+            events.add(
+                EscrowTimelineEvent(
+                    id = "ORD-${ord.orderId}-${pid}",
+                    timestampMillis = maxOf(ord.buyerConfirmedDeliveryAt, ord.deliveredAtMs, ord.createdAt),
+                    timestampFormatted = formatTimestampSeconds(maxOf(ord.buyerConfirmedDeliveryAt, ord.deliveredAtMs, ord.createdAt)),
+                    partnerId = pid,
+                    partnerName = pName,
+                    orderId = ord.orderId,
+                    eventType = ord.cashlessState.label,
+                    description = "${ord.customerName} • ${ord.itemsSummary}",
+                    grossNaira = gross,
+                    adminSplitNaira = adminSplit,
+                    partnerSplitNaira = partnerSplit,
+                    statusBadge = statusBadge
+                )
+            )
+        }
+
+        _partnerTransactions.value
+            .filter { it.timestamp >= cutoff }
+            .filter { partnerFilterId == null || it.partnerId == partnerFilterId }
+            .forEach { txn ->
+                if (txn.type == PartnerTransactionType.ORDER_CONFIRMED_SALE && txn.orderId.isNotBlank()) return@forEach
+                events.add(
+                    EscrowTimelineEvent(
+                        id = txn.id,
+                        timestampMillis = txn.timestamp,
+                        timestampFormatted = formatTimestampSeconds(txn.timestamp),
+                        partnerId = txn.partnerId,
+                        partnerName = txn.partnerName,
+                        orderId = txn.orderId.ifBlank { txn.id },
+                        eventType = txn.type.label,
+                        description = txn.note.ifBlank { txn.productName },
+                        grossNaira = txn.grossAmount,
+                        adminSplitNaira = txn.commissionProfitAmount,
+                        partnerSplitNaira = txn.partnerNetAmount,
+                        statusBadge = txn.type.name
+                    )
+                )
+            }
+
+        return events.sortedByDescending { it.timestampMillis }
+    }
+
+    private fun computeIntervalBreakdowns(
+        partnerFilterId: String?,
+        nowMs: Long
+    ): List<IntervalEscrowBreakdown> {
+        val orders = allOrders.value
+        val ledgerByOrder = _escrowLedger.value.associateBy { it.orderId }
+        return SalesReportPeriod.entries.map { interval ->
+            val cutoff = nowMs - (interval.lookbackDays * 86_400_000L)
+            var gross = 0.0
+            var adminSplit = 0.0
+            var partnerSplit = 0.0
+            var units = 0
+            var count = 0
+
+            orders.filter { it.createdAt >= cutoff }.forEach { ord ->
+                val entry = ledgerByOrder[ord.orderId]
+                val cashlessState = entry?.cashlessState ?: ord.cashlessState
+                val escrowStatus = entry?.status ?: ord.escrowStatus
+                if (cashlessState == CashlessEscrowState.REFUNDED || escrowStatus == EscrowStatus.REFUNDED) return@forEach
+
+                val splits = entry?.partnerSplits?.ifEmpty { resolvePartnerSplitsForOrder(ord) }
+                    ?: resolvePartnerSplitsForOrder(ord)
+                if (partnerFilterId != null) {
+                    val match = splits.find { it.partnerId == partnerFilterId } ?: return@forEach
+                    gross += match.grossAmount
+                    adminSplit += match.adminCommissionAmount
+                    partnerSplit += match.partnerNetAmount
+                    units += match.unitsCount.coerceAtLeast(1)
+                    count++
+                } else {
+                    count++
+                    units += splits.sumOf { it.unitsCount }.takeIf { it > 0 } ?: 1
+                    val pNet = if (splits.isNotEmpty()) splits.sumOf { it.partnerNetAmount }
+                    else if (ord.partnerId.isNotBlank()) ord.partnerNetPayout.coerceAtLeast(0.0) else 0.0
+                    val aNet = if (splits.isNotEmpty()) splits.sumOf { it.adminCommissionAmount }
+                    else (ord.totalAmount - pNet).coerceAtLeast(0.0)
+                    gross += ord.totalAmount
+                    adminSplit += aNet
+                    partnerSplit += pNet
+                }
+            }
+            IntervalEscrowBreakdown(
+                period = interval,
+                grossSalesNaira = gross,
+                adminSplitShareNaira = adminSplit,
+                partnerSplitShareNaira = partnerSplit,
+                unitsSold = units,
+                orderCount = count
+            )
+        }
+    }
+
+    fun computePartnerIsolatedSnapshot(
+        partnerId: String,
+        period: SalesReportPeriod = SalesReportPeriod.MONTHLY,
+        nowMs: Long = System.currentTimeMillis()
+    ): PartnerEscrowDashboardSummary {
+        if (partnerId.isBlank()) return PartnerEscrowDashboardSummary()
+        val org = _partnerOrganizations.value.find { it.id == partnerId }
+        val base = getPartnerEscrowDashboardSummary(partnerId)
+        val cutoff = nowMs - (period.lookbackDays * 86_400_000L)
+        val oneDayAgo = nowMs - 86_400_000L
+
+        val scopedTxns = base.transactions.filter { maxOf(it.heldAt, it.releasedAt) >= cutoff }
+        val nonCancelled = scopedTxns.filter {
+            it.escrowStatus != EscrowStatus.REFUNDED && it.cashlessState != CashlessEscrowState.REFUNDED
+        }
+        val lockedRows = nonCancelled.filter {
+            it.escrowStatus == EscrowStatus.HELD ||
+                it.escrowStatus == EscrowStatus.DELIVERY_CONFIRMED ||
+                it.cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY ||
+                it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+        }
+        val releasedRows = nonCancelled.filter {
+            it.escrowStatus == EscrowStatus.RELEASED || it.cashlessState == CashlessEscrowState.RELEASED
+        }
+        val disputedRows = nonCancelled.filter {
+            it.escrowStatus == EscrowStatus.DISPUTED || it.cashlessState == CashlessEscrowState.DISPUTED_HOLD
+        }
+        val refundedRows = scopedTxns.filter {
+            it.escrowStatus == EscrowStatus.REFUNDED || it.cashlessState == CashlessEscrowState.REFUNDED
+        }
+        val totalUnits = nonCancelled.sumOf { it.unitsCount }
+        val totalAdminComm = nonCancelled.sumOf { it.adminCommissionAmount }
+        val totalPartnerNet = nonCancelled.sumOf { it.partnerNetAmount }
+        val offlineUnits = _partnerTransactions.value
+            .filter { it.partnerId == partnerId && it.timestamp >= cutoff && it.type == PartnerTransactionType.PARTNER_OFFLINE_SALE_REMOVAL }
+            .sumOf { it.quantity }
+        val remainingUnits = allProducts.value
+            .filter { it.partnerId == partnerId }
+            .sumOf { it.stockQuantity.coerceAtLeast(0) }
+        val dailyReleased = releasedRows
+            .filter { it.releasedAt >= oneDayAgo || it.releasedAt == 0L }
+            .sumOf { it.partnerNetAmount }
+
+        return base.copy(
+            totalOrdersCount = nonCancelled.size,
+            totalUnitsSold = totalUnits,
+            grossSalesNaira = nonCancelled.sumOf { it.grossAmount },
+            adminCommissionNaira = totalAdminComm,
+            lockedInEscrowNaira = lockedRows.sumOf { it.partnerNetAmount },
+            releasedToPartnerNaira = releasedRows.sumOf { it.partnerNetAmount },
+            disputedHoldNaira = disputedRows.sumOf { it.partnerNetAmount },
+            refundedNaira = refundedRows.sumOf { it.grossAmount },
+            transactions = scopedTxns,
+            partnerLogoUrl = org?.logoUrl?.ifBlank { org.sampleProductImageUrl }.orEmpty(),
+            adminSplitPerProductAvgNaira = if (totalUnits > 0) totalAdminComm / totalUnits else 0.0,
+            partnerSplitPerProductAvgNaira = if (totalUnits > 0) totalPartnerNet / totalUnits else 0.0,
+            dailySplitReleaseNaira = dailyReleased,
+            offlineSoldUnits = offlineUnits,
+            notRemovedFromCatalogUnits = org?.notRemovedOfflineSaleQty ?: 0,
+            remainingInventoryUnits = remainingUnits,
+            hostingFeeStatus = org?.hostingFeeStatus ?: "PAID",
+            catalogLockReason = org?.catalogLockReason.orEmpty(),
+            intervalBreakdowns = computeIntervalBreakdowns(partnerFilterId = partnerId, nowMs = nowMs),
+            activityFeed = buildEscrowTimelineForPeriod(partnerFilterId = partnerId, period = period, nowMs = nowMs)
+        )
+    }
+
+    fun computeAdminMasterEscrowMetrics(
+        period: SalesReportPeriod = SalesReportPeriod.MONTHLY,
+        partnerFilterId: String? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): AdminMasterEscrowMetrics {
+        val cutoff = nowMs - (period.lookbackDays * 86_400_000L)
+        val oneDayAgo = nowMs - 86_400_000L
+        val ledgerByOrder = _escrowLedger.value.associateBy { it.orderId }
+        val filteredOrders = allOrders.value.filter { ord ->
+            val splits = resolvePartnerSplitsForOrder(ord)
+            val matchesPartner = partnerFilterId.isNullOrBlank() ||
+                splits.any { it.partnerId == partnerFilterId } ||
+                ord.partnerId == partnerFilterId
+            matchesPartner && ord.createdAt >= cutoff
+        }
+
+        var lockedWaiting = 0.0
+        var locked1Hr = 0.0
+        var frozenDisputed = 0.0
+        var dailyAdminReleased = 0.0
+        var dailyPartnerReleased = 0.0
+        var totalUnits = 0
+        var totalGross = 0.0
+        var totalAdminShare = 0.0
+        var totalPartnerShare = 0.0
+
+        filteredOrders.forEach { ord ->
+            val entry = ledgerByOrder[ord.orderId]
+            val cashlessState = entry?.cashlessState ?: ord.cashlessState
+            val escrowStatus = entry?.status ?: ord.escrowStatus
+            val splits = entry?.partnerSplits?.ifEmpty { resolvePartnerSplitsForOrder(ord) }
+                ?: resolvePartnerSplitsForOrder(ord)
+            val relevantSplit = if (!partnerFilterId.isNullOrBlank()) splits.find { it.partnerId == partnerFilterId } else null
+
+            val amt = relevantSplit?.grossAmount ?: ord.escrowAmount.takeIf { it > 0.0 } ?: ord.totalAmount
+            val pShare = relevantSplit?.partnerNetAmount ?: splits.sumOf { it.partnerNetAmount }
+                .takeIf { it > 0.0 } ?: ord.partnerNetPayout.coerceAtLeast(0.0)
+            val aShare = relevantSplit?.adminCommissionAmount ?: splits.sumOf { it.adminCommissionAmount }
+                .takeIf { it > 0.0 } ?: (amt - pShare).coerceAtLeast(0.0)
+            val units = relevantSplit?.unitsCount ?: splits.sumOf { it.unitsCount }.takeIf { it > 0 } ?: 1
+
+            val isRefunded = cashlessState == CashlessEscrowState.REFUNDED || escrowStatus == EscrowStatus.REFUNDED
+            val isDisputed = (cashlessState == CashlessEscrowState.DISPUTED_HOLD || escrowStatus == EscrowStatus.DISPUTED || ord.disputeFlag) && !isRefunded
+            val isReleased = (cashlessState == CashlessEscrowState.RELEASED || escrowStatus == EscrowStatus.RELEASED) && !isRefunded
+
+            when {
+                isRefunded -> Unit // Commissions forfeited & zeroed on refunded items
+                isDisputed -> frozenDisputed += amt
+                isReleased -> {
+                    totalUnits += units
+                    totalGross += amt
+                    totalAdminShare += aShare
+                    totalPartnerShare += pShare
+                    val relTs = entry?.releasedAt?.takeIf { it > 0L } ?: ord.buyerConfirmedDeliveryAt
+                    if (relTs == 0L || relTs >= oneDayAgo) {
+                        dailyAdminReleased += aShare
+                        dailyPartnerReleased += pShare
+                    }
+                }
+                cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION -> {
+                    locked1Hr += amt
+                    totalUnits += units
+                    totalGross += amt
+                    totalAdminShare += aShare
+                    totalPartnerShare += pShare
+                }
+                cashlessState == CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY || escrowStatus == EscrowStatus.HELD -> {
+                    lockedWaiting += amt
+                    totalUnits += units
+                    totalGross += amt
+                    totalAdminShare += aShare
+                    totalPartnerShare += pShare
+                }
+            }
+        }
+
+        return AdminMasterEscrowMetrics(
+            period = period,
+            partnerFilterId = partnerFilterId,
+            totalLockedInEscrowNaira = lockedWaiting + locked1Hr,
+            activeWaitingDeliveryNaira = lockedWaiting,
+            activeOneHourInspectionNaira = locked1Hr,
+            frozenDisputedFundsNaira = frozenDisputed,
+            dailySplitReleasedAdminNaira = dailyAdminReleased,
+            dailySplitReleasedPartnerNaira = dailyPartnerReleased,
+            totalUnitsSold = totalUnits,
+            totalSalesGrossNaira = totalGross,
+            adminSplitPerProductAvgNaira = if (totalUnits > 0) totalAdminShare / totalUnits else 0.0,
+            adminTotalSplitShareNaira = totalAdminShare,
+            partnerSplitPerProductAvgNaira = if (totalUnits > 0) totalPartnerShare / totalUnits else 0.0,
+            partnerTotalSplitShareNaira = totalPartnerShare,
+            intervalBreakdowns = computeIntervalBreakdowns(partnerFilterId = partnerFilterId, nowMs = nowMs),
+            activityStream = buildEscrowTimelineForPeriod(partnerFilterId = partnerFilterId, period = period, nowMs = nowMs)
+        )
+    }
+
+    fun computeAdminPartnerComplianceRows(): List<PartnerComplianceTableRow> {
+        val products = allProducts.value
+        val txns = _partnerTransactions.value
+        val submissions = _partnerSubmissions.value
+        val payouts = _escrowPayouts.value
+
+        return _partnerOrganizations.value.map { org ->
+            val pProds = products.filter { it.partnerId == org.id }
+            val outOfStock = pProds.count { it.stockQuantity <= 0 }
+            val remainingStock = pProds.sumOf { it.stockQuantity.coerceAtLeast(0) }
+            val restockedUnits = submissions
+                .filter { it.partnerId == org.id && it.batchNumber.startsWith("RST-", ignoreCase = true) }
+                .sumOf { it.quantity.coerceAtLeast(0) }
+            val offlineRemovedUnits = txns
+                .filter { it.partnerId == org.id && it.type == PartnerTransactionType.PARTNER_OFFLINE_SALE_REMOVAL }
+                .sumOf { it.quantity.coerceAtLeast(0) }
+            val summary = getPartnerEscrowDashboardSummary(org.id)
+            val hasFailedPayout = payouts.any { it.partnerId == org.id && !it.status.equals("success", ignoreCase = true) }
+            val defaultDisbursed = org.defaultPaymentDisbursed && !hasFailedPayout && org.notRemovedOfflineSaleQty == 0
+            val lockStatus = when {
+                org.isCatalogLocked && org.catalogLockReason.isNotBlank() -> org.catalogLockReason
+                org.isCatalogLocked -> "CATALOG LOCKED — HOSTING FEE UNPAID"
+                else -> "Active"
+            }
+            val complianceStatus = when {
+                org.isCatalogLocked || org.hostingFeeStatus.equals("UNPAID", ignoreCase = true) -> "LOCKED_HOSTING_UNPAID"
+                org.notRemovedOfflineSaleQty > 0 -> "WARNING_NOT_REMOVED"
+                else -> org.mouComplianceStatus.ifBlank { "COMPLIANT" }
+            }
+            PartnerComplianceTableRow(
+                partnerId = org.id,
+                partnerName = org.businessName,
+                partnerLogoUrl = org.logoUrl.ifBlank { org.sampleProductImageUrl },
+                primaryCategory = org.primaryCategory,
+                productsSoldUnits = summary.totalUnitsSold,
+                grossSalesNaira = summary.grossSalesNaira,
+                outOfStockCount = outOfStock,
+                restockedQty = restockedUnits,
+                newStockBalanceUnits = remainingStock,
+                offlineSaleQty = offlineRemovedUnits + org.notRemovedOfflineSaleQty,
+                offlineRemovedFromCatalogQty = offlineRemovedUnits,
+                notRemovedOfflineSaleQty = org.notRemovedOfflineSaleQty,
+                defaultPaymentDisbursed = defaultDisbursed,
+                defaultPaymentLabel = if (defaultDisbursed) "Disbursed" else "Not Disbursed",
+                hostingFeeStatus = org.hostingFeeStatus.ifBlank { "PAID" },
+                monthlyHostingFeeNaira = org.monthlyHostingPayment,
+                residualBalanceNaira = org.residualBalanceNaira,
+                isCatalogLocked = org.isCatalogLocked,
+                catalogLockStatusLabel = lockStatus,
+                mouComplianceStatus = complianceStatus
+            )
+        }
+    }
+
+    fun buildEscrowCsvReport(
+        role: String,
+        partnerId: String? = null,
+        period: SalesReportPeriod = SalesReportPeriod.MONTHLY
+    ): String {
+        val sb = StringBuilder()
+        if (role.equals("PARTNER", ignoreCase = true) && !partnerId.isNullOrBlank()) {
+            val snap = computePartnerIsolatedSnapshot(partnerId, period)
+            sb.appendLine("Partner ID,Partner Name,Period,Timestamp,Order ID,Event/Stage,Units,Gross (NGN),Admin Split (NGN),Partner Net (NGN),Status")
+            snap.activityFeed.forEach { ev ->
+                sb.appendLine(
+                    listOf(
+                        snap.partnerId,
+                        "\"${snap.partnerName.replace("\"", "\"\"")}\"",
+                        period.shortLabel,
+                        ev.timestampFormatted,
+                        ev.orderId,
+                        "\"${ev.eventType.replace("\"", "\"\"")}\"",
+                        "1",
+                        String.format(Locale.US, "%.2f", ev.grossNaira),
+                        String.format(Locale.US, "%.2f", ev.adminSplitNaira),
+                        String.format(Locale.US, "%.2f", ev.partnerSplitNaira),
+                        ev.statusBadge
+                    ).joinToString(",")
+                )
+            }
+        } else {
+            val master = computeAdminMasterEscrowMetrics(period, partnerId)
+            sb.appendLine("Scope,Period,Timestamp,Partner ID,Partner Name,Order ID,Event Type,Gross (NGN),Admin Split (NGN),Partner Split (NGN),Status")
+            master.activityStream.forEach { ev ->
+                sb.appendLine(
+                    listOf(
+                        "ADMIN_MASTER",
+                        period.shortLabel,
+                        ev.timestampFormatted,
+                        ev.partnerId,
+                        "\"${ev.partnerName.replace("\"", "\"\"")}\"",
+                        ev.orderId,
+                        "\"${ev.eventType.replace("\"", "\"\"")}\"",
+                        String.format(Locale.US, "%.2f", ev.grossNaira),
+                        String.format(Locale.US, "%.2f", ev.adminSplitNaira),
+                        String.format(Locale.US, "%.2f", ev.partnerSplitNaira),
+                        ev.statusBadge
+                    ).joinToString(",")
+                )
+            }
+        }
+        return sb.toString()
     }
 }
 

@@ -34,6 +34,17 @@ enum class ReturnRefundStatus(val label: String) {
     DECLINED("Declined")
 }
 
+enum class RefundReasonCategory(val label: String) {
+    PHYSICAL_DAMAGE_TRANSPORT("Physical damage by transportation"),
+    ORDER_DISCREPANCY("Discrepancy between what was ordered versus what was delivered (size, brand, quantity, color)"),
+    PRODUCT_MALFUNCTION("Product malfunction")
+}
+
+enum class RefundSettlementChoice(val label: String) {
+    DIRECT_ACCOUNT_CREDIT("Direct account credit"),
+    REUSE_AFTER_CUSTOMER_CREDIT("Reuse money to purchase another item")
+}
+
 @Immutable
 data class ReturnRefundRequest(
     val id: String = "RET-${UUID.randomUUID().toString().take(6).uppercase()}",
@@ -47,7 +58,24 @@ data class ReturnRefundRequest(
     val refundAmount: Double,
     val status: ReturnRefundStatus = ReturnRefundStatus.PENDING_REVIEW,
     val adminNote: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val partnerId: String = "",
+    val partnerName: String = "",
+    val selectedReasons: List<RefundReasonCategory> = emptyList(),
+    val proofMediaType: String = "IMAGE",
+    val refundChoice: RefundSettlementChoice = RefundSettlementChoice.DIRECT_ACCOUNT_CREDIT,
+    val bankName: String = "",
+    val accountNumber: String = "",
+    val accountName: String = "",
+    val orderSubmittedAt: Long = 0L,
+    val itemsBreakdownLabel: String = "",
+    val frozenAt: Long = 0L,
+    val slaExpiresAt: Long = 0L,
+    val customerFirstPayoutRef: String = "",
+    val customerFirstSettledAt: Long = 0L,
+    val adminCommissionForfeited: Boolean = false,
+    val partnerCommissionForfeited: Boolean = false,
+    val resolvedAt: Long = 0L
 )
 
 enum class SupportTicketStatus(val label: String) {
