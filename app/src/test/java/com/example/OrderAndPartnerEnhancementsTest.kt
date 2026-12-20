@@ -659,7 +659,7 @@ class OrderAndPartnerEnhancementsTest {
             it.referenceId == poaOrderId && it.category == "ORDER"
         }
         assertEquals("Initial order receipt notification must be overridden (no duplicate)", 1, poaNotices.size)
-        assertEquals("Updated Order Receipt: $poaOrderId", poaNotices.first().title)
+        assertEquals("UPDATED ORDER SUBSTITUTED SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT: $poaOrderId", poaNotices.first().title)
         assertTrue(poaNotices.first().body.contains("Executive Polo"))
         assertTrue(poaNotices.first().body.contains("₦25,000"))
 

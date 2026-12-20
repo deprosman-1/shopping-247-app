@@ -1117,13 +1117,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 status = CreditVerificationStatus.NETWORK_DELAYED_PENDING
             )
             val expectedAmount = (ord?.totalAmount ?: 0.0).coerceAtLeast(0.0)
-            val formattedExpected = String.format(Locale.US, "%,.0f", expectedAmount)
+            val formattedExpected = "₦${String.format(Locale.US, "%,.0f", expectedAmount)}"
             setOrderPaymentOutcome(
                 orderId,
                 CheckoutPaymentOutcomeState(
                     orderId = orderId,
                     outcome = CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE,
-                    headline = "ORDER SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT OR PICKUP STATION PAYMENT OF ₦$formattedExpected respectively.",
+                    headline = "${buildSubmissionStatusCaption(order = ord, formattedAmount = formattedExpected)}.",
                     detailMessage = reason,
                     reference = reference.ifBlank { ord?.paymentReference.orEmpty() },
                     expectedNaira = expectedAmount,
@@ -1176,6 +1176,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val explicit = _checkoutPaymentOutcomes.value[order.orderId]
         if (explicit != null && explicit.outcome != CheckoutPaymentOutcome.AWAITING_PAYMENT) {
+            if (explicit.outcome == CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE) {
+                val formattedOrderTotal = "₦${String.format(Locale.US, "%,.0f", order.totalAmount.coerceAtLeast(0.0))}"
+                return explicit.copy(
+                    headline = "${buildSubmissionStatusCaption(order = order, formattedAmount = formattedOrderTotal)}.",
+                    expectedNaira = order.totalAmount
+                )
+            }
             return explicit
         }
         return when (order.creditVerificationStatus) {
@@ -1210,13 +1217,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         channel = order.paymentMethod.title
                     )
                 } else {
-                    val formattedTotal = String.format(Locale.US, "%,.0f", order.totalAmount.coerceAtLeast(0.0))
+                    val formattedTotal = "₦${String.format(Locale.US, "%,.0f", order.totalAmount.coerceAtLeast(0.0))}"
+                    val statusCaption = "${buildSubmissionStatusCaption(order = order, formattedAmount = formattedTotal)}."
+                    val deliveryLabel = if (isPickupStationDelivery(order)) "pickup station" else "doorstep"
                     CheckoutPaymentOutcomeState(
                         orderId = order.orderId,
                         outcome = CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE,
-                        headline = "ORDER SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT OR PICKUP STATION PAYMENT OF ₦$formattedTotal respectively.",
+                        headline = statusCaption,
                         detailMessage = msg.ifBlank {
-                            "Your order ${order.orderId} is saved while awaiting doorstep payment or pickup station payment of ₦$formattedTotal respectively."
+                            "Your order ${order.orderId} is saved while awaiting $deliveryLabel payment of $formattedTotal."
                         },
                         reference = order.paymentReference,
                         expectedNaira = order.totalAmount,
@@ -9062,6 +9071,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         fun isPaymentOnDeliveryOrder(paymentMethod: PaymentMethod): Boolean =
             paymentMethod == PaymentMethod.CASH_ON_DELIVERY
 
+        fun isPickupStationDelivery(order: Order?): Boolean {
+            if (order == null) return false
+            if (order.chosenDeliveryChannel.contains("PICKUP", ignoreCase = true)) return true
+            val hay = "${order.deliveryAddress} ${order.paymentAccount} ${order.verificationNote}".lowercase(Locale.US)
+            return hay.contains("pickup station") ||
+                hay.contains("pickup hub") ||
+                hay.contains("cond_pickup") ||
+                hay.contains("zone_pickup")
+        }
+
+        fun isOrderSubstitutedState(order: Order?): Boolean {
+            if (order == null) return false
+            return order.isSubstituted || order.itemsSummary.contains("[Substituted", ignoreCase = true)
+        }
+
+        fun buildSubmissionStatusCaption(
+            order: Order?,
+            isPickupOverride: Boolean? = null,
+            isSubstitutedOverride: Boolean? = null,
+            formattedAmount: String = ""
+        ): String {
+            val isPickup = isPickupOverride ?: isPickupStationDelivery(order)
+            val isSub = isSubstitutedOverride ?: isOrderSubstitutedState(order)
+            val amtSuffix = if (formattedAmount.isNotBlank()) " OF $formattedAmount" else ""
+            return when {
+                isSub && isPickup ->
+                    "UPDATED ORDER SUBSTITUTED SUBMISSION RECEIVED, AWAITING PICKUP PAYMENT$amtSuffix"
+                isSub ->
+                    "UPDATED ORDER SUBSTITUTED SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT$amtSuffix"
+                isPickup ->
+                    "ORDER SUBMISSION RECEIVED, AWAITING PICKUP STATION PAYMENT$amtSuffix"
+                else ->
+                    "ORDER SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT$amtSuffix"
+            }
+        }
+
         fun escrowHoldWindowMsFor(paymentMethod: PaymentMethod): Long = ONE_HOUR_INSPECTION_ESCROW_MS
 
         fun isWithinFailedNetworkCureWindow(
@@ -12144,6 +12189,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _paystackCheckoutState.value = com.example.data.remote.PaystackCheckoutUiState()
                     }
                 }
+                if (hasSubstitution && !updatedOrder.isCreditAlertConfirmed) {
+                    val prevOutcome = _checkoutPaymentOutcomes.value[orderId]
+                    val targetOutcome = if (prevOutcome?.outcome == CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE) {
+                        CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE
+                    } else {
+                        CheckoutPaymentOutcome.AWAITING_PAYMENT
+                    }
+                    setOrderPaymentOutcome(
+                        orderId,
+                        CheckoutPaymentOutcomeState(
+                            orderId = orderId,
+                            outcome = targetOutcome,
+                            headline = "${buildSubmissionStatusCaption(order = updatedOrder, isSubstitutedOverride = true, formattedAmount = nextFmt)}.",
+                            detailMessage = cleanChangeNote,
+                            reference = updatedOrder.paymentReference,
+                            expectedNaira = updatedOrder.totalAmount,
+                            channel = updatedOrder.paymentMethod.title
+                        )
+                    )
+                }
                 if (_activeReceipt.value?.orderId == orderId) {
                     _activeReceipt.value = enrichOrderWithCreditState(updatedOrder)
                 }
@@ -14473,6 +14538,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             paymentProcessLabel = paymentProcessLabel,
             isConfirmedPaid = order.isCreditAlertConfirmed,
             isCancelled = isCancelled,
+            isSubstituted = isOrderSubstitutedState(order),
             changeAuditSummary = changeAuditSummary,
             refundNote = refundNote
         )

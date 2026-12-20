@@ -673,10 +673,18 @@ object ShopNotificationHelper {
         paymentProcessLabel: String = "",
         isConfirmedPaid: Boolean = false,
         isCancelled: Boolean = false,
+        isSubstituted: Boolean = false,
         changeAuditSummary: String = "",
         refundNote: String = ""
     ): Pair<String, String> {
-        val header = if (isCancelled) "Cancelled Order Receipt" else "Updated Order Receipt"
+        val header = when {
+            isCancelled -> "Cancelled Order Receipt"
+            isSubstituted && !isConfirmedPaid && isPickupStation ->
+                "UPDATED ORDER SUBSTITUTED SUBMISSION RECEIVED, AWAITING PICKUP PAYMENT"
+            isSubstituted && !isConfirmedPaid ->
+                "UPDATED ORDER SUBSTITUTED SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT"
+            else -> "Updated Order Receipt"
+        }
         val (title, body) = buildComprehensiveOrderSubmissionMessage(
             orderId = orderId,
             customerName = customerName,

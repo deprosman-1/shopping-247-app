@@ -949,11 +949,24 @@ private fun TrackedOrderDetailCard(
                         color = CyberCyan
                     )
                     Text(
-                        text = "Customer: ${order.customerName.ifBlank { "Customer" }} • ${order.customerPhone.ifBlank { "No Phone" }}",
+                        text = buildString {
+                            append("Customer: ${order.customerName.ifBlank { "Customer" }}")
+                            if (order.customerPhone.isNotBlank()) append(" • ${order.customerPhone}")
+                        },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (order.customerEmail.isNotBlank() || order.customerId.isNotBlank()) {
+                        Text(
+                            text = listOfNotNull(
+                                order.customerEmail.takeIf { it.isNotBlank() },
+                                order.customerId.takeIf { it.isNotBlank() }?.let { "ID: $it" }
+                            ).joinToString(" • "),
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     val deliveryChannelLabel = when {
                         order.chosenDeliveryChannel.contains("PICKUP", ignoreCase = true) ||
                             order.deliveryAddress.contains("Pickup Station", ignoreCase = true) -> "Pickup Station"
@@ -1191,9 +1204,7 @@ private fun TrackedOrderDetailCard(
                     Text(
                         text = cleanAddr,
                         fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }

@@ -84,8 +84,11 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.window.Dialog
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -2291,8 +2294,10 @@ private fun PaymentConfirmedStatusStep(
 
             // Dedicated Outcome Page Banner: Payment Completed vs Awaiting Arrival Payment vs Failed Transaction
             val isPickupOrder = remember(order) {
-                val hay = "${order?.deliveryAddress.orEmpty()} ${order?.paymentAccount.orEmpty()} ${order?.verificationNote.orEmpty()}".lowercase(Locale.US)
-                hay.contains("pickup station") || hay.contains("pickup hub") || hay.contains("cond_pickup") || hay.contains("zone_pickup")
+                MainViewModel.isPickupStationDelivery(order)
+            }
+            val isOrderSubstitutedBanner = remember(order) {
+                MainViewModel.isOrderSubstitutedState(order)
             }
             val arrivalDestinationLabel = if (isPickupOrder) "Pickup Station" else "Doorstep Delivery"
             val outcomeBannerTag = when (paymentOutcome.outcome) {
@@ -2304,11 +2309,15 @@ private fun PaymentConfirmedStatusStep(
             val formattedOutcomeTotal = nairaFormat.format(
                 (order?.totalAmount ?: paymentOutcome.expectedNaira).coerceAtLeast(0.0)
             )
-            val awaitingArrivalStatusMessage =
-                "ORDER SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT OR PICKUP STATION PAYMENT OF $formattedOutcomeTotal respectively."
+            val awaitingArrivalStatusMessage = MainViewModel.buildSubmissionStatusCaption(
+                order = order,
+                isPickupOverride = isPickupOrder,
+                isSubstitutedOverride = isOrderSubstitutedBanner,
+                formattedAmount = formattedOutcomeTotal
+            ) + "."
             val outcomeHeaderTitle = when {
                 isConfirmed -> "ORDER AND PAYMENT CONFIRMED"
-                isDoorstep && !isFailedOutcome && !isInconclusiveOutcome -> "ORDER SUBMISSION RECEIVED AND CONFIRMED"
+                isDoorstep && !isFailedOutcome && !isInconclusiveOutcome -> awaitingArrivalStatusMessage
                 paymentOutcome.outcome == CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE -> awaitingArrivalStatusMessage
                 paymentOutcome.outcome == CheckoutPaymentOutcome.FAILED_TRANSACTION -> "Failed Transaction"
                 else -> "Order Submitted — Awaiting Paystack Payment"
@@ -2318,7 +2327,7 @@ private fun PaymentConfirmedStatusStep(
                 isDoorstep && !isFailedOutcome && !isInconclusiveOutcome ->
                     "(Awaiting digital payment at $arrivalDestinationLabel)"
                 paymentOutcome.outcome == CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE ->
-                    "Order ${order?.orderId.orEmpty()} is saved — awaiting doorstep or pickup station payment of $formattedOutcomeTotal."
+                    "Order ${order?.orderId.orEmpty()} is saved — awaiting ${if (isPickupOrder) "pickup station" else "doorstep"} payment of $formattedOutcomeTotal."
                 else -> paymentOutcome.headline
             }
             if (paymentOutcome.outcome == CheckoutPaymentOutcome.PAYMENT_INCONCLUSIVE) {
@@ -2397,7 +2406,7 @@ private fun PaymentConfirmedStatusStep(
                                     }
                                 }
                             isDoorstep ->
-                                "ORDER SUBMISSION RECEIVED AND CONFIRMED (Order Only — No Money Sent Yet). Awaiting digital payment at $arrivalDestinationLabel via Paystack One-Time Account or QR / SMS Link once staff/rider inputs your Order ID (${order?.orderId.orEmpty()}) to generate a fresh batch & unlock Saved Card."
+                                "$awaitingArrivalStatusMessage (Order Only — No Money Sent Yet). Awaiting digital payment at $arrivalDestinationLabel via Paystack One-Time Account or QR / SMS Link once staff/rider inputs your Order ID (${order?.orderId.orEmpty()}) to generate a fresh batch & unlock Saved Card."
                             else ->
                                 "Transfer the exact Naira amount (${nairaFormat.format(order?.totalAmount ?: 0.0)}) into the 1-Time Paystack Account within 30:00. Once Paystack receives both your order and payment, this page updates to ORDER AND PAYMENT CONFIRMED."
                         },
@@ -2731,19 +2740,55 @@ private fun PaymentConfirmedStatusStep(
             val displayCustomerName = order?.customerName?.takeIf { it.isNotBlank() }
                 ?: currentCustomer?.fullName?.takeIf { it.isNotBlank() }
                 ?: savedDeliveryInfo.fullName.ifBlank { "Customer" }
+            val displayCustomerId = order?.customerId?.takeIf { it.isNotBlank() }
+                ?: currentCustomer?.id.orEmpty()
+            val displayCustomerEmail = order?.customerEmail?.takeIf { it.isNotBlank() }
+                ?: currentCustomer?.email.orEmpty()
             val displayCustomerPhone = order?.customerPhone?.takeIf { it.isNotBlank() }
                 ?: currentCustomer?.phoneNumber?.takeIf { it.isNotBlank() }
                 ?: savedDeliveryInfo.phoneNumber.ifBlank { "Verified Phone" }
-            val displayCustomerAddress = order?.deliveryAddress?.takeIf { it.isNotBlank() }
+            val displaySenderName = order?.senderName?.takeIf { it.isNotBlank() }
+                ?: currentCustomer?.fullName.orEmpty()
+            val rawCustomerAddress = order?.deliveryAddress?.takeIf { it.isNotBlank() }
                 ?: currentCustomer?.deliveryAddress?.takeIf { it.isNotBlank() }
                 ?: savedDeliveryInfo.deliveryAddress.ifBlank { "Address" }
+            val parsedSlipForProfile = remember(order, rawCustomerAddress) {
+                order?.let { OrderSlipFormatter.parseOrderSlipDetails(it) }
+            }
+            val displayCleanAddress = parsedSlipForProfile?.cleanDeliveryAddress
+                ?.takeIf { it.isNotBlank() }
+                ?: rawCustomerAddress
+            val displayDeliveryCondition = parsedSlipForProfile?.deliveryConditionAndFee.orEmpty()
+            val displayDeliveryChannel = when {
+                order?.chosenDeliveryChannel?.contains("PICKUP", ignoreCase = true) == true ||
+                    rawCustomerAddress.contains("Pickup Station", ignoreCase = true) -> "Pickup Station"
+                order?.chosenDeliveryChannel?.contains("EXPRESS", ignoreCase = true) == true -> "Express Same-Day"
+                order?.chosenDeliveryChannel?.contains("VIP", ignoreCase = true) == true -> "VIP Special Package"
+                order?.chosenDeliveryChannel?.contains("DOORSTEP", ignoreCase = true) == true -> "Doorstep Delivery"
+                else -> order?.chosenDeliveryChannel.orEmpty().replace("_", " ")
+            }
+            val displayPaymentGroup = when {
+                order?.chosenPaymentGroup.equals(com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name, ignoreCase = true) ||
+                    order?.paymentMethod == PaymentMethod.CASH_ON_DELIVERY -> "Payment on Arrival"
+                order?.chosenPaymentGroup.equals(com.example.data.model.CheckoutPaymentGroup.PAY_NOW_ONLINE.name, ignoreCase = true) -> "Pay Now Online"
+                else -> ""
+            }
+            val displayCustomerState = currentCustomer?.state.orEmpty()
+            val displayDeliveryZone = currentCustomer?.deliveryZoneTier.orEmpty()
+            val displayRiderContact = order?.dispatchRiderWhatsapp.orEmpty()
+            val displayOrderNote = order?.verificationNote.orEmpty().trim()
 
             Card(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("checkout_customer_profile_delivery_card")
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2752,34 +2797,121 @@ private fun PaymentConfirmedStatusStep(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Customer Profile & Delivery Details", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = "Customer Profile & Delivery Details",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = SuccessGreen.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "FULL DETAILS",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                color = SuccessGreen,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    Spacer(modifier = Modifier.height(8.dp))
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Customer Name", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(displayCustomerName, fontWeight = FontWeight.Bold)
+                    @Composable
+                    fun ProfileDetailRow(
+                        label: String,
+                        value: String,
+                        valueTag: String = "",
+                        monospace: Boolean = false
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(0.42f)
+                            )
+                            Text(
+                                text = value,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier
+                                    .weight(0.58f)
+                                    .let { mod -> if (valueTag.isNotBlank()) mod.testTag(valueTag) else mod }
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Contact Phone", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(displayCustomerPhone, fontWeight = FontWeight.SemiBold)
+
+                    ProfileDetailRow("Customer Name", displayCustomerName, "checkout_customer_name_value")
+                    if (displayCustomerId.isNotBlank()) {
+                        ProfileDetailRow("Customer ID", displayCustomerId, "checkout_customer_id_value", monospace = true)
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Delivery Destination", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (displayCustomerEmail.isNotBlank()) {
+                        ProfileDetailRow("Email Address", displayCustomerEmail, "checkout_customer_email_value")
+                    }
+                    ProfileDetailRow("Contact Phone", displayCustomerPhone, "checkout_customer_phone_value")
+                    if (displaySenderName.isNotBlank() && !displaySenderName.equals(displayCustomerName, ignoreCase = true)) {
+                        ProfileDetailRow("Sender / Account Name", displaySenderName, "checkout_customer_sender_value")
+                    }
+                    if (displayCustomerState.isNotBlank()) {
+                        ProfileDetailRow("State / Region", displayCustomerState, "checkout_customer_state_value")
+                    }
+                    if (displayDeliveryZone.isNotBlank()) {
+                        ProfileDetailRow("Delivery Zone", displayDeliveryZone, "checkout_customer_zone_value")
+                    }
+                    if (displayDeliveryChannel.isNotBlank()) {
+                        ProfileDetailRow("Delivery Method", displayDeliveryChannel, "checkout_delivery_method_value")
+                    }
+                    if (displayDeliveryCondition.isNotBlank()) {
+                        ProfileDetailRow("Delivery Option & Fee", displayDeliveryCondition, "checkout_delivery_condition_value")
+                    }
+                    if (displayPaymentGroup.isNotBlank()) {
+                        ProfileDetailRow("Payment Choice", displayPaymentGroup, "checkout_payment_group_value")
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = displayCustomerAddress,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.widthIn(max = 220.dp)
+                            text = "Full Delivery Address / Station",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Text(
+                            text = displayCleanAddress,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("checkout_customer_address_value")
+                        )
+                    }
+                    if (displayRiderContact.isNotBlank()) {
+                        ProfileDetailRow("Dispatch Rider Contact", displayRiderContact, "checkout_rider_contact_value")
+                    }
+                    if (displayOrderNote.isNotBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Order Note / Status Details",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = displayOrderNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("checkout_order_note_value")
+                            )
+                        }
                     }
                 }
             }
@@ -3183,29 +3315,52 @@ private fun PaymentConfirmedStatusStep(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("checkout_order_final_total_row"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(
-                                text = if (isConfirmed) "SUM TOTAL PAID" else "ORDER TOTAL",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Black,
-                                color = if (isConfirmed) MaterialTheme.colorScheme.primary else themeColor
-                            )
-                            Text(
-                                text = if (isOrderSubstituted) "Updated Settlement Amount (After Substitution)" else "Official Settlement Amount",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 11.sp
-                            )
+                        val settlementTitle = if (isConfirmed) "SUM TOTAL PAID" else "ORDER TOTAL"
+                        val settlementSubtitle = if (isOrderSubstituted) {
+                            "Updated Settlement Amount (After Substitution)"
+                        } else {
+                            "Official Settlement Amount"
                         }
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(
+                                    SpanStyle(
+                                        fontWeight = FontWeight.Black,
+                                        color = if (isConfirmed) MaterialTheme.colorScheme.primary else themeColor,
+                                        fontSize = 12.sp
+                                    )
+                                ) {
+                                    append(settlementTitle)
+                                }
+                                withStyle(
+                                    SpanStyle(
+                                        fontWeight = FontWeight.Normal,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.sp
+                                    )
+                                ) {
+                                    append(" - $settlementSubtitle")
+                                }
+                            },
+                            lineHeight = 15.sp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp)
+                                .testTag("checkout_order_final_total_label")
+                        )
                         Text(
                             text = nairaFormat.format(order?.totalAmount ?: 0.0),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Black,
                             color = if (isConfirmed) SuccessGreen else themeColor,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.testTag("checkout_order_final_total_text")
                         )
                     }

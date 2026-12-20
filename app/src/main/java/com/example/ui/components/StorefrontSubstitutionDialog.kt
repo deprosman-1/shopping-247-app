@@ -14,14 +14,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -58,6 +62,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -166,7 +171,10 @@ fun StorefrontSubstitutionDialog(
             color = MaterialTheme.colorScheme.background,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 18.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(top = 8.dp)
                 .testTag("storefront_substitution_dialog_${order.orderId}")
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -180,7 +188,7 @@ fun StorefrontSubstitutionDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -198,23 +206,15 @@ fun StorefrontSubstitutionDialog(
                                     modifier = Modifier.size(22.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Storefront • Substitute Order",
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 15.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Order ${order.orderId} • Browse & pick replacement item(s) without leaving this page",
-                                        fontSize = 10.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = "Storefront • Substitute Order",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 15.sp,
+                                    lineHeight = 18.sp,
+                                    modifier = Modifier.testTag("storefront_sub_header_title")
+                                )
                             }
+                            Spacer(Modifier.width(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = AccentGold.copy(alpha = 0.2f)
@@ -225,6 +225,8 @@ fun StorefrontSubstitutionDialog(
                                     fontWeight = FontWeight.Black,
                                     fontFamily = FontFamily.Monospace,
                                     color = Color(0xFFB45309),
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                 )
                             }
@@ -235,6 +237,16 @@ fun StorefrontSubstitutionDialog(
                                 Icon(Icons.Default.Close, contentDescription = "Close Storefront Substitution")
                             }
                         }
+
+                        Text(
+                            text = "Order ${order.orderId} • Browse & pick replacement item(s) without leaving this page",
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("storefront_sub_header_subtitle")
+                        )
 
                         // Search bar
                         OutlinedTextField(
@@ -428,6 +440,13 @@ fun StorefrontSubstitutionDialog(
                             }
                         }
 
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 180.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -590,6 +609,10 @@ fun StorefrontSubstitutionDialog(
                                 }
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        }
+                        }
+
+                        if (selectedItems.isNotEmpty()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -644,9 +667,10 @@ fun StorefrontSubstitutionDialog(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 50.dp)
+                                .heightIn(min = 52.dp)
                                 .testTag("storefront_sub_confirm_button")
                         ) {
                             Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -655,12 +679,12 @@ fun StorefrontSubstitutionDialog(
                                 text = if (selectedItems.isEmpty()) {
                                     "Select Replacement Product(s)"
                                 } else {
-                                    "Confirm Substitution • Pay ${nairaFmt.format(newPayableAmount)}"
+                                    "Confirm Order Substitution • Pay ${nairaFmt.format(newPayableAmount)}"
                                 },
                                 fontWeight = FontWeight.Black,
                                 fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                lineHeight = 16.sp,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }

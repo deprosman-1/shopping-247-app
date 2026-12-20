@@ -412,27 +412,54 @@ class SubstitutionFullDetailsAndSavingsTest {
     }
 
     @Test
-    fun paymentInconclusiveOutcome_displaysOrderSubmissionReceivedAwaitingArrivalPaymentWithTotal() = runBlocking {
-        val ord = Order(
-            orderId = "ORD-AWAIT-52K",
+    fun paymentInconclusiveOutcome_displaysDeliverySpecificAndSubstitutedCaptions() = runBlocking {
+        val doorstepInitial = Order(
+            orderId = "ORD-AWAIT-DOOR",
             customerId = "cust-await",
             customerName = "Amaka",
             customerEmail = "amaka@example.com",
             customerPhone = "08023334444",
-            deliveryAddress = "Lekki",
+            deliveryAddress = "Lekki Phase 1",
+            chosenDeliveryChannel = "DOORSTEP",
             itemsSummary = "1x Silk Abaya",
             totalAmount = 52_000.0,
             paymentMethod = PaymentMethod.PAYSTACK,
             paymentAccount = "Paystack 1-Time",
-            paymentReference = "REF-AWAIT-52K",
+            paymentReference = "REF-AWAIT-DOOR",
             senderName = "Amaka",
             creditVerificationStatus = com.example.data.model.CreditVerificationStatus.NETWORK_DELAYED_PENDING
         )
-        val outcome = viewModel.resolveOrderPaymentOutcome(ord)
-        assertEquals(
-            "ORDER SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT OR PICKUP STATION PAYMENT OF ₦52,000 respectively.",
-            outcome.headline
+        val pickupInitial = doorstepInitial.copy(
+            orderId = "ORD-AWAIT-PICK",
+            deliveryAddress = "Ikeja Pickup Station",
+            chosenDeliveryChannel = "PICKUP_STATION"
         )
-        assertEquals("Awaiting Doorstep or Pickup Payment", outcome.outcome.title)
+        val doorstepSubstituted = doorstepInitial.copy(
+            orderId = "ORD-SUB-DOOR",
+            totalAmount = 48_000.0,
+            isSubstituted = true
+        )
+        val pickupSubstituted = pickupInitial.copy(
+            orderId = "ORD-SUB-PICK",
+            totalAmount = 48_000.0,
+            isSubstituted = true
+        )
+
+        assertEquals(
+            "ORDER SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT OF ₦52,000.",
+            viewModel.resolveOrderPaymentOutcome(doorstepInitial).headline
+        )
+        assertEquals(
+            "ORDER SUBMISSION RECEIVED, AWAITING PICKUP STATION PAYMENT OF ₦52,000.",
+            viewModel.resolveOrderPaymentOutcome(pickupInitial).headline
+        )
+        assertEquals(
+            "UPDATED ORDER SUBSTITUTED SUBMISSION RECEIVED, AWAITING DOORSTEP PAYMENT OF ₦48,000.",
+            viewModel.resolveOrderPaymentOutcome(doorstepSubstituted).headline
+        )
+        assertEquals(
+            "UPDATED ORDER SUBSTITUTED SUBMISSION RECEIVED, AWAITING PICKUP PAYMENT OF ₦48,000.",
+            viewModel.resolveOrderPaymentOutcome(pickupSubstituted).headline
+        )
     }
 }

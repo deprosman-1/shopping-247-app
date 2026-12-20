@@ -1405,7 +1405,7 @@ class FeatureUpgradeVerificationTest {
 
         composeRule.onNodeWithText("ORDER DECLINED").assertDoesNotExist()
         composeRule.onNodeWithTag("confirmation_categorical_title")
-            .assertTextContains("ORDER SUBMISSION RECEIVED AND CONFIRMED", substring = true)
+            .assertTextContains("ORDER SUBMISSION RECEIVED, AWAITING PICKUP STATION PAYMENT", substring = true)
         composeRule.onNodeWithTag("confirmation_categorical_subtitle")
             .assertTextContains("Awaiting digital payment at Pickup Station", substring = true)
         assertTrue(viewModel.allOrders.value.any {
