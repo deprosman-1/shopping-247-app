@@ -535,6 +535,7 @@ private fun StaffPosOrderCard(
     onFeedback: (Boolean, String) -> Unit
 ) {
     var otpInput by remember(order.orderId) { mutableStateOf("") }
+    var otpErrorMessage by remember(order.orderId) { mutableStateOf("") }
     var posRefInput by remember(order.orderId) { mutableStateOf(order.paymentReference) }
 
     Card(
@@ -677,35 +678,61 @@ private fun StaffPosOrderCard(
                     }
                 }
             } else if (order.escrowStatus != EscrowStatus.RELEASED && order.cashlessState != CashlessEscrowState.RELEASED) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = otpInput,
-                        onValueChange = { input -> otpInput = input.filter { it.isDigit() }.take(4) },
-                        label = { Text("Customer 4-Digit OTP") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        leadingIcon = { Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = {
-                            viewModel.submitRiderDeliveryOtp(
-                                orderId = order.orderId,
-                                otpInput = otpInput
-                            ) { ok, msg ->
-                                onFeedback(ok, msg)
-                            }
-                        },
-                        enabled = otpInput.length == 4,
-                        modifier = Modifier.height(50.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Handover OTP", fontSize = 11.5.sp)
+                        OutlinedTextField(
+                            value = otpInput,
+                            onValueChange = { input ->
+                                otpInput = input.filter { it.isDigit() }.take(4)
+                                if (otpErrorMessage.isNotBlank()) otpErrorMessage = ""
+                            },
+                            isError = otpErrorMessage.isNotBlank(),
+                            label = { Text("Customer 4-Digit OTP") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            leadingIcon = { Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                otpErrorMessage = ""
+                                viewModel.submitRiderDeliveryOtp(
+                                    orderId = order.orderId,
+                                    otpInput = otpInput
+                                ) { ok, msg ->
+                                    if (ok) {
+                                        otpInput = ""
+                                        otpErrorMessage = ""
+                                    } else {
+                                        otpErrorMessage = if (msg.contains("WRONG NUMBER", ignoreCase = true)) {
+                                            msg
+                                        } else {
+                                            "WRONG NUMBER — enter the verified number."
+                                        }
+                                    }
+                                    onFeedback(ok, msg)
+                                }
+                            },
+                            enabled = otpInput.length == 4,
+                            modifier = Modifier.height(50.dp)
+                        ) {
+                            Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Handover OTP", fontSize = 11.5.sp)
+                        }
+                    }
+                    if (otpErrorMessage.isNotBlank()) {
+                        Text(
+                            text = otpErrorMessage,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.testTag("staff_pos_otp_error_${order.orderId}")
+                        )
                     }
                 }
             } else {

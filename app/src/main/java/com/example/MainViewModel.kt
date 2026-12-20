@@ -18319,23 +18319,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val cleanOtp = otpInput.filter { it.isDigit() }.take(4)
             if (cleanOtp.length != 4) {
-                onResult(false, "Enter the 4-digit Customer Delivery OTP.")
+                onResult(false, "WRONG NUMBER — enter the verified 4-digit number.")
                 return@launch
             }
             val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
             val expectedHash = prevMeta.deliveryOtpHash.ifBlank { ord.deliveryOtpHash }
+            val expectedPlain = prevMeta.customerDeliveryOtpPlain.ifBlank { ord.customerDeliveryOtpPlain }
+                .filter { it.isDigit() }
+                .take(4)
+            val hasIssuedPinLocally = expectedHash.isNotBlank() || expectedPlain.length == 4
             val submittedHash = sha256Hex("$orderId::$cleanOtp")
 
-            val matchesLocally = expectedHash.isNotBlank() && expectedHash.equals(submittedHash, ignoreCase = true)
-            if (!matchesLocally && (repository.supabaseSync.isPlaceholderConfig() || !isOnline.value)) {
+            val matchesLocally = when {
+                expectedHash.isNotBlank() && expectedPlain.length == 4 ->
+                    expectedHash.equals(submittedHash, ignoreCase = true) && expectedPlain == cleanOtp
+                expectedHash.isNotBlank() ->
+                    expectedHash.equals(submittedHash, ignoreCase = true)
+                expectedPlain.length == 4 ->
+                    expectedPlain == cleanOtp
+                else -> false
+            }
+
+            if (hasIssuedPinLocally && !matchesLocally) {
                 recordEscrowAuditLog(
                     orderId = orderId,
                     actorRole = "RIDER",
                     actorId = riderId,
                     action = "DELIVERY_OTP_REJECTED",
-                    summary = "Invalid 4-digit Delivery OTP submitted ($gpsCoords)."
+                    summary = "WRONG NUMBER entered for 4-digit Paystack PIN verification ($gpsCoords)."
                 )
-                onResult(false, "Invalid 4-digit Delivery OTP. Verify with the customer.")
+                onResult(false, "WRONG NUMBER — enter the verified number.")
+                return@launch
+            }
+
+            if (!hasIssuedPinLocally && (repository.supabaseSync.isPlaceholderConfig() || !isOnline.value)) {
+                recordEscrowAuditLog(
+                    orderId = orderId,
+                    actorRole = "RIDER",
+                    actorId = riderId,
+                    action = "DELIVERY_OTP_REJECTED",
+                    summary = "No verified Paystack 4-digit PIN issued yet for $orderId ($gpsCoords)."
+                )
+                onResult(false, "WRONG NUMBER — enter the verified number.")
                 return@launch
             }
 
@@ -18351,7 +18376,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     riderId = riderId
                 )
                 if (!matchesLocally && !remoteRes.success) {
-                    onResult(false, remoteRes.message)
+                    recordEscrowAuditLog(
+                        orderId = orderId,
+                        actorRole = "RIDER",
+                        actorId = riderId,
+                        action = "DELIVERY_OTP_REJECTED",
+                        summary = "Paystack rejected unverified 4-digit PIN ($gpsCoords)."
+                    )
+                    onResult(false, "WRONG NUMBER — enter the verified number.")
                     return@launch
                 }
             }

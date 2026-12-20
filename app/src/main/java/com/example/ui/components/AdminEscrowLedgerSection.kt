@@ -1168,13 +1168,29 @@ fun AdminEscrowLedgerSection(
     }
 
     otpTargetOrderId?.let { oid ->
+        var otpErrorMsg by remember(oid) { mutableStateOf("") }
         RiderOtpHandoverModal(
             orderId = oid,
-            onDismiss = { otpTargetOrderId = null },
+            errorMessage = otpErrorMsg,
+            onInputChanged = { if (otpErrorMsg.isNotBlank()) otpErrorMsg = "" },
+            onDismiss = {
+                otpErrorMsg = ""
+                otpTargetOrderId = null
+            },
             onVerifyOtp = { otp, gps ->
+                otpErrorMsg = ""
                 viewModel.submitRiderDeliveryOtp(oid, otp, gps, riderId = "admin_rider_portal") { ok, msg ->
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                    if (ok) otpTargetOrderId = null
+                    if (ok) {
+                        otpErrorMsg = ""
+                        otpTargetOrderId = null
+                    } else {
+                        otpErrorMsg = if (msg.contains("WRONG NUMBER", ignoreCase = true)) {
+                            msg
+                        } else {
+                            "WRONG NUMBER — enter the verified number."
+                        }
+                    }
                 }
             }
         )

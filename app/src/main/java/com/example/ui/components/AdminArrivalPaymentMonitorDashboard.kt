@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -1360,12 +1361,16 @@ fun AdminConfirmationPinVerificationBox(
     }
 
     var pinInput by rememberSaveable(order.orderId) { mutableStateOf("") }
+    var pinErrorMessage by rememberSaveable(order.orderId) { mutableStateOf("") }
     var isSubmitting by remember { mutableStateOf(false) }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = AccentGold.copy(alpha = 0.12f),
-        border = BorderStroke(1.3.dp, AccentGold),
+        border = BorderStroke(
+            width = 1.3.dp,
+            color = if (pinErrorMessage.isNotBlank()) Color(0xFFDC2626) else AccentGold
+        ),
         modifier = modifier
             .fillMaxWidth()
             .testTag("${tagPrefix}_verification_box_${order.orderId}")
@@ -1392,7 +1397,7 @@ fun AdminConfirmationPinVerificationBox(
                 )
             }
             Text(
-                text = "Paystack confirmed payment and sent a 4-digit PIN to the customer's Order Tracking Page. Enter the PIN here and tap Send so Paystack resumes the 1-hour escrow fund lock & countdown.",
+                text = "Paystack confirmed payment and sent a verified 4-digit PIN to the customer's Order Tracking Page. Only that verified PIN will be accepted to resume the 1-hour escrow fund lock & countdown.",
                 fontSize = 10.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1403,7 +1408,11 @@ fun AdminConfirmationPinVerificationBox(
             ) {
                 OutlinedTextField(
                     value = pinInput,
-                    onValueChange = { pinInput = it.filter { c -> c.isDigit() }.take(4) },
+                    onValueChange = {
+                        pinInput = it.filter { c -> c.isDigit() }.take(4)
+                        if (pinErrorMessage.isNotBlank()) pinErrorMessage = ""
+                    },
+                    isError = pinErrorMessage.isNotBlank(),
                     label = { Text("4-Digit PIN") },
                     placeholder = { Text("0000") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1416,13 +1425,23 @@ fun AdminConfirmationPinVerificationBox(
                     enabled = pinInput.length == 4 && !isSubmitting,
                     onClick = {
                         isSubmitting = true
+                        pinErrorMessage = ""
                         viewModel.submitRiderDeliveryOtp(
                             orderId = order.orderId,
                             otpInput = pinInput,
                             riderId = actorRole
                         ) { ok, msg ->
                             isSubmitting = false
-                            if (ok) pinInput = ""
+                            if (ok) {
+                                pinInput = ""
+                                pinErrorMessage = ""
+                            } else {
+                                pinErrorMessage = if (msg.contains("WRONG NUMBER", ignoreCase = true)) {
+                                    msg
+                                } else {
+                                    "WRONG NUMBER — enter the verified number."
+                                }
+                            }
                             onFeedback(ok, msg)
                         }
                     },
@@ -1443,6 +1462,36 @@ fun AdminConfirmationPinVerificationBox(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Black
                     )
+                }
+            }
+            if (pinErrorMessage.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFDC2626).copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, Color(0xFFDC2626)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("${tagPrefix}_error_${order.orderId}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = "Wrong PIN Number",
+                            tint = Color(0xFFDC2626),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = pinErrorMessage,
+                            color = Color(0xFFDC2626),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
                 }
             }
         }

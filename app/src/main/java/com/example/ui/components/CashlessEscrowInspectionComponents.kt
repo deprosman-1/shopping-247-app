@@ -1271,7 +1271,9 @@ fun CustomerDeliveryOtpBanner(
 fun RiderOtpHandoverModal(
     orderId: String,
     onDismiss: () -> Unit,
-    onVerifyOtp: (otp: String, gpsCoords: String) -> Unit
+    onVerifyOtp: (otp: String, gpsCoords: String) -> Unit,
+    errorMessage: String = "",
+    onInputChanged: () -> Unit = {}
 ) {
     var otpInput by remember { mutableStateOf("") }
     var gpsInput by remember { mutableStateOf("6.5244, 3.3792") }
@@ -1285,13 +1287,17 @@ fun RiderOtpHandoverModal(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Ask the customer for their 4-digit Delivery OTP. Verifying locks timestamp & GPS and starts the 1-Hour Product Inspection Escrow clock.",
+                    text = "Ask the customer for their Paystack-verified 4-digit PIN. Only the verified PIN is accepted to start the 1-Hour Product Inspection Escrow clock.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = otpInput,
-                    onValueChange = { otpInput = it.filter { c -> c.isDigit() }.take(4) },
+                    onValueChange = {
+                        otpInput = it.filter { c -> c.isDigit() }.take(4)
+                        onInputChanged()
+                    },
+                    isError = errorMessage.isNotBlank(),
                     label = { Text("4-Digit Customer OTP") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
@@ -1299,6 +1305,15 @@ fun RiderOtpHandoverModal(
                         .fillMaxWidth()
                         .testTag("rider_otp_input")
                 )
+                if (errorMessage.isNotBlank()) {
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.testTag("rider_otp_error")
+                    )
+                }
                 OutlinedTextField(
                     value = gpsInput,
                     onValueChange = { gpsInput = it },

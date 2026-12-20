@@ -188,7 +188,7 @@ class ArrivalActivationAndPinFlowTest {
         composeRule.onNodeWithTag("admin_pin_send_btn_$oid")
             .assertIsNotEnabled()
 
-        // Wrong PIN rejected -> stays awaiting PIN
+        // Wrong PIN rejected -> stays awaiting PIN & shows "WRONG NUMBER" inline error
         val wrongPin = if (issuedPin == "0000") "1111" else "0000"
         composeRule.onNodeWithTag("admin_pin_input_$oid")
             .performTextInput(wrongPin)
@@ -197,15 +197,22 @@ class ArrivalActivationAndPinFlowTest {
             .performClick()
         pumpLooper(8)
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("admin_pin_error_$oid")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("WRONG NUMBER", substring = true)
+            .assertTextContains("enter the verified number", substring = true)
         assertEquals(
             CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY,
             viewModel.allOrders.value.first { it.orderId == oid }.cashlessState
         )
 
-        // Correct 4-digit PIN sent to Paystack -> resumes 1-hour escrow lock & countdown
+        // Correct 4-digit PIN sent to Paystack -> clears error & resumes 1-hour escrow lock & countdown
         val beforeVerifyMs = System.currentTimeMillis()
         composeRule.onNodeWithTag("admin_pin_input_$oid")
             .performTextReplacement(issuedPin)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("admin_pin_error_$oid").assertDoesNotExist()
         composeRule.onNodeWithTag("admin_pin_send_btn_$oid")
             .performClick()
         pumpLooper(12)

@@ -6688,12 +6688,19 @@ private fun AdminOrderWorkflowActionsRow(
 ) {
     val adminStoreProfile by viewModel.storeProfile.collectAsState()
     var showRiderOtpDialog by remember { mutableStateOf(false) }
+    var riderOtpErrorMsg by remember(order.orderId) { mutableStateOf("") }
 
     if (showRiderOtpDialog) {
         RiderOtpHandoverModal(
             orderId = order.orderId,
-            onDismiss = { showRiderOtpDialog = false },
+            errorMessage = riderOtpErrorMsg,
+            onInputChanged = { if (riderOtpErrorMsg.isNotBlank()) riderOtpErrorMsg = "" },
+            onDismiss = {
+                riderOtpErrorMsg = ""
+                showRiderOtpDialog = false
+            },
             onVerifyOtp = { otp, gps ->
+                riderOtpErrorMsg = ""
                 viewModel.submitRiderDeliveryOtp(
                     orderId = order.orderId,
                     otpInput = otp,
@@ -6701,7 +6708,16 @@ private fun AdminOrderWorkflowActionsRow(
                     riderId = "admin_dispatch_rider"
                 ) { ok, msg ->
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                    if (ok) showRiderOtpDialog = false
+                    if (ok) {
+                        riderOtpErrorMsg = ""
+                        showRiderOtpDialog = false
+                    } else {
+                        riderOtpErrorMsg = if (msg.contains("WRONG NUMBER", ignoreCase = true)) {
+                            msg
+                        } else {
+                            "WRONG NUMBER — enter the verified number."
+                        }
+                    }
                 }
             }
         )
