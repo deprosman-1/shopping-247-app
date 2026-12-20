@@ -6861,7 +6861,11 @@ private fun AdminOrderWorkflowActionsRow(
                             } else {
                                 CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
                             }
-                            viewModel.generateDoorstepPaystackPayment(order.orderId, doorstepMode = mode) { _, _, msg ->
+                            viewModel.generateDoorstepPaystackPayment(
+                                orderId = order.orderId,
+                                doorstepMode = mode,
+                                bypassActivationLock = true
+                            ) { _, _, msg ->
                                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                             }
                         },

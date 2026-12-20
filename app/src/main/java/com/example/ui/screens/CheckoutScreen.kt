@@ -93,6 +93,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -417,8 +418,11 @@ fun CheckoutScreen(
         }
     }
 
-    var appliedCheckoutBargainDiscount by remember { mutableStateOf(0.0) }
-    var proposedCheckoutBargainInput by remember { mutableStateOf("") }
+    var appliedCheckoutBargainDiscount by rememberSaveable { mutableStateOf(0.0) }
+    var proposedCheckoutBargainInput by rememberSaveable { mutableStateOf("") }
+    var hasAppliedCheckoutBargainOnce by rememberSaveable { mutableStateOf(false) }
+    var checkoutBargainOutcomeMessage by rememberSaveable { mutableStateOf("") }
+    var checkoutBargainIsKindOffer by rememberSaveable { mutableStateOf(false) }
     var couponCodeInput by rememberSaveable { mutableStateOf("") }
     var appliedCouponCode by rememberSaveable { mutableStateOf("") }
     var couponDiscountAmount by remember { mutableStateOf(0.0) }
@@ -1184,11 +1188,23 @@ fun CheckoutScreen(
                             isPlacingOrder = isPlacingOrder,
                             appliedBargainPrice = customBargainTotalForSubmission,
                             appliedBargainDiscount = effectiveBargainDiscount,
-                            onBargainPriceApplied = { discountAmt, _, _ ->
-                                appliedCheckoutBargainDiscount = discountAmt.coerceAtLeast(0.0)
+                            onBargainPriceApplied = { discountAmt, msg, isKind ->
+                                if (!hasAppliedCheckoutBargainOnce) {
+                                    hasAppliedCheckoutBargainOnce = true
+                                    appliedCheckoutBargainDiscount = discountAmt.coerceAtLeast(0.0)
+                                    checkoutBargainOutcomeMessage = msg
+                                    checkoutBargainIsKindOffer = isKind
+                                }
                             },
                             proposedBargainInput = proposedCheckoutBargainInput,
-                            onProposedBargainInputChange = { proposedCheckoutBargainInput = it },
+                            onProposedBargainInputChange = {
+                                if (!hasAppliedCheckoutBargainOnce) {
+                                    proposedCheckoutBargainInput = it
+                                }
+                            },
+                            isBargainLocked = hasAppliedCheckoutBargainOnce || appliedCheckoutBargainDiscount > 0.0,
+                            appliedBargainMessage = checkoutBargainOutcomeMessage,
+                            appliedBargainIsKindOffer = checkoutBargainIsKindOffer,
                             couponCodeInput = couponCodeInput,
                             onCouponCodeInputChange = { couponCodeInput = it },
                             appliedCouponCode = appliedCouponCode,
@@ -2568,26 +2584,67 @@ private fun PaymentConfirmedStatusStep(
             }
 
             if (!isConfirmed) {
+                val isArrivalPaymentLocked = isDoorstep && !(order?.arrivalPaymentActivated == true)
+                val arrivalLockLabel = if (order?.chosenDeliveryChannel?.contains("PICKUP", ignoreCase = true) == true ||
+                    order?.deliveryAddress?.contains("Pickup Station", ignoreCase = true) == true
+                ) {
+                    "Admin Staff at Pickup Station"
+                } else {
+                    "Dispatch Rider at Doorstep"
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
+                        if (isArrivalPaymentLocked) {
+                            Toast.makeText(
+                                context,
+                                "Locked: Payment methods remain inactive until activated by $arrivalLockLabel with your Order ID.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            return@OutlinedButton
+                        }
                         if (order?.paymentReference?.isNotBlank() == true) {
                             viewModel.dismissPaystackPendingState()
                         }
                         onReturnToCheckout()
                     },
+                    enabled = !isArrivalPaymentLocked,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, themeColor),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isArrivalPaymentLocked) MaterialTheme.colorScheme.outlineVariant else themeColor
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
                         .testTag("checkout_try_another_gateway_button")
                 ) {
+                    if (isArrivalPaymentLocked) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Payment method switch locked until arrival activation",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
                     Text(
-                        text = "Try Another Payment Mode",
+                        text = if (isArrivalPaymentLocked) "Try Another Payment Mode (LOCKED)" else "Try Another Payment Mode",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = themeColor
+                        color = if (isArrivalPaymentLocked) MaterialTheme.colorScheme.onSurfaceVariant else themeColor
+                    )
+                }
+                if (isArrivalPaymentLocked) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Inactive until activated with Order ID ${order?.orderId.orEmpty()} by $arrivalLockLabel.",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("checkout_try_another_gateway_locked_note")
                     )
                 }
             }
@@ -3180,6 +3237,9 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
     onBargainPriceApplied: (Double, String, Boolean) -> Unit,
     proposedBargainInput: String,
     onProposedBargainInputChange: (String) -> Unit,
+    isBargainLocked: Boolean = false,
+    appliedBargainMessage: String = "",
+    appliedBargainIsKindOffer: Boolean = false,
     couponCodeInput: String = "",
     onCouponCodeInputChange: (String) -> Unit = {},
     appliedCouponCode: String = "",
@@ -3853,9 +3913,13 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
             val preBargainMerchandiseForCheck = (subtotal - couponDiscountAmount - loyaltyDiscountAmount).coerceAtLeast(0.0)
             val preBargainPayableForCheck = (preBargainMerchandiseForCheck + deliveryFee + vatAmount).coerceAtLeast(0.0)
             val isEligible = bargainConfig.isActive && (bargainConfig.minCheckoutThreshold <= 0.0 || preBargainPayableForCheck >= bargainConfig.minCheckoutThreshold)
-            var localBargainMsg by remember { mutableStateOf("") }
-            var localIsKindOfferFallback by remember { mutableStateOf(false) }
+            var localBargainLocked by rememberSaveable { mutableStateOf(false) }
+            var localBargainMsg by rememberSaveable { mutableStateOf("") }
+            var localIsKindOfferFallback by rememberSaveable { mutableStateOf(false) }
             val bargainCtx = LocalContext.current
+            val resolvedBargainMsg = localBargainMsg.ifBlank { appliedBargainMessage }
+            val resolvedIsKindOffer = if (localBargainMsg.isNotBlank()) localIsKindOfferFallback else appliedBargainIsKindOffer
+            val isBargainSingleUseLocked = isBargainLocked || localBargainLocked || safeBargainDiscount > 0.0 || resolvedBargainMsg.isNotBlank()
 
             if (bargainConfig.isActive) {
                 val categoryRuleLabel = if (!bargainConfig.designatedCategory.equals("All", ignoreCase = true)) {
@@ -3863,14 +3927,14 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                 } else {
                     ""
                 }
-                val unlockRuleSummary = if (bargainConfig.minCheckoutThreshold > 0.0) {
-                    if (isEligible) {
-                        "Rule to Unlock: Minimum ${nairaFormat.format(bargainConfig.minCheckoutThreshold)} checkout total$categoryRuleLabel met — Bargain Box UNLOCKED. Enter your choice Naira deduction & tap APPLY."
-                    } else {
+                val unlockRuleSummary = when {
+                    isBargainSingleUseLocked -> "Single bargain entry already applied for this checkout. Price Bargain Box is now NOT ACTIVE."
+                    bargainConfig.minCheckoutThreshold > 0.0 && isEligible ->
+                        "Rule to Unlock: Minimum ${nairaFormat.format(bargainConfig.minCheckoutThreshold)} checkout total$categoryRuleLabel met — Bargain Box UNLOCKED. Enter your choice Naira deduction once & tap APPLY."
+                    bargainConfig.minCheckoutThreshold > 0.0 ->
                         "Rule to Unlock: Reach ${nairaFormat.format(bargainConfig.minCheckoutThreshold)} checkout total$categoryRuleLabel (or tap Add Qty below) to unlock Bargain Box."
-                    }
-                } else {
-                    "Rule to Unlock: Open for eligible checkouts$categoryRuleLabel — enter your choice Naira deduction & tap APPLY."
+                    else ->
+                        "Rule to Unlock: Open for eligible checkouts$categoryRuleLabel — enter your choice Naira deduction once & tap APPLY."
                 }
                 Column(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -3878,14 +3942,47 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         .fillMaxWidth()
                         .padding(horizontal = 2.dp)
                 ) {
-                    Text(
-                        text = "PRICE BARGAIN BOX",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 0.7.sp,
-                        color = CyberCyan,
-                        modifier = Modifier.testTag("checkout_bargain_box_header")
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "PRICE BARGAIN BOX",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.7.sp,
+                            color = if (isBargainSingleUseLocked) MaterialTheme.colorScheme.onSurfaceVariant else CyberCyan,
+                            modifier = Modifier.testTag("checkout_bargain_box_header")
+                        )
+                        if (isBargainSingleUseLocked) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.testTag("checkout_bargain_not_active_badge")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = "Bargain Box not active",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "NOT ACTIVE",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Text(
                         text = unlockRuleSummary,
                         fontSize = 10.5.sp,
@@ -3896,13 +3993,20 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isEligible) CyberCyan.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        containerColor = when {
+                            isBargainSingleUseLocked -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            isEligible -> CyberCyan.copy(alpha = 0.08f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        }
                     ),
-                    border = BorderStroke(1.dp, if (isEligible) CyberCyan else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isEligible && !isBargainSingleUseLocked) CyberCyan else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    ),
                     modifier = Modifier.fillMaxWidth().testTag("checkout_bargain_box")
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!isEligible) {
+                        if (!isEligible && !isBargainSingleUseLocked) {
                             val remainingAmount = (bargainConfig.minCheckoutThreshold - preBargainPayableForCheck).coerceAtLeast(0.0)
                             OutlinedButton(
                                 onClick = {
@@ -3932,20 +4036,45 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                             ) {
                                 OutlinedTextField(
                                     value = proposedBargainInput,
-                                    onValueChange = { onProposedBargainInputChange(it.filter { ch -> ch.isDigit() || ch == '.' }) },
-                                    label = { Text("Deduct Amount (Naira)") },
+                                    onValueChange = {
+                                        if (isBargainSingleUseLocked) {
+                                            Toast.makeText(
+                                                bargainCtx,
+                                                "NOT ACTIVE — Only one bargain amount entry is allowed.",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } else {
+                                            onProposedBargainInputChange(it.filter { ch -> ch.isDigit() || ch == '.' })
+                                        }
+                                    },
+                                    enabled = !isBargainSingleUseLocked,
+                                    readOnly = isBargainSingleUseLocked,
+                                    label = {
+                                        Text(
+                                            if (isBargainSingleUseLocked) "Deduct Amount (NOT ACTIVE)" else "Deduct Amount (Naira)"
+                                        )
+                                    },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     modifier = Modifier.weight(1f).testTag("checkout_bargain_input")
                                 )
                                 Button(
                                     onClick = {
+                                        if (isBargainSingleUseLocked) {
+                                            Toast.makeText(
+                                                bargainCtx,
+                                                "NOT ACTIVE — Only one bargain attempt is allowed.",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            return@Button
+                                        }
                                         val proposedDeduction = proposedBargainInput.toDoubleOrNull()
                                         if (proposedDeduction == null || proposedDeduction < 0.0) {
                                             Toast.makeText(bargainCtx, "Enter a valid deductible amount in Naira", Toast.LENGTH_SHORT).show()
                                             return@Button
                                         }
                                         val res = viewModel.evaluateBargainDeduction(preBargainPayable, proposedDeduction)
+                                        localBargainLocked = true
                                         localBargainMsg = res.message
                                         localIsKindOfferFallback = res.isKindOfferFallback
                                         onBargainPriceApplied(res.approvedDeductionAmount, res.message, res.isKindOfferFallback)
@@ -3959,19 +4088,66 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = Color.Black),
+                                    enabled = !isBargainSingleUseLocked,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CyberCyan,
+                                        contentColor = Color.Black,
+                                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.heightIn(min = 50.dp).testTag("apply_checkout_bargain_button")
                                 ) {
-                                    Text("APPLY", fontWeight = FontWeight.Bold)
+                                    if (isBargainSingleUseLocked) {
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = "Apply button not active",
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("NOT ACTIVE", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                    } else {
+                                        Text("APPLY", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
 
-                            if (safeBargainDiscount > 0.0 || localBargainMsg.isNotBlank()) {
+                            if (isBargainSingleUseLocked) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .clickable {
+                                            Toast.makeText(
+                                                bargainCtx,
+                                                "Bargain Box is NOT ACTIVE — single entry already applied.",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                        .testTag("checkout_bargain_not_active_text")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = "Locked",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "NOT ACTIVE — One-time bargain entry used. Re-entry is disabled.",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (safeBargainDiscount > 0.0 || resolvedBargainMsg.isNotBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (localIsKindOfferFallback) AccentGold.copy(alpha = 0.14f) else SuccessGreen.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, if (localIsKindOfferFallback) AccentGold else SuccessGreen),
+                                    color = if (resolvedIsKindOffer) AccentGold.copy(alpha = 0.14f) else SuccessGreen.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, if (resolvedIsKindOffer) AccentGold else SuccessGreen),
                                     modifier = Modifier.fillMaxWidth().testTag("checkout_bargain_result_banner")
                                 ) {
                                     Column(
@@ -3979,14 +4155,14 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = if (localIsKindOfferFallback) "KIND OFFER APPLIED (-${nairaFormat.format(safeBargainDiscount)})" else "INSTANT APPROVAL (-${nairaFormat.format(safeBargainDiscount)})",
+                                            text = if (resolvedIsKindOffer) "KIND OFFER APPLIED (-${nairaFormat.format(safeBargainDiscount)})" else "INSTANT APPROVAL (-${nairaFormat.format(safeBargainDiscount)})",
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.Black,
-                                            color = if (localIsKindOfferFallback) AccentGold else SuccessGreen
+                                            color = if (resolvedIsKindOffer) AccentGold else SuccessGreen
                                         )
-                                        if (localBargainMsg.isNotBlank()) {
+                                        if (resolvedBargainMsg.isNotBlank()) {
                                             Text(
-                                                text = localBargainMsg,
+                                                text = resolvedBargainMsg,
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 color = MaterialTheme.colorScheme.onSurface

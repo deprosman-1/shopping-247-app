@@ -723,7 +723,13 @@ fun DoorstepCashlessPaymentSheet(
             }
 
             if (!isPaid) {
-                if (order.arrivalPaymentActivated) {
+                val isArrivalUnlocked = order.arrivalPaymentActivated
+                val arrivalLockReason = if (isPickupChannel) {
+                    "Locked until activated by Admin Staff at Pickup Station with Order ID ${order.orderId}."
+                } else {
+                    "Locked until activated by Dispatch Rider at Doorstep with Order ID ${order.orderId}."
+                }
+                if (isArrivalUnlocked) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = PaystackTeal.copy(alpha = 0.10f),
@@ -754,30 +760,8 @@ fun DoorstepCashlessPaymentSheet(
                             )
                         }
                     }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT,
-                            onClick = { selectedTab = CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT },
-                            label = { Text("1-Time Bank Transfer", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
-                            modifier = Modifier.testTag("doorstep_mode_transfer_${order.orderId}")
-                        )
-                        FilterChip(
-                            selected = selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK,
-                            onClick = { selectedTab = CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK },
-                            label = { Text("Doorstep QR / SMS Link", fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
-                            modifier = Modifier.testTag("doorstep_mode_qr_${order.orderId}")
-                        )
-                    }
-                }
 
-                // 1) Paystack One-Time Bank Account & Bank Name (auto-shown when activated or selected)
-                if (order.arrivalPaymentActivated || selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT) {
+                    // 1) Paystack One-Time Bank Account & Bank Name (activated)
                     if (order.virtualAccountNumber.isNotBlank()) {
                         CustomerOneTimeVirtualAccountCard(
                             bankName = order.virtualBankName,
@@ -792,76 +776,54 @@ fun DoorstepCashlessPaymentSheet(
                             storeName = storeProfile.storeName
                         )
                     } else {
-                        if (order.arrivalPaymentActivated) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = PaystackTeal.copy(alpha = 0.08f),
-                                border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.4f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("activated_bank_transfer_summary_${order.orderId}")
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = "Paystack One-Time Transfer (${order.virtualBankName.ifBlank { "Paystack-Titan" }})",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = PaystackTeal
-                                    )
-                                    Text(
-                                        text = "Account Ref: ${order.paymentReference} • Account Name: ${order.virtualAccountName.ifBlank { storeProfile.storeName }}",
-                                        fontSize = 10.5.sp,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        Button(
-                                            onClick = { onGenerateDoorstepChannel(CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("generate_doorstep_account_${order.orderId}")
-                                        ) {
-                                            Text("Refresh 1-Time Acct", fontWeight = FontWeight.Black, fontSize = 11.sp)
-                                        }
-                                        OutlinedButton(
-                                            onClick = onCheckPaymentStatus,
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("verify_doorstep_transfer_inapp_${order.orderId}")
-                                        ) {
-                                            Text("Verify In-App", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = PaystackTeal.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("activated_bank_transfer_summary_${order.orderId}")
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Paystack One-Time Transfer (${order.virtualBankName.ifBlank { "Paystack-Titan" }})",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = PaystackTeal
+                                )
+                                Text(
+                                    text = "Account Ref: ${order.paymentReference} • Account Name: ${order.virtualAccountName.ifBlank { storeProfile.storeName }}",
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        onClick = { onGenerateDoorstepChannel(CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("generate_doorstep_account_${order.orderId}")
+                                    ) {
+                                        Text("Refresh 1-Time Acct", fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                    }
+                                    OutlinedButton(
+                                        onClick = onCheckPaymentStatus,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("verify_doorstep_transfer_inapp_${order.orderId}")
+                                    ) {
+                                        Text("Verify In-App", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                     }
                                 }
                             }
-                        } else {
-                            Button(
-                                onClick = { onGenerateDoorstepChannel(CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT) },
-                                colors = ButtonDefaults.buttonColors(containerColor = PaystackTeal, contentColor = PaystackNavy),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("generate_doorstep_account_${order.orderId}")
-                            ) {
-                                Icon(Icons.Default.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (isPickupChannel) "Generate Pickup Station 1-Time Account" else "Generate Doorstep 1-Time Account",
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 12.sp
-                                )
-                            }
                         }
                     }
-                }
 
-                // 2) QR Code & Direct SMS / Web Portal Link (In-App without leaving app)
-                if (order.arrivalPaymentActivated || selectedTab == CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK) {
+                    // 2) QR Code & Direct SMS / Web Portal Link (activated)
                     val qrData = order.doorstepQrPayload.ifBlank { order.doorstepPaymentUrl }
                     if (qrData.isNotBlank()) {
                         Column(
@@ -927,6 +889,167 @@ fun DoorstepCashlessPaymentSheet(
                             Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Generate Arrival QR & SMS Link", fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        }
+                    }
+                } else {
+                    // ALL Payment on Arrival methods strictly inactive & locked until Order ID activation
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = false,
+                            enabled = false,
+                            onClick = {
+                                Toast.makeText(context, arrivalLockReason, Toast.LENGTH_LONG).show()
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "1-Time Paystack Transfer Locked",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            },
+                            label = {
+                                Text("1-Time Paystack Transfer", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            },
+                            modifier = Modifier.testTag("doorstep_mode_transfer_${order.orderId}")
+                        )
+                        FilterChip(
+                            selected = false,
+                            enabled = false,
+                            onClick = {
+                                Toast.makeText(context, arrivalLockReason, Toast.LENGTH_LONG).show()
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "Doorstep QR and SMS Locked",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            },
+                            label = {
+                                Text("Doorstep QR / SMS Link", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            },
+                            modifier = Modifier.testTag("doorstep_mode_qr_${order.orderId}")
+                        )
+                    }
+
+                    // 1) Locked 1-Time Paystack Transfer Card & Button
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("doorstep_transfer_gate_${order.orderId}")
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "1-Time Paystack Transfer Locked",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "1-TIME PAYSTACK TRANSFER — LOCKED UNTIL ARRIVAL",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = arrivalLockReason,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = {
+                                    Toast.makeText(context, arrivalLockReason, Toast.LENGTH_LONG).show()
+                                },
+                                enabled = false,
+                                colors = ButtonDefaults.buttonColors(
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("generate_doorstep_account_${order.orderId}")
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "1-Time Paystack Transfer (LOCKED)",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                        }
+                    }
+
+                    // 2) Locked Generate Arrival QR & SMS Link Card & Button
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("doorstep_qr_gate_${order.orderId}")
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "Doorstep QR and SMS Link Locked",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "DOORSTEP QR & SMS LINK — LOCKED UNTIL ARRIVAL",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = arrivalLockReason,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = {
+                                    Toast.makeText(context, arrivalLockReason, Toast.LENGTH_LONG).show()
+                                },
+                                enabled = false,
+                                colors = ButtonDefaults.buttonColors(
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("generate_doorstep_qr_${order.orderId}")
+                            ) {
+                                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Generate Arrival QR & SMS Link (LOCKED)",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.5.sp
+                                )
+                            }
                         }
                     }
                 }

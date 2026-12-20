@@ -314,8 +314,8 @@ class CashlessEscrowSystemVerificationTest {
         assertEquals(CashlessEscrowState.UNPAID, doorstepOrder!!.cashlessState)
         assertEquals(PaymentMethod.CASH_ON_DELIVERY, doorstepOrder!!.paymentMethod)
 
-        // Generate Doorstep Paystack channel -> confirm via webhook -> verify OTP
-        viewModel.generateDoorstepPaystackPayment(orderId, CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK) { _, _, _ -> }
+        // Generate Doorstep Paystack channel (rider/staff side) -> confirm via webhook -> verify OTP
+        viewModel.generateDoorstepPaystackPayment(orderId, CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK, bypassActivationLock = true) { _, _, _ -> }
         pumpLooper(10)
         var otp = ""
         viewModel.confirmPaystackWebhookSettlement(orderId, doorstepOrder!!.paymentReference, 30_000.0, "NGN") { _, issued, _ ->

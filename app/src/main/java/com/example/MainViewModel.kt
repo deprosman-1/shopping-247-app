@@ -12001,7 +12001,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         val regenMode = prevEscrowMeta.cashlessPaymentMode.takeIf { it.isDoorstep }
                             ?: CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT
-                        generateDoorstepPaystackPayment(orderId, regenMode) { _, _, _ -> }
+                        generateDoorstepPaystackPayment(orderId, regenMode, bypassActivationLock = true) { _, _, _ -> }
                     }
                 }
                 onComplete(
@@ -17220,6 +17220,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun generateDoorstepPaystackPayment(
         orderId: String,
         doorstepMode: CashlessPaymentMode,
+        bypassActivationLock: Boolean = false,
         onResult: (Boolean, com.example.data.remote.PaystackOneTimeAccountResult?, String) -> Unit
     ) {
         if (!doorstepMode.isAllowedForGroup(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL)) {
@@ -17229,6 +17230,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val ord = allOrders.value.find { it.orderId == orderId }
         if (ord == null) {
             onResult(false, null, "Order $orderId not found.")
+            return
+        }
+        val meta = _orderEscrowMetaMap.value[orderId]
+        val isPoaOrder = ord.paymentMethod == PaymentMethod.CASH_ON_DELIVERY ||
+            ord.chosenPaymentGroup.equals(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name, ignoreCase = true) ||
+            ord.cashlessPaymentMode.isDoorstep
+        val isArrivalActivated = ord.arrivalPaymentActivated || (meta?.arrivalPaymentActivated == true)
+        if (isPoaOrder && !isArrivalActivated && !bypassActivationLock) {
+            onResult(
+                false,
+                null,
+                "Payment on Arrival is NOT ACTIVE yet. Admin Staff at Pickup Station or Dispatch Rider at Doorstep must activate Order ID $orderId first."
+            )
             return
         }
         viewModelScope.launch {

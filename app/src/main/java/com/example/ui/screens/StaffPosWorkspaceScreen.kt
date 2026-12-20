@@ -642,7 +642,8 @@ private fun StaffPosOrderCard(
                         onClick = {
                             viewModel.generateDoorstepPaystackPayment(
                                 orderId = order.orderId,
-                                doorstepMode = CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK
+                                doorstepMode = CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK,
+                                bypassActivationLock = true
                             ) { _, res, msg ->
                                 if (res?.reference?.isNotBlank() == true) {
                                     posRefInput = res.reference
