@@ -82,6 +82,11 @@ import com.example.data.model.SubstitutedOrderItem
 import com.example.data.model.SupabaseConfig
 import com.example.data.model.SupportTicket
 import com.example.data.model.SupportTicketStatus
+import com.example.data.model.CustomerDeliveryPaymentFlow
+import com.example.data.model.OrderPartnerBadgeInfo
+import com.example.data.model.OrderTrafficEvent
+import com.example.data.model.OrderTrafficStage
+import com.example.data.model.formatDayDateTimeSeconds
 import com.example.data.model.formatTimestampSeconds
 import com.example.data.remote.CustomerOnlinePresence
 import com.example.data.remote.LiveCallMessage
@@ -896,7 +901,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val savingsBreakdown: OrderSavingsBreakdown = OrderSavingsBreakdown(),
         val orderLineSnapshots: List<SubstitutedItemSnapshot> = emptyList(),
         val isSubstituted: Boolean = false,
-        val substitutedAtMs: Long = 0L
+        val substitutedAtMs: Long = 0L,
+        val trafficEvents: List<OrderTrafficEvent> = emptyList()
     )
 
     private fun loadOrderEscrowMetaMap(): Map<String, OrderEscrowMeta> {
@@ -948,7 +954,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     savingsBreakdown = OrderSavingsBreakdown.fromJsonString(o.optString("savingsBreakdownJson", "")),
                     orderLineSnapshots = SubstitutedItemSnapshot.listFromJsonString(o.optString("orderLineSnapshotsJson", "")),
                     isSubstituted = o.optBoolean("isSubstituted", false),
-                    substitutedAtMs = o.optLong("substitutedAtMs", 0L)
+                    substitutedAtMs = o.optLong("substitutedAtMs", 0L),
+                    trafficEvents = OrderTrafficEvent.listFromJsonString(o.optString("trafficEventsJson", ""))
                 )
             }
             out
@@ -1003,6 +1010,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 put("isSubstituted", m.isSubstituted)
                 put("substitutedAtMs", m.substitutedAtMs)
+                if (m.trafficEvents.isNotEmpty()) {
+                    put("trafficEventsJson", OrderTrafficEvent.listToJsonString(m.trafficEvents))
+                }
             })
         }
         adminPrefs.edit().putString("order_escrow_meta_json", root.toString()).apply()
@@ -1010,11 +1020,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _orderEscrowMetaMap = MutableStateFlow(loadOrderEscrowMetaMap())
 
+    val orderTrafficEventsMap: StateFlow<Map<String, List<OrderTrafficEvent>>> = _orderEscrowMetaMap
+        .map { metaMap -> metaMap.mapValues { (_, meta) -> meta.trafficEvents } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
     private fun setOrderEscrowMeta(orderId: String, meta: OrderEscrowMeta) {
         val next = _orderEscrowMetaMap.value.toMutableMap()
         next[orderId] = meta
         _orderEscrowMetaMap.value = next
         persistOrderEscrowMetaMap(next)
+    }
+
+    private fun appendOrderTrafficEvent(
+        orderId: String,
+        stage: OrderTrafficStage,
+        actorRole: String = "ADMIN",
+        note: String = "",
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+        val ord = allOrders.value.find { it.orderId == orderId }
+        val baseEvents = prevMeta.trafficEvents.toMutableList()
+        if (ord != null && baseEvents.none { it.stage == OrderTrafficStage.ORDER_RECEIVED }) {
+            baseEvents.add(
+                OrderTrafficEvent(
+                    stage = OrderTrafficStage.ORDER_RECEIVED,
+                    timestampMillis = ord.createdAt.takeIf { it > 0L } ?: nowMs,
+                    actorRole = "CUSTOMER",
+                    note = "Order received & queued"
+                )
+            )
+        }
+        baseEvents.removeAll { it.stage == stage }
+        baseEvents.add(
+            OrderTrafficEvent(
+                stage = stage,
+                timestampMillis = nowMs,
+                actorRole = actorRole,
+                note = note.ifBlank { stage.title }
+            )
+        )
+        val sortedEvents = baseEvents.sortedBy { it.timestampMillis }
+        setOrderEscrowMeta(
+            orderId,
+            (_orderEscrowMetaMap.value[orderId] ?: prevMeta).copy(trafficEvents = sortedEvents)
+        )
     }
 
     private val _checkoutPaymentOutcomes = MutableStateFlow<Map<String, CheckoutPaymentOutcomeState>>(emptyMap())
@@ -16153,6 +16203,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     partnerSplits = resolvedSplits
                 )
             )
+            appendOrderTrafficEvent(
+                orderId = orderId,
+                stage = OrderTrafficStage.ESCROW_RELEASED_ADMIN,
+                actorRole = "ADMIN",
+                note = cleanReason,
+                nowMs = now
+            )
             recordSplitPayoutRecordsForOrder(
                 orderId = orderId,
                 grossAmount = grossAmt,
@@ -17964,6 +18021,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     arrivalActivatedAtMs = nowMs
                 )
             )
+            appendOrderTrafficEvent(
+                orderId = targetOrder.orderId,
+                stage = OrderTrafficStage.PAYMENT_ACTIVATION,
+                actorRole = actorRole,
+                note = "${effectiveChannel.label} Batch #$nextBatchNumber activated ($resolvedBankName $resolvedAcctNum)",
+                nowMs = nowMs
+            )
 
             val map = _podGeneratedAccounts.value.toMutableMap().apply { put(targetOrder.orderId, combinedResult) }
             _podGeneratedAccounts.value = map
@@ -18160,6 +18224,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     customerDeliveryOtpPlain = otpPlain,
                     partnerSplits = resolvedSplits
                 )
+            )
+            appendOrderTrafficEvent(
+                orderId = orderId,
+                stage = OrderTrafficStage.PAYSTACK_RELEASE_PIN,
+                actorRole = "PAYSTACK",
+                note = "Paystack confirmed payment ($channelLabel) & released 4-digit PIN",
+                nowMs = nowMs
             )
             setOrderPaymentOutcome(
                 orderId,
@@ -18405,6 +18476,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     escrowReleaseAt = expiresAtMs
                 )
             )
+            val customerPinStage = if (resolveOrderArrivalChannel(ord) == ArrivalPaymentChannel.PICKUP_STATION) {
+                OrderTrafficStage.CUSTOMER_RELEASE_PIN_STAFF
+            } else {
+                OrderTrafficStage.CUSTOMER_RELEASE_PIN_RIDER
+            }
+            appendOrderTrafficEvent(orderId, customerPinStage, "CUSTOMER", "Customer released 4-digit PIN ($cleanOtp)", nowMs)
+            appendOrderTrafficEvent(orderId, OrderTrafficStage.PIN_SENT_TO_PAYSTACK, riderId, "4-Digit PIN verified & sent to Paystack", nowMs)
+            appendOrderTrafficEvent(orderId, OrderTrafficStage.DELIVERED_PIN_CONFIRMED, riderId, note, nowMs)
+            appendOrderTrafficEvent(orderId, OrderTrafficStage.ESCROW_LOCKED, "PAYSTACK", "1-Hour Inspection Escrow Lock active", nowMs)
             repository.updateOrderStatus(orderId, OrderStatus.DELIVERED, note)
 
             val existingEntry = _escrowLedger.value.find { it.orderId == orderId }
@@ -18535,6 +18615,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     partnerSplits = resolvedSplits
                 )
             )
+            appendOrderTrafficEvent(
+                orderId = orderId,
+                stage = OrderTrafficStage.ESCROW_RELEASED_CUSTOMER,
+                actorRole = "CUSTOMER",
+                note = "Customer verified delivery & released escrow",
+                nowMs = now
+            )
             setOrderPaymentOutcome(
                 orderId,
                 CheckoutPaymentOutcomeState(
@@ -18645,6 +18732,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     disputePhotoUri = photoUri
                 )
             )
+            appendOrderTrafficEvent(orderId, OrderTrafficStage.DISPUTE_REPORTED_REFUND, "CUSTOMER", cleanCategory, nowMs)
+            appendOrderTrafficEvent(orderId, OrderTrafficStage.ESCROW_FROZEN, "PAYSTACK", "Escrow frozen ($cleanCategory)", nowMs)
             val nextLedger = _escrowLedger.value.map { entry ->
                 if (entry.orderId == orderId) {
                     entry.copy(
@@ -18717,6 +18806,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     disputeFlag = true
                 )
             )
+            appendOrderTrafficEvent(orderId, OrderTrafficStage.DISPUTE_SETTLED, "ADMIN", reason, now)
             // Update matching ReturnRefundRequest for Customer-First Settlement & Commission Forfeiture
             val matchedRequests = _returnRequests.value.map { req ->
                 if (req.orderId == orderId && req.status != ReturnRefundStatus.REFUNDED) {
@@ -19777,6 +19867,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     disputePhotoUri = persistedProof
                 )
             )
+            appendOrderTrafficEvent(orderId, OrderTrafficStage.DISPUTE_REPORTED_REFUND, "CUSTOMER", combinedReasons, now)
+            appendOrderTrafficEvent(orderId, OrderTrafficStage.ESCROW_FROZEN, "PAYSTACK", "Paystack Escrow Frozen ($reqId)", now)
             val nextLedger = _escrowLedger.value.map { entry ->
                 if (entry.orderId == orderId) {
                     entry.copy(
@@ -19950,6 +20042,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     disputeFlag = true
                 )
             )
+            appendOrderTrafficEvent(target.orderId, OrderTrafficStage.DISPUTE_SETTLED, "ADMIN", adminNote, now)
             val nextLedger = _escrowLedger.value.map { e ->
                 if (e.orderId == target.orderId) {
                     e.copy(
@@ -20708,6 +20801,563 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return sb.toString()
+    }
+
+    // ==================== CENTRALIZED CUSTOMER ORDER TRACKING TRAFFIC DASHBOARD ====================
+
+    fun resolveCustomerDeliveryPaymentFlow(order: Order): CustomerDeliveryPaymentFlow {
+        val group = resolveOrderPaymentGroup(order)
+        if (group == CheckoutPaymentGroup.PAY_NOW_ONLINE) {
+            return CustomerDeliveryPaymentFlow.ONLINE_INSTANT_PAYMENT
+        }
+        return if (resolveOrderArrivalChannel(order) == ArrivalPaymentChannel.PICKUP_STATION) {
+            CustomerDeliveryPaymentFlow.POA_PICKUP_STATION
+        } else {
+            CustomerDeliveryPaymentFlow.POA_DOORSTEP_DELIVERY
+        }
+    }
+
+    fun resolveOrderPartnerBadges(order: Order): List<OrderPartnerBadgeInfo> {
+        val orgs = _partnerOrganizations.value
+        val splits = resolvePartnerSplitsForOrder(order)
+        val pids = linkedSetOf<String>()
+        splits.forEach { if (it.partnerId.isNotBlank()) pids.add(it.partnerId) }
+        if (order.partnerId.isNotBlank()) pids.add(order.partnerId)
+
+        if (pids.isEmpty()) {
+            val catalog = allProducts.value
+            val pkgItems = com.example.util.OrderSlipFormatter.resolveOrderPackagingItems(order, catalog)
+            pkgItems.forEach { pkg ->
+                val prod = catalog.find { it.id == pkg.matchedProductId }
+                if (!prod?.partnerId.isNullOrBlank()) {
+                    pids.add(prod!!.partnerId)
+                }
+            }
+        }
+
+        if (pids.isEmpty()) {
+            return listOf(
+                OrderPartnerBadgeInfo(
+                    partnerId = "STOREFRONT_ADMIN",
+                    badgeIcon = "🏪",
+                    badgeLabel = "Official Storefront",
+                    businessName = _storeProfile.value.storeName.ifBlank { "Shoppapp Direct" },
+                    isOfficialStorefront = true
+                )
+            )
+        }
+
+        return pids.map { pid ->
+            val org = orgs.find { it.id == pid }
+            val splitName = splits.find { it.partnerId == pid }?.partnerName.orEmpty()
+            val bizName = org?.businessName?.ifBlank { splitName }?.ifBlank { order.partnerName }
+                ?: splitName.ifBlank { order.partnerName }.ifBlank { pid }
+            OrderPartnerBadgeInfo(
+                partnerId = pid,
+                badgeIcon = org?.partnerIdentifierIcon?.ifBlank { "🏷️" } ?: "🏷️",
+                badgeLabel = org?.partnerIdentifierLabel?.ifBlank { "Partner" } ?: "Partner",
+                businessName = bizName,
+                isOfficialStorefront = false
+            )
+        }
+    }
+
+    fun resolveOrderTrafficEvents(order: Order): List<OrderTrafficEvent> {
+        val stored = _orderEscrowMetaMap.value[order.orderId]?.trafficEvents.orEmpty()
+        val byStage = linkedMapOf<OrderTrafficStage, OrderTrafficEvent>()
+        val createdAt = order.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+        byStage[OrderTrafficStage.ORDER_RECEIVED] = OrderTrafficEvent(
+            stage = OrderTrafficStage.ORDER_RECEIVED,
+            timestampMillis = createdAt,
+            actorRole = "CUSTOMER",
+            note = "Order received & queued"
+        )
+        stored.forEach { ev -> byStage[ev.stage] = ev }
+
+        if (order.arrivalPaymentActivated && !byStage.containsKey(OrderTrafficStage.PAYMENT_ACTIVATION)) {
+            byStage[OrderTrafficStage.PAYMENT_ACTIVATION] = OrderTrafficEvent(
+                stage = OrderTrafficStage.PAYMENT_ACTIVATION,
+                timestampMillis = order.arrivalActivatedAtMs.takeIf { it > 0L } ?: createdAt,
+                actorRole = order.arrivalActivatedByRole.ifBlank { "ADMIN" },
+                note = "Payment account / QR & Saved Card activated"
+            )
+        }
+        if ((order.isCreditAlertConfirmed || order.customerDeliveryOtpPlain.length == 4) &&
+            !byStage.containsKey(OrderTrafficStage.PAYSTACK_RELEASE_PIN)
+        ) {
+            byStage[OrderTrafficStage.PAYSTACK_RELEASE_PIN] = OrderTrafficEvent(
+                stage = OrderTrafficStage.PAYSTACK_RELEASE_PIN,
+                timestampMillis = order.createdAt,
+                actorRole = "PAYSTACK",
+                note = "Paystack confirmed payment & released 4-digit PIN"
+            )
+        }
+        if (order.otpVerifiedAtMs > 0L) {
+            val pinStage = if (resolveOrderArrivalChannel(order) == ArrivalPaymentChannel.PICKUP_STATION) {
+                OrderTrafficStage.CUSTOMER_RELEASE_PIN_STAFF
+            } else {
+                OrderTrafficStage.CUSTOMER_RELEASE_PIN_RIDER
+            }
+            if (!byStage.containsKey(pinStage)) {
+                byStage[pinStage] = OrderTrafficEvent(
+                    stage = pinStage,
+                    timestampMillis = order.otpVerifiedAtMs,
+                    actorRole = "CUSTOMER",
+                    note = "Customer released 4-digit PIN"
+                )
+            }
+            if (!byStage.containsKey(OrderTrafficStage.PIN_SENT_TO_PAYSTACK)) {
+                byStage[OrderTrafficStage.PIN_SENT_TO_PAYSTACK] = OrderTrafficEvent(
+                    stage = OrderTrafficStage.PIN_SENT_TO_PAYSTACK,
+                    timestampMillis = order.otpVerifiedAtMs,
+                    actorRole = "RIDER",
+                    note = "4-digit PIN verified with Paystack"
+                )
+            }
+            if (!byStage.containsKey(OrderTrafficStage.DELIVERED_PIN_CONFIRMED)) {
+                byStage[OrderTrafficStage.DELIVERED_PIN_CONFIRMED] = OrderTrafficEvent(
+                    stage = OrderTrafficStage.DELIVERED_PIN_CONFIRMED,
+                    timestampMillis = order.deliveredAtMs.takeIf { it > 0L } ?: order.otpVerifiedAtMs,
+                    actorRole = "RIDER",
+                    note = "Delivered successfully (4-Digit PIN confirmed)"
+                )
+            }
+        }
+        if ((order.escrowStatus == EscrowStatus.HELD ||
+                order.escrowStatus == EscrowStatus.DELIVERY_CONFIRMED ||
+                order.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION) &&
+            !byStage.containsKey(OrderTrafficStage.ESCROW_LOCKED)
+        ) {
+            byStage[OrderTrafficStage.ESCROW_LOCKED] = OrderTrafficEvent(
+                stage = OrderTrafficStage.ESCROW_LOCKED,
+                timestampMillis = order.otpVerifiedAtMs.takeIf { it > 0L } ?: order.createdAt,
+                actorRole = "PAYSTACK",
+                note = "Escrow locked"
+            )
+        }
+        if (order.escrowStatus == EscrowStatus.RELEASED &&
+            !byStage.containsKey(OrderTrafficStage.ESCROW_RELEASED_CUSTOMER) &&
+            !byStage.containsKey(OrderTrafficStage.ESCROW_RELEASED_ADMIN) &&
+            !byStage.containsKey(OrderTrafficStage.ESCROW_RELEASED_PAYSTACK)
+        ) {
+            val relStage = if (order.buyerConfirmedDeliveryAt > 0L) {
+                OrderTrafficStage.ESCROW_RELEASED_CUSTOMER
+            } else {
+                OrderTrafficStage.ESCROW_RELEASED_ADMIN
+            }
+            byStage[relStage] = OrderTrafficEvent(
+                stage = relStage,
+                timestampMillis = order.buyerConfirmedDeliveryAt.takeIf { it > 0L } ?: createdAt,
+                actorRole = if (relStage == OrderTrafficStage.ESCROW_RELEASED_CUSTOMER) "CUSTOMER" else "ADMIN",
+                note = "Escrow released"
+            )
+        }
+        if (order.disputeFlag || order.escrowStatus == EscrowStatus.DISPUTED || order.cashlessState == CashlessEscrowState.DISPUTED_HOLD) {
+            if (!byStage.containsKey(OrderTrafficStage.DISPUTE_REPORTED_REFUND)) {
+                byStage[OrderTrafficStage.DISPUTE_REPORTED_REFUND] = OrderTrafficEvent(
+                    stage = OrderTrafficStage.DISPUTE_REPORTED_REFUND,
+                    timestampMillis = System.currentTimeMillis(),
+                    actorRole = "CUSTOMER",
+                    note = order.disputeCategory.ifBlank { "Dispute reported for refund" }
+                )
+            }
+            if (!byStage.containsKey(OrderTrafficStage.ESCROW_FROZEN)) {
+                byStage[OrderTrafficStage.ESCROW_FROZEN] = OrderTrafficEvent(
+                    stage = OrderTrafficStage.ESCROW_FROZEN,
+                    timestampMillis = System.currentTimeMillis(),
+                    actorRole = "PAYSTACK",
+                    note = "Escrow frozen during dispute"
+                )
+            }
+        }
+        if (order.escrowStatus == EscrowStatus.REFUNDED && !byStage.containsKey(OrderTrafficStage.DISPUTE_SETTLED)) {
+            byStage[OrderTrafficStage.DISPUTE_SETTLED] = OrderTrafficEvent(
+                stage = OrderTrafficStage.DISPUTE_SETTLED,
+                timestampMillis = System.currentTimeMillis(),
+                actorRole = "ADMIN",
+                note = "Dispute settled & refunded"
+            )
+        }
+        return byStage.values.sortedBy { it.timestampMillis }
+    }
+
+    fun paystackReleaseEscrowForOrder(
+        orderId: String,
+        reason: String = "Paystack 1-hr escrow timer / webhook auto-release executed",
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val ord = allOrders.value.find { it.orderId == orderId }
+            val entry = _escrowLedger.value.find { it.orderId == orderId }
+            if (ord == null && entry == null) {
+                onResult(false, "Order $orderId not found.")
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val resolvedSplits = entry?.partnerSplits?.ifEmpty { ord?.let { resolvePartnerSplitsForOrder(it) } ?: emptyList() }
+                ?: ord?.let { resolvePartnerSplitsForOrder(it) }
+                ?: emptyList()
+            val grossAmt = entry?.grossAmount?.takeIf { it > 0.0 } ?: ord?.totalAmount ?: 0.0
+            val partnerNet = if (resolvedSplits.isNotEmpty()) {
+                resolvedSplits.sumOf { it.partnerNetAmount }
+            } else {
+                entry?.vendorPayoutAmount?.takeIf { it > 0.0 }
+                    ?: if (!ord?.partnerId.isNullOrBlank()) (ord?.partnerNetPayout ?: 0.0).coerceAtLeast(0.0) else 0.0
+            }
+            val adminNet = (grossAmt - partnerNet).coerceAtLeast(0.0)
+            val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+            setOrderEscrowMeta(
+                orderId,
+                prevMeta.copy(
+                    escrowStatus = EscrowStatus.RELEASED,
+                    cashlessState = CashlessEscrowState.RELEASED,
+                    escrowAmount = grossAmt,
+                    buyerConfirmedDeliveryAt = now,
+                    partnerSplits = resolvedSplits
+                )
+            )
+            appendOrderTrafficEvent(orderId, OrderTrafficStage.ESCROW_RELEASED_PAYSTACK, "PAYSTACK", reason, now)
+            val baseEntry = entry ?: EscrowLedgerEntry(
+                id = "ESCTX-$orderId",
+                orderId = orderId,
+                customerId = ord?.customerId ?: "guest",
+                customerPhone = ord?.customerPhone.orEmpty(),
+                partnerId = ord?.partnerId.orEmpty(),
+                partnerName = ord?.partnerName?.ifBlank { _storeProfile.value.storeName } ?: _storeProfile.value.storeName,
+                grossAmount = grossAmt,
+                platformFeeAmount = adminNet,
+                vendorPayoutAmount = partnerNet,
+                paymentReference = ord?.paymentReference.orEmpty(),
+                partnerSplits = resolvedSplits
+            )
+            val releasedEntry = baseEntry.copy(
+                status = EscrowStatus.RELEASED,
+                cashlessState = CashlessEscrowState.RELEASED,
+                deliveredAt = baseEntry.deliveredAt.takeIf { it > 0L } ?: now,
+                releasedAt = now,
+                note = reason,
+                partnerSplits = resolvedSplits
+            )
+            val nextLedger = listOf(releasedEntry) + _escrowLedger.value.filterNot { it.orderId == orderId }
+            _escrowLedger.value = nextLedger
+            persistEscrowLedger(nextLedger)
+            recordSplitPayoutRecordsForOrder(
+                orderId = orderId,
+                grossAmount = grossAmt,
+                adminSplit = adminNet,
+                partnerId = releasedEntry.partnerId,
+                partnerName = releasedEntry.partnerName,
+                partnerSplit = partnerNet,
+                triggerSource = "paystack_auto_release",
+                partnerSplits = resolvedSplits
+            )
+            if (ord != null) {
+                creditPendingPartnerSharesForOrder(orderId = ord.orderId, portalRef = ord.paymentReference, orderFallback = ord)
+                repository.updateOrderStatus(orderId, OrderStatus.DELIVERED, reason)
+            }
+            recordEscrowAuditLog(
+                orderId = orderId,
+                actorRole = "PAYSTACK",
+                actorId = "paystack_split_release",
+                action = "ESCROW_RELEASED_BY_PAYSTACK",
+                summary = "Paystack released split escrow for $orderId (Admin ₦${adminNet.toInt()} / Partner ₦${partnerNet.toInt()})."
+            )
+            onResult(true, "Paystack released Escrow split for $orderId.")
+        }
+    }
+
+    fun advanceOrderTrafficStage(
+        orderId: String,
+        stage: OrderTrafficStage,
+        actorRole: String = "ADMIN",
+        pinInput: String = "",
+        note: String = "",
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val ord = allOrders.value.find { it.orderId == orderId }
+        if (ord == null) {
+            onResult(false, "Order $orderId not found.")
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        val timeFmt = formatDayDateTimeSeconds(nowMs)
+        val cleanNote = note.trim().ifBlank { "${stage.title} ($timeFmt)" }
+        val channel = resolveOrderArrivalChannel(ord)
+
+        when (stage) {
+            OrderTrafficStage.ORDER_RECEIVED,
+            OrderTrafficStage.ARRIVED_AIRPORT,
+            OrderTrafficStage.PICKED_UP_BY_COURIER,
+            OrderTrafficStage.ARRIVED_WAREHOUSE_SORTING,
+            OrderTrafficStage.ENROUTE_TO_PICKUP_STATION,
+            OrderTrafficStage.ARRIVED_PICKUP_STATION,
+            OrderTrafficStage.READY_FOR_PICKUP,
+            OrderTrafficStage.ORDER_DISPATCHED,
+            OrderTrafficStage.ARRIVED_DELIVERY_ADDRESS -> {
+                viewModelScope.launch {
+                    appendOrderTrafficEvent(
+                        orderId = orderId,
+                        stage = stage,
+                        actorRole = actorRole,
+                        note = cleanNote,
+                        nowMs = nowMs
+                    )
+                    // IMPORTANT: Preserve PENDING_VERIFICATION on unpaid PoA orders so credit state isn't falsely flipped by status
+                    val isAlreadyPaid = ord.isCreditAlertConfirmed ||
+                        resolveOrderPaymentGroup(ord) == CheckoutPaymentGroup.PAY_NOW_ONLINE
+                    val targetStatus = if (!isAlreadyPaid) {
+                        ord.status
+                    } else when (stage) {
+                        OrderTrafficStage.ORDER_RECEIVED -> OrderStatus.CONFIRMED
+                        OrderTrafficStage.ARRIVED_AIRPORT,
+                        OrderTrafficStage.PICKED_UP_BY_COURIER,
+                        OrderTrafficStage.ARRIVED_WAREHOUSE_SORTING -> OrderStatus.VERIFIED
+                        else -> OrderStatus.OUT_FOR_DELIVERY
+                    }
+                    repository.updateOrderStatus(orderId, targetStatus, cleanNote)
+
+                    // Mirror onto Pickup Batch milestone where applicable
+                    val matchingBatch = _orderPickupBatches.value.find { it.parentOrderId == orderId }
+                    if (matchingBatch != null) {
+                        val batchStage = when (stage) {
+                            OrderTrafficStage.ORDER_RECEIVED -> PickupMilestoneStage.ORDERED_RECEIVED
+                            OrderTrafficStage.ARRIVED_AIRPORT -> PickupMilestoneStage.ARRIVED_AIRPORT
+                            OrderTrafficStage.PICKED_UP_BY_COURIER -> PickupMilestoneStage.PICKED_UP_BY_COURIER
+                            OrderTrafficStage.ARRIVED_WAREHOUSE_SORTING,
+                            OrderTrafficStage.ENROUTE_TO_PICKUP_STATION -> PickupMilestoneStage.ARRIVED_WAREHOUSE_SORTING
+                            OrderTrafficStage.ARRIVED_PICKUP_STATION -> PickupMilestoneStage.ARRIVED_PICKUP_STATION
+                            OrderTrafficStage.READY_FOR_PICKUP -> PickupMilestoneStage.READY_FOR_PICKUP
+                            else -> null
+                        }
+                        if (batchStage != null) {
+                            advancePickupBatchMilestone(
+                                batchOrderId = matchingBatch.batchOrderId,
+                                newStage = batchStage,
+                                nowMillis = nowMs
+                            )
+                        }
+                    }
+
+                    dispatchSupabasePushNotification(
+                        title = "${stage.title} ($orderId)",
+                        body = "Order $orderId update: ${stage.title} recorded at $timeFmt.",
+                        category = "ORDER",
+                        referenceId = orderId,
+                        dedupKey = "traffic_${orderId}_${stage.name}",
+                        targetCustomerId = ord.customerId,
+                        targetPhone = ord.customerPhone,
+                        targetEmail = ord.customerEmail,
+                        audience = "CUSTOMER"
+                    )
+                    syncOrderIntoTrackingAndReceipt(orderId, enrichOrderWithCreditState(ord))
+                    onResult(true, "${stage.title} recorded ($timeFmt).")
+                }
+            }
+
+            OrderTrafficStage.PAYMENT_ACTIVATION -> {
+                activateArrivalPaymentByOrderIdOrCustomer(
+                    orderIdOrCustomerQuery = orderId,
+                    channelOverride = channel,
+                    actorRole = actorRole,
+                    doorstepMode = null
+                ) { ok, _, _, msg ->
+                    onResult(ok, msg)
+                }
+            }
+
+            OrderTrafficStage.PAYSTACK_RELEASE_PIN -> {
+                val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+                val existingPin = prevMeta.customerDeliveryOtpPlain.ifBlank { ord.customerDeliveryOtpPlain }
+                if (ord.isCreditAlertConfirmed && existingPin.length == 4) {
+                    appendOrderTrafficEvent(
+                        orderId = orderId,
+                        stage = OrderTrafficStage.PAYSTACK_RELEASE_PIN,
+                        actorRole = "PAYSTACK",
+                        note = "Paystack released verified 4-digit PIN ($existingPin)",
+                        nowMs = nowMs
+                    )
+                    onResult(true, "Paystack 4-digit PIN verified ($existingPin) at $timeFmt.")
+                } else {
+                    confirmPaystackWebhookSettlement(
+                        orderId = orderId,
+                        reference = ord.paymentReference.ifBlank { "PSK-TRF-$orderId" },
+                        paidAmountNaira = ord.totalAmount,
+                        channelLabel = "admin_central_dashboard"
+                    ) { ok, otp, msg ->
+                        val summary = if (ok) "Paystack released verified 4-digit PIN ($otp) • $msg" else msg
+                        onResult(ok, summary)
+                    }
+                }
+            }
+
+            OrderTrafficStage.CUSTOMER_RELEASE_PIN_STAFF,
+            OrderTrafficStage.CUSTOMER_RELEASE_PIN_RIDER,
+            OrderTrafficStage.PIN_SENT_TO_PAYSTACK,
+            OrderTrafficStage.DELIVERED_PIN_CONFIRMED -> {
+                val isAlreadyVerified = ord.otpVerifiedAtMs > 0L ||
+                    ord.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION ||
+                    ord.cashlessState == CashlessEscrowState.RELEASED
+                if (!isAlreadyVerified || pinInput.isNotBlank()) {
+                    submitRiderDeliveryOtp(
+                        orderId = orderId,
+                        otpInput = pinInput,
+                        gpsCoords = channel.label,
+                        riderId = actorRole
+                    ) { ok, msg ->
+                        onResult(ok, msg)
+                    }
+                } else {
+                    appendOrderTrafficEvent(orderId, stage, actorRole, cleanNote, nowMs)
+                    syncOrderIntoTrackingAndReceipt(orderId, enrichOrderWithCreditState(ord))
+                    onResult(true, "${stage.title} recorded ($timeFmt).")
+                }
+            }
+
+            OrderTrafficStage.ESCROW_LOCKED -> {
+                if (!ord.isCreditAlertConfirmed && ord.cashlessState == CashlessEscrowState.UNPAID) {
+                    onResult(false, "Cannot lock Escrow before payment and Paystack 4-digit PIN settlement.")
+                    return
+                }
+                val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+                val expiresMs = prevMeta.escrowExpiresAtMs.takeIf { it > nowMs }
+                    ?: (nowMs + ONE_HOUR_INSPECTION_ESCROW_MS)
+                val nextCashless = if (ord.otpVerifiedAtMs > 0L || prevMeta.otpVerifiedAtMs > 0L) {
+                    CashlessEscrowState.IN_ESCROW_1HR_INSPECTION
+                } else {
+                    CashlessEscrowState.IN_ESCROW_AWAITING_DELIVERY
+                }
+                setOrderEscrowMeta(
+                    orderId,
+                    prevMeta.copy(
+                        escrowStatus = if (nextCashless == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION) {
+                            EscrowStatus.DELIVERY_CONFIRMED
+                        } else {
+                            EscrowStatus.HELD
+                        },
+                        cashlessState = nextCashless,
+                        escrowAmount = prevMeta.escrowAmount.takeIf { it > 0.0 } ?: ord.totalAmount,
+                        escrowExpiresAtMs = expiresMs,
+                        escrowReleaseAt = expiresMs
+                    )
+                )
+                appendOrderTrafficEvent(orderId, OrderTrafficStage.ESCROW_LOCKED, "PAYSTACK", cleanNote, nowMs)
+                onResult(true, "Escrow locked & 1-Hr inspection active ($timeFmt).")
+            }
+
+            OrderTrafficStage.ESCROW_RELEASED_CUSTOMER -> {
+                if (!ord.isCreditAlertConfirmed && ord.cashlessState == CashlessEscrowState.UNPAID) {
+                    onResult(false, "Complete payment settlement before releasing escrow.")
+                    return
+                }
+                val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+                val isDeliveredForInspection = ord.status == OrderStatus.DELIVERED ||
+                    prevMeta.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION ||
+                    prevMeta.otpVerifiedAtMs > 0L
+                if (!isDeliveredForInspection) {
+                    onResult(false, "Verify 4-Digit Delivery PIN before Customer escrow release.")
+                    return
+                }
+                verifyProductAndReleaseEscrowEarly(orderId) { ok, msg ->
+                    onResult(ok, msg)
+                }
+            }
+
+            OrderTrafficStage.ESCROW_RELEASED_ADMIN -> {
+                adminReleaseEscrowForOrder(orderId, cleanNote) { ok, msg ->
+                    onResult(ok, msg)
+                }
+            }
+
+            OrderTrafficStage.ESCROW_RELEASED_PAYSTACK -> {
+                paystackReleaseEscrowForOrder(orderId, cleanNote) { ok, msg ->
+                    onResult(ok, msg)
+                }
+            }
+
+            OrderTrafficStage.DISPUTE_REPORTED_REFUND,
+            OrderTrafficStage.ESCROW_FROZEN -> {
+                viewModelScope.launch {
+                    val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+                    val reasonText = note.ifBlank { "Dispute Reported for Refund — Escrow Frozen" }
+                    setOrderEscrowMeta(
+                        orderId,
+                        prevMeta.copy(
+                            escrowStatus = EscrowStatus.DISPUTED,
+                            cashlessState = CashlessEscrowState.DISPUTED_HOLD,
+                            disputeFlag = true,
+                            disputeCategory = reasonText,
+                            disputeReason = reasonText
+                        )
+                    )
+                    val nextLedger = _escrowLedger.value.map { entry ->
+                        if (entry.orderId == orderId) {
+                            entry.copy(
+                                status = EscrowStatus.DISPUTED,
+                                cashlessState = CashlessEscrowState.DISPUTED_HOLD,
+                                disputeFlag = true,
+                                disputeCategory = reasonText,
+                                note = reasonText
+                            )
+                        } else entry
+                    }
+                    _escrowLedger.value = nextLedger
+                    persistEscrowLedger(nextLedger)
+                    if (stage == OrderTrafficStage.DISPUTE_REPORTED_REFUND) {
+                        appendOrderTrafficEvent(orderId, OrderTrafficStage.DISPUTE_REPORTED_REFUND, "CUSTOMER", reasonText, nowMs)
+                    } else {
+                        if (resolveOrderTrafficEvents(ord).none { it.stage == OrderTrafficStage.DISPUTE_REPORTED_REFUND }) {
+                            appendOrderTrafficEvent(orderId, OrderTrafficStage.DISPUTE_REPORTED_REFUND, "CUSTOMER", reasonText, nowMs)
+                        }
+                    }
+                    appendOrderTrafficEvent(orderId, OrderTrafficStage.ESCROW_FROZEN, actorRole, "Escrow Frozen pending dispute resolution", nowMs)
+                    if (_returnRequests.value.none { it.orderId == orderId && it.status == ReturnRefundStatus.PENDING_REVIEW }) {
+                        val req = ReturnRefundRequest(
+                            id = "RET-${UUID.randomUUID().toString().take(6).uppercase()}",
+                            orderId = ord.orderId,
+                            customerId = ord.customerId,
+                            customerName = ord.customerName,
+                            customerPhone = ord.customerPhone,
+                            reason = reasonText,
+                            details = cleanNote,
+                            refundAmount = ord.totalAmount,
+                            status = ReturnRefundStatus.PENDING_REVIEW,
+                            createdAt = nowMs,
+                            partnerId = ord.partnerId,
+                            partnerName = ord.partnerName,
+                            orderSubmittedAt = ord.createdAt,
+                            frozenAt = nowMs,
+                            slaExpiresAt = nowMs + THIRTY_DAYS_REFUND_WINDOW_MS
+                        )
+                        val nextReqs = listOf(req) + _returnRequests.value
+                        _returnRequests.value = nextReqs
+                        persistReturnRequests(nextReqs)
+                    }
+                    repository.updateOrderStatus(orderId, ord.status, reasonText)
+                    onResult(true, "${stage.title} recorded • Escrow Frozen ($timeFmt).")
+                }
+            }
+
+            OrderTrafficStage.DISPUTE_SETTLED -> {
+                val openReq = _returnRequests.value.firstOrNull {
+                    it.orderId == orderId && it.status != ReturnRefundStatus.REFUNDED
+                }
+                if (openReq != null) {
+                    resolveDisputeCustomerFirstRefund(
+                        requestId = openReq.id,
+                        adminNote = cleanNote
+                    ) { ok, msg ->
+                        onResult(ok, msg)
+                    }
+                } else {
+                    executeVerifiedReturnPaystackRefund(
+                        orderId = orderId,
+                        reason = cleanNote
+                    ) { ok, msg ->
+                        onResult(ok, msg)
+                    }
+                }
+            }
+        }
     }
 }
 

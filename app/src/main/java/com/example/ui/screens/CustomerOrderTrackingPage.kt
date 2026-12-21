@@ -156,6 +156,19 @@ fun CustomerOrderTrackingPage(
         }
     }
 
+    val trafficEventsMap by viewModel.orderTrafficEventsMap.collectAsState()
+    val partnerOrgs by viewModel.partnerOrganizations.collectAsState()
+    val allTrafficEventsByOrder = remember(scopedOrders, trafficEventsMap, catalogProducts, partnerOrgs) {
+        scopedOrders.associate { ord ->
+            ord.orderId to viewModel.resolveOrderTrafficEvents(ord)
+        }
+    }
+    val allPartnerBadgesByOrder = remember(scopedOrders, catalogProducts, partnerOrgs) {
+        scopedOrders.associate { ord ->
+            ord.orderId to viewModel.resolveOrderPartnerBadges(ord)
+        }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.evaluatePickupStationCountdownsNow()
         if (!trackingState.hasActiveSearch) {
@@ -272,6 +285,8 @@ fun CustomerOrderTrackingPage(
                 }
             }
         },
+        trafficEventsByOrder = allTrafficEventsByOrder,
+        partnerBadgesByOrder = allPartnerBadgesByOrder,
         modifier = modifier
     )
 
@@ -355,7 +370,9 @@ fun CustomerOrderTrackingContent(
     storeProfile: StoreProfileConfig = StoreProfileConfig(),
     returnRequests: List<ReturnRefundRequest> = emptyList(),
     onOpenRequestRefund: (Order) -> Unit = {},
-    onLaunchActivatedCardUssdPortal: (String) -> Unit = {}
+    onLaunchActivatedCardUssdPortal: (String) -> Unit = {},
+    trafficEventsByOrder: Map<String, List<com.example.data.model.OrderTrafficEvent>> = emptyMap(),
+    partnerBadgesByOrder: Map<String, List<com.example.data.model.OrderPartnerBadgeInfo>> = emptyMap()
 ) {
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
@@ -739,7 +756,9 @@ fun CustomerOrderTrackingContent(
                     onLaunchActivatedCardUssdPortal = { onLaunchActivatedCardUssdPortal(order.orderId) },
                     storeProfile = storeProfile,
                     hasExistingRefundClaim = returnRequests.any { it.orderId == order.orderId },
-                    onOpenRequestRefund = { onOpenRequestRefund(order) }
+                    onOpenRequestRefund = { onOpenRequestRefund(order) },
+                    trafficEvents = trafficEventsByOrder[order.orderId].orEmpty(),
+                    partnerBadges = partnerBadgesByOrder[order.orderId].orEmpty()
                 )
             }
         }
@@ -805,7 +824,9 @@ private fun TrackedOrderDetailCard(
     storeProfile: StoreProfileConfig = StoreProfileConfig(),
     hasExistingRefundClaim: Boolean = false,
     onOpenRequestRefund: () -> Unit = {},
-    onLaunchActivatedCardUssdPortal: () -> Unit = {}
+    onLaunchActivatedCardUssdPortal: () -> Unit = {},
+    trafficEvents: List<com.example.data.model.OrderTrafficEvent> = emptyList(),
+    partnerBadges: List<com.example.data.model.OrderPartnerBadgeInfo> = emptyList()
 ) {
     val context = LocalContext.current
     val packagingItems = remember(order.orderId, order.itemsSummary, catalogProducts) {
@@ -977,6 +998,30 @@ private fun TrackedOrderDetailCard(
                         fontSize = 10.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (partnerBadges.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            partnerBadges.forEach { badge ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFF7C3AED).copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, Color(0xFF7C3AED).copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = "${badge.badgeIcon} ${badge.badgeLabel} • ${badge.businessName}",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color(0xFF7C3AED),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = CyberCyan.copy(alpha = 0.1f),
@@ -1186,6 +1231,33 @@ private fun TrackedOrderDetailCard(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            if (trafficEvents.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CyberCyan.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tracked_order_central_milestones_${order.orderId}")
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "VERIFIED DISPATCH & ESCROW MILESTONES",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = CyberCyan
+                        )
+                        trafficEvents.forEach { ev ->
+                            Text(
+                                text = "• ${ev.stage.title} — ${com.example.data.model.formatDayDateTimeSeconds(ev.timestampMillis)}",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }

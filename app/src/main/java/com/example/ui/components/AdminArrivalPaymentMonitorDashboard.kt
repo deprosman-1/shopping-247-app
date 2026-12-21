@@ -113,6 +113,7 @@ fun AdminArrivalPaymentMonitorDashboard(
     var channelModeKey by rememberSaveable { mutableStateOf("AUTO") } // AUTO, PICKUP_STATION, DOORSTEP_DELIVERY
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableStateOf("ALL") }
+    var monitorViewSection by rememberSaveable { mutableStateOf("UNIFIED") } // UNIFIED, CENTRALIZED_FOLDERS, PAYMENT_MONITOR
     var actionFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var showFullScreenActivation by rememberSaveable { mutableStateOf(false) }
     var fullScreenInitialOrderId by rememberSaveable { mutableStateOf("") }
@@ -237,9 +238,41 @@ fun AdminArrivalPaymentMonitorDashboard(
                     AdminMonitorKpiTile("Doorstep Delivery", "$doorstepOrdersCount", SuccessGreen, Modifier.weight(1f))
                     AdminMonitorKpiTile("Cards Unlocked", "$unlockedSavedCardCount", SuccessGreen, Modifier.weight(1f))
                 }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val sections = listOf(
+                        "UNIFIED" to "All Sections (Unified)",
+                        "CENTRALIZED_FOLDERS" to "Customer Tracking Folders",
+                        "PAYMENT_MONITOR" to "Payment Activation & Feed"
+                    )
+                    sections.forEach { (secKey, secLabel) ->
+                        FilterChip(
+                            selected = monitorViewSection == secKey,
+                            onClick = { monitorViewSection = secKey },
+                            label = { Text(secLabel, fontSize = 11.sp, fontWeight = FontWeight.Black) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_monitor_section_${secKey.lowercase()}")
+                        )
+                    }
+                }
             }
         }
 
+        if (monitorViewSection == "CENTRALIZED_FOLDERS") {
+            AdminCentralizedCustomerTrackingDashboard(
+                viewModel = viewModel,
+                orders = nonCancelledOrders,
+                unlockedOrderId = matchedPreviewOrder?.orderId.orEmpty()
+            )
+        }
+
+        if (monitorViewSection != "CENTRALIZED_FOLDERS") {
         // Strict Unique Order ID / Batch ID Quick Activation & Batch Control Card
         Card(
             shape = RoundedCornerShape(16.dp),
@@ -855,6 +888,15 @@ fun AdminArrivalPaymentMonitorDashboard(
                     }
                 }
             }
+        }
+        } // end monitorViewSection != CENTRALIZED_FOLDERS
+
+        if (monitorViewSection == "UNIFIED") {
+            AdminCentralizedCustomerTrackingDashboard(
+                viewModel = viewModel,
+                orders = nonCancelledOrders,
+                unlockedOrderId = matchedPreviewOrder?.orderId.orEmpty()
+            )
         }
     }
 

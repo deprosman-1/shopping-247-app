@@ -695,3 +695,182 @@ data class PersistedCheckoutSnapshot(
     val saveCardForFuture: Boolean = true,
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
+
+enum class CustomerDeliveryPaymentFlow(val title: String, val shortBadge: String) {
+    ONLINE_INSTANT_PAYMENT(
+        title = "Online Instant Payment",
+        shortBadge = "Online Instant Payment"
+    ),
+    POA_PICKUP_STATION(
+        title = "Payment on Arrival — Pickup Station Delivery",
+        shortBadge = "Pay on Arrival • Pickup Station"
+    ),
+    POA_DOORSTEP_DELIVERY(
+        title = "Payment on Arrival — Doorstep Delivery",
+        shortBadge = "Pay on Arrival • Doorstep"
+    )
+}
+
+enum class OrderTrafficStage(
+    val title: String,
+    val shortLabel: String,
+    val sectionLabel: String
+) {
+    ORDER_RECEIVED("Order Received & Queued", "Order Received", "TRANSIT"),
+    ARRIVED_AIRPORT("Arrives Airport", "Arrives Airport", "TRANSIT"),
+    PICKED_UP_BY_COURIER("Picked Up by Courier Agent", "Picked Up by Courier", "TRANSIT"),
+    ARRIVED_WAREHOUSE_SORTING("Arrives Warehouse for Sorting & Packaging", "Arrives Warehouse (Sorting)", "TRANSIT"),
+    ENROUTE_TO_PICKUP_STATION("Enroute to Pickup Station", "Enroute Pickup Station", "TRANSIT"),
+    ARRIVED_PICKUP_STATION("Arrives Pickup Station", "Arrives Pickup Station", "TRANSIT"),
+    READY_FOR_PICKUP("Order Ready for Pickup", "Order Ready for Pickup", "TRANSIT"),
+    ORDER_DISPATCHED("Order Dispatched", "Order Dispatched", "TRANSIT"),
+    ARRIVED_DELIVERY_ADDRESS("Order Arrives Delivery Address", "Arrives Delivery Address", "TRANSIT"),
+    PAYMENT_ACTIVATION("Payment Activation (1-Time Acct / QR / Card)", "Payment Activation", "PAYMENT"),
+    PAYSTACK_RELEASE_PIN("Paystack Release of 4-Digit PIN After Payment", "Paystack Release 4-Digit PIN", "PAYMENT"),
+    CUSTOMER_RELEASE_PIN_STAFF("Customer Release 4-Digit PIN to Pickup Station Staff", "Customer Release PIN -> Staff", "PIN"),
+    CUSTOMER_RELEASE_PIN_RIDER("Customer Release 4-Digit PIN to Doorstep Rider", "Customer Release PIN -> Rider", "PIN"),
+    PIN_SENT_TO_PAYSTACK("4-Digit PIN Sent to Paystack", "4-Digit PIN Sent to Paystack", "PIN"),
+    DELIVERED_PIN_CONFIRMED("Order Delivered Successfully (4-Digit PIN Confirmed)", "Delivered (PIN Confirmed)", "DELIVERY"),
+    ESCROW_LOCKED("Escrow Locked", "Escrow Locked", "ESCROW"),
+    ESCROW_RELEASED_CUSTOMER("Escrow Released by Customer", "Released by Customer", "ESCROW"),
+    ESCROW_RELEASED_ADMIN("Escrow Released by Admin", "Released by Admin", "ESCROW"),
+    ESCROW_RELEASED_PAYSTACK("Escrow Released by Paystack", "Released by Paystack", "ESCROW"),
+    DISPUTE_REPORTED_REFUND("Dispute Reported for Refund", "Dispute Reported", "DISPUTE"),
+    ESCROW_FROZEN("Escrow Frozen", "Escrow Frozen", "DISPUTE"),
+    DISPUTE_SETTLED("Dispute Settled", "Dispute Settled", "DISPUTE");
+
+    companion object {
+        fun stagesForFlow(
+            flow: CustomerDeliveryPaymentFlow,
+            isOnlinePickupStation: Boolean = false
+        ): List<OrderTrafficStage> {
+            val escrowAndDisputeStages = listOf(
+                ESCROW_RELEASED_CUSTOMER,
+                ESCROW_RELEASED_ADMIN,
+                ESCROW_RELEASED_PAYSTACK,
+                DISPUTE_REPORTED_REFUND,
+                ESCROW_FROZEN,
+                DISPUTE_SETTLED
+            )
+            return when (flow) {
+                CustomerDeliveryPaymentFlow.ONLINE_INSTANT_PAYMENT -> {
+                    val transit = if (isOnlinePickupStation) {
+                        listOf(
+                            ARRIVED_AIRPORT,
+                            PICKED_UP_BY_COURIER,
+                            ARRIVED_WAREHOUSE_SORTING,
+                            ENROUTE_TO_PICKUP_STATION,
+                            ARRIVED_PICKUP_STATION,
+                            READY_FOR_PICKUP
+                        )
+                    } else {
+                        listOf(
+                            ARRIVED_AIRPORT,
+                            PICKED_UP_BY_COURIER,
+                            ARRIVED_WAREHOUSE_SORTING,
+                            ORDER_DISPATCHED,
+                            ARRIVED_DELIVERY_ADDRESS
+                        )
+                    }
+                    val pinStage = if (isOnlinePickupStation) CUSTOMER_RELEASE_PIN_STAFF else CUSTOMER_RELEASE_PIN_RIDER
+                    transit + listOf(
+                        PAYSTACK_RELEASE_PIN,
+                        pinStage,
+                        PIN_SENT_TO_PAYSTACK,
+                        DELIVERED_PIN_CONFIRMED,
+                        ESCROW_LOCKED
+                    ) + escrowAndDisputeStages
+                }
+
+                CustomerDeliveryPaymentFlow.POA_PICKUP_STATION -> listOf(
+                    ARRIVED_AIRPORT,
+                    PICKED_UP_BY_COURIER,
+                    ARRIVED_WAREHOUSE_SORTING,
+                    ENROUTE_TO_PICKUP_STATION,
+                    ARRIVED_PICKUP_STATION,
+                    READY_FOR_PICKUP,
+                    PAYMENT_ACTIVATION,
+                    PAYSTACK_RELEASE_PIN,
+                    CUSTOMER_RELEASE_PIN_STAFF,
+                    PIN_SENT_TO_PAYSTACK,
+                    DELIVERED_PIN_CONFIRMED,
+                    ESCROW_LOCKED
+                ) + escrowAndDisputeStages
+
+                CustomerDeliveryPaymentFlow.POA_DOORSTEP_DELIVERY -> listOf(
+                    ARRIVED_AIRPORT,
+                    PICKED_UP_BY_COURIER,
+                    ARRIVED_WAREHOUSE_SORTING,
+                    ORDER_DISPATCHED,
+                    ARRIVED_DELIVERY_ADDRESS,
+                    PAYMENT_ACTIVATION,
+                    PAYSTACK_RELEASE_PIN,
+                    CUSTOMER_RELEASE_PIN_RIDER,
+                    PIN_SENT_TO_PAYSTACK,
+                    DELIVERED_PIN_CONFIRMED,
+                    ESCROW_LOCKED
+                ) + escrowAndDisputeStages
+            }
+        }
+    }
+}
+
+@Immutable
+data class OrderTrafficEvent(
+    val stage: OrderTrafficStage,
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val actorRole: String = "ADMIN",
+    val note: String = ""
+) {
+    fun toJsonObject(): org.json.JSONObject = org.json.JSONObject().apply {
+        put("stage", stage.name)
+        put("timestampMillis", timestampMillis)
+        put("actorRole", actorRole)
+        put("note", note)
+    }
+
+    companion object {
+        fun listToJsonString(events: List<OrderTrafficEvent>): String {
+            if (events.isEmpty()) return ""
+            val arr = org.json.JSONArray()
+            events.forEach { arr.put(it.toJsonObject()) }
+            return arr.toString()
+        }
+
+        fun listFromJsonString(raw: String?): List<OrderTrafficEvent> {
+            val clean = raw?.trim().orEmpty()
+            if (clean.isBlank() || clean == "null") return emptyList()
+            return runCatching {
+                val arr = org.json.JSONArray(clean)
+                (0 until arr.length()).mapNotNull { idx ->
+                    val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    val stageName = o.optString("stage", "")
+                    val stage = OrderTrafficStage.entries.firstOrNull { it.name == stageName }
+                        ?: return@mapNotNull null
+                    OrderTrafficEvent(
+                        stage = stage,
+                        timestampMillis = o.optLong("timestampMillis", 0L),
+                        actorRole = o.optString("actorRole", "ADMIN"),
+                        note = o.optString("note", "")
+                    )
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+}
+
+@Immutable
+data class OrderPartnerBadgeInfo(
+    val partnerId: String,
+    val badgeIcon: String,
+    val badgeLabel: String,
+    val businessName: String,
+    val isOfficialStorefront: Boolean = false
+)
+
+fun formatDayDateTimeSeconds(millis: Long): String {
+    if (millis <= 0L) return "—"
+    return java.text.SimpleDateFormat("EEE, dd MMM yyyy • HH:mm:ss", java.util.Locale.US)
+        .format(java.util.Date(millis))
+}
+
