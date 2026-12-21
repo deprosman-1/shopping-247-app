@@ -131,12 +131,10 @@ class ArrivalActivationAndPinFlowTest {
         composeRule.setContent {
             val orders by viewModel.allOrders.collectAsState()
             MyApplicationTheme(darkTheme = false) {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    AdminArrivalPaymentMonitorDashboard(
-                        viewModel = viewModel,
-                        orders = orders
-                    )
-                }
+                AdminArrivalPaymentMonitorDashboard(
+                    viewModel = viewModel,
+                    orders = orders
+                )
             }
         }
 

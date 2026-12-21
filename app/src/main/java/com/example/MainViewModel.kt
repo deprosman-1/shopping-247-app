@@ -3146,11 +3146,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             adminPrefs.getBoolean("is_known_admin_device", false)
 
     fun selectAdminTab(tabIndex: Int) {
-        _adminSelectedTab.value = tabIndex.coerceIn(0, 14)
+        _adminSelectedTab.value = tabIndex.coerceIn(0, 15)
     }
 
     fun openAdminControlRoom(initialTab: Int = 0) {
-        _adminSelectedTab.value = initialTab.coerceIn(0, 14)
+        _adminSelectedTab.value = initialTab.coerceIn(0, 15)
         navigateTo(AppScreen.ADMIN_CONTROL_ROOM)
     }
 

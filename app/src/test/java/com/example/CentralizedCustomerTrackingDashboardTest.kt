@@ -217,12 +217,10 @@ class CentralizedCustomerTrackingDashboardTest {
         composeRule.setContent {
             MyApplicationTheme {
                 val orders by viewModel.allOrders.collectAsState()
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    AdminArrivalPaymentMonitorDashboard(
-                        viewModel = viewModel,
-                        orders = orders
-                    )
-                }
+                AdminArrivalPaymentMonitorDashboard(
+                    viewModel = viewModel,
+                    orders = orders
+                )
             }
         }
         composeRule.waitForIdle()

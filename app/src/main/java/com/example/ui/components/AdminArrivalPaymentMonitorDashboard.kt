@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -95,6 +97,15 @@ import com.example.util.ProductImageHelper
 import java.text.NumberFormat
 import java.util.Locale
 
+private data class MonitorKpiCounts(
+    val totalArrival: Int,
+    val totalOnline: Int,
+    val pickupCount: Int,
+    val doorstepCount: Int,
+    val pendingActivation: Int,
+    val unlockedSavedCards: Int
+)
+
 @Composable
 fun AdminArrivalPaymentMonitorDashboard(
     viewModel: MainViewModel,
@@ -118,45 +129,74 @@ fun AdminArrivalPaymentMonitorDashboard(
     var showFullScreenActivation by rememberSaveable { mutableStateOf(false) }
     var fullScreenInitialOrderId by rememberSaveable { mutableStateOf("") }
 
+    var visibleOrderLimit by remember(selectedFilter, searchQuery) { mutableStateOf(20) }
+
     val nonCancelledOrders = remember(orders) {
-        orders.filter { it.status != OrderStatus.CANCELLED }.sortedByDescending { it.createdAt }
+        orders.filter { it.status != OrderStatus.CANCELLED }
+            .distinctBy { it.orderId }
+            .sortedByDescending { it.createdAt }
     }
 
     val matchedPreviewOrder = remember(activationInput, nonCancelledOrders, pickupBatches) {
-        if (activationInput.isBlank()) null else viewModel.findOrderForArrivalActivation(activationInput)
+        if (activationInput.isBlank()) null else runCatching { viewModel.findOrderForArrivalActivation(activationInput) }.getOrNull()
     }
     val matchedPreviewBatch = remember(activationInput, pickupBatches) {
-        if (activationInput.isBlank()) null else viewModel.findBatchForArrivalActivation(activationInput)
+        if (activationInput.isBlank()) null else runCatching { viewModel.findBatchForArrivalActivation(activationInput) }.getOrNull()
     }
 
-    val totalArrivalOrders = remember(nonCancelledOrders) {
-        nonCancelledOrders.count { viewModel.resolveOrderPaymentGroup(it) == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL }
-    }
-    val totalOnlineOrders = remember(nonCancelledOrders) {
-        nonCancelledOrders.count { viewModel.resolveOrderPaymentGroup(it) == CheckoutPaymentGroup.PAY_NOW_ONLINE }
-    }
-    val pickupOrdersCount = remember(nonCancelledOrders) {
-        nonCancelledOrders.count { viewModel.resolveOrderArrivalChannel(it) == ArrivalPaymentChannel.PICKUP_STATION }
-    }
-    val doorstepOrdersCount = remember(nonCancelledOrders) {
-        nonCancelledOrders.count { viewModel.resolveOrderArrivalChannel(it) == ArrivalPaymentChannel.DOORSTEP_DELIVERY }
-    }
-    val pendingArrivalActivationCount = remember(nonCancelledOrders) {
-        nonCancelledOrders.count {
-            viewModel.resolveOrderPaymentGroup(it) == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL &&
-                !it.isCreditAlertConfirmed &&
-                !it.arrivalPaymentActivated
-        }
-    }
-    val unlockedSavedCardCount = remember(nonCancelledOrders) {
-        nonCancelledOrders.count { it.arrivalPaymentActivated && it.arrivalSavedCardUnlocked }
-    }
-
-    val filteredOrders = remember(nonCancelledOrders, searchQuery, selectedFilter, matchedPreviewOrder) {
-        val q = searchQuery.trim().lowercase(Locale.US)
-        nonCancelledOrders.filter { ord ->
+    // Single-pass computation of order classification & KPI counts
+    val orderMetaById = remember(nonCancelledOrders, pickupBatches) {
+        nonCancelledOrders.associate { ord ->
             val group = viewModel.resolveOrderPaymentGroup(ord)
             val channel = viewModel.resolveOrderArrivalChannel(ord)
+            val label = viewModel.resolveOrderDeliveryMethodLabel(ord)
+            ord.orderId to Triple(group, channel, label)
+        }
+    }
+
+    val kpiCounts = remember(nonCancelledOrders, orderMetaById) {
+        var arr = 0
+        var online = 0
+        var pickup = 0
+        var doorstep = 0
+        var pending = 0
+        var unlocked = 0
+        nonCancelledOrders.forEach { ord ->
+            val meta = orderMetaById[ord.orderId]
+            val group = meta?.first ?: CheckoutPaymentGroup.PAY_NOW_ONLINE
+            val channel = meta?.second ?: ArrivalPaymentChannel.DOORSTEP_DELIVERY
+            if (group == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL) {
+                arr++
+                if (!ord.isCreditAlertConfirmed && !ord.arrivalPaymentActivated) pending++
+            } else {
+                online++
+            }
+            if (channel == ArrivalPaymentChannel.PICKUP_STATION) pickup++ else doorstep++
+            if (ord.arrivalPaymentActivated && ord.arrivalSavedCardUnlocked) unlocked++
+        }
+        MonitorKpiCounts(
+            totalArrival = arr,
+            totalOnline = online,
+            pickupCount = pickup,
+            doorstepCount = doorstep,
+            pendingActivation = pending,
+            unlockedSavedCards = unlocked
+        )
+    }
+    val totalArrivalOrders = kpiCounts.totalArrival
+    val totalOnlineOrders = kpiCounts.totalOnline
+    val pickupOrdersCount = kpiCounts.pickupCount
+    val doorstepOrdersCount = kpiCounts.doorstepCount
+    val pendingArrivalActivationCount = kpiCounts.pendingActivation
+    val unlockedSavedCardCount = kpiCounts.unlockedSavedCards
+
+    val filteredOrders = remember(nonCancelledOrders, orderMetaById, searchQuery, selectedFilter, matchedPreviewOrder) {
+        val q = searchQuery.trim().lowercase(Locale.US)
+        nonCancelledOrders.filter { ord ->
+            val meta = orderMetaById[ord.orderId]
+            val group = meta?.first ?: CheckoutPaymentGroup.PAY_NOW_ONLINE
+            val channel = meta?.second ?: ArrivalPaymentChannel.DOORSTEP_DELIVERY
+            val deliveryLabel = meta?.third.orEmpty()
             val matchesFilter = when (selectedFilter) {
                 "PENDING_ACTIVATION" -> group == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL && !ord.isCreditAlertConfirmed && !ord.arrivalPaymentActivated
                 "ACTIVATED" -> ord.arrivalPaymentActivated || ord.arrivalSavedCardUnlocked
@@ -169,20 +209,25 @@ fun AdminArrivalPaymentMonitorDashboard(
                 ord.orderId.lowercase(Locale.US).contains(q) ||
                 ord.paymentReference.lowercase(Locale.US).contains(q) ||
                 ord.deliveryAddress.lowercase(Locale.US).contains(q) ||
-                viewModel.resolveOrderDeliveryMethodLabel(ord).lowercase(Locale.US).contains(q) ||
+                deliveryLabel.lowercase(Locale.US).contains(q) ||
                 ((ord.arrivalPaymentActivated || matchedPreviewOrder?.orderId == ord.orderId) &&
                     ord.customerName.lowercase(Locale.US).contains(q))
             matchesFilter && matchesQuery
         }
     }
 
-    Column(
+    val streamedOrders = remember(filteredOrders, visibleOrderLimit) {
+        filteredOrders.take(visibleOrderLimit)
+    }
+
+    LazyColumn(
         modifier = modifier
-            .fillMaxWidth()
-            .padding(14.dp)
+            .fillMaxSize()
             .testTag("admin_arrival_payment_monitor_dashboard"),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "monitor_header_kpi") {
         // Header + KPI Summary
         Card(
             shape = RoundedCornerShape(16.dp),
@@ -264,15 +309,20 @@ fun AdminArrivalPaymentMonitorDashboard(
             }
         }
 
+        } // end monitor_header_kpi item
+
         if (monitorViewSection == "CENTRALIZED_FOLDERS") {
-            AdminCentralizedCustomerTrackingDashboard(
-                viewModel = viewModel,
-                orders = nonCancelledOrders,
-                unlockedOrderId = matchedPreviewOrder?.orderId.orEmpty()
-            )
+            item(key = "centralized_folders_only") {
+                AdminCentralizedCustomerTrackingDashboard(
+                    viewModel = viewModel,
+                    orders = nonCancelledOrders,
+                    unlockedOrderId = matchedPreviewOrder?.orderId.orEmpty()
+                )
+            }
         }
 
         if (monitorViewSection != "CENTRALIZED_FOLDERS") {
+        item(key = "monitor_quick_activation_card") {
         // Strict Unique Order ID / Batch ID Quick Activation & Batch Control Card
         Card(
             shape = RoundedCornerShape(16.dp),
@@ -552,6 +602,10 @@ fun AdminArrivalPaymentMonitorDashboard(
             }
         }
 
+        } // end monitor_quick_activation_card item
+
+        item(key = "monitor_search_and_filters") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // Monitoring Search & Filters
         OutlinedTextField(
             value = searchQuery,
@@ -589,25 +643,30 @@ fun AdminArrivalPaymentMonitorDashboard(
                 )
             }
         }
+        } // end search + filters Column
+        } // end monitor_search_and_filters item
 
         if (filteredOrders.isEmpty()) {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "No customer orders match the selected delivery / payment filter.",
-                    fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(18.dp)
-                )
+            item(key = "monitor_orders_empty") {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "No customer orders match the selected delivery / payment filter.",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
             }
         } else {
-            filteredOrders.forEach { ord ->
-                val paymentGroup = viewModel.resolveOrderPaymentGroup(ord)
-                val deliveryLabel = viewModel.resolveOrderDeliveryMethodLabel(ord)
-                val arrivalChannel = viewModel.resolveOrderArrivalChannel(ord)
+            items(streamedOrders, key = { "mon_ord_${it.orderId}" }) { ord ->
+                val meta = orderMetaById[ord.orderId]
+                val paymentGroup = meta?.first ?: viewModel.resolveOrderPaymentGroup(ord)
+                val arrivalChannel = meta?.second ?: viewModel.resolveOrderArrivalChannel(ord)
+                val deliveryLabel = meta?.third ?: viewModel.resolveOrderDeliveryMethodLabel(ord)
                 val podAcct = podAccounts[ord.orderId]
                 val acctNum = ord.virtualAccountNumber.ifBlank { podAcct?.accountNumber.orEmpty() }
                 val bankName = ord.virtualBankName.ifBlank { podAcct?.bankName.orEmpty() }
@@ -616,7 +675,7 @@ fun AdminArrivalPaymentMonitorDashboard(
                     ord.isCreditAlertConfirmed ||
                     matchedPreviewOrder?.orderId == ord.orderId
                 val arrivalEstimate = remember(ord.orderId, ord.sourcingOrigin, ord.itemsSummary, ord.createdAt, catalogProducts) {
-                    OrderArrivalEstimator.resolveArrivalEstimate(ord, catalogProducts)
+                    runCatching { OrderArrivalEstimator.resolveArrivalEstimate(ord, catalogProducts) }.getOrNull()
                 }
 
                 Card(
@@ -706,7 +765,11 @@ fun AdminArrivalPaymentMonitorDashboard(
                         }
 
                         Text(
-                            text = "Channel Mode: ${ord.cashlessPaymentMode.title} • Arrival (${arrivalEstimate.sourcingLabel}): ${arrivalEstimate.formattedDeadlineDate}",
+                            text = if (arrivalEstimate != null) {
+                                "Channel Mode: ${ord.cashlessPaymentMode.title} • Arrival (${arrivalEstimate.sourcingLabel}): ${arrivalEstimate.formattedDeadlineDate}"
+                            } else {
+                                "Channel Mode: ${ord.cashlessPaymentMode.title}"
+                            },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -888,15 +951,34 @@ fun AdminArrivalPaymentMonitorDashboard(
                     }
                 }
             }
+            if (filteredOrders.size > visibleOrderLimit) {
+                item(key = "monitor_orders_load_more") {
+                    OutlinedButton(
+                        onClick = { visibleOrderLimit += 20 },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_monitor_load_more_btn")
+                    ) {
+                        Text(
+                            text = "Load More Orders (${filteredOrders.size - visibleOrderLimit} remaining)",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
         }
         } // end monitorViewSection != CENTRALIZED_FOLDERS
 
         if (monitorViewSection == "UNIFIED") {
-            AdminCentralizedCustomerTrackingDashboard(
-                viewModel = viewModel,
-                orders = nonCancelledOrders,
-                unlockedOrderId = matchedPreviewOrder?.orderId.orEmpty()
-            )
+            item(key = "unified_centralized_folders") {
+                AdminCentralizedCustomerTrackingDashboard(
+                    viewModel = viewModel,
+                    orders = nonCancelledOrders,
+                    unlockedOrderId = matchedPreviewOrder?.orderId.orEmpty()
+                )
+            }
         }
     }
 
@@ -1239,9 +1321,8 @@ private fun OrderItemsWithImagesStrip(
     catalogProducts: List<Product>,
     tagPrefix: String
 ) {
-    val context = LocalContext.current
     val items = remember(order.orderId, order.itemsSummary, catalogProducts) {
-        OrderSlipFormatter.resolveOrderPackagingItems(order, catalogProducts)
+        runCatching { OrderSlipFormatter.resolveOrderPackagingItems(order, catalogProducts) }.getOrDefault(emptyList())
     }
     if (items.isEmpty()) {
         if (order.itemsSummary.isNotBlank()) {
@@ -1257,19 +1338,19 @@ private fun OrderItemsWithImagesStrip(
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         items.forEach { pkg ->
+            val imgRequest = ProductImageHelper.rememberImageRequest(
+                imageUrl = pkg.imageUrl,
+                category = pkg.category,
+                title = pkg.productTitle,
+                highRes = false
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 AsyncImage(
-                    model = ProductImageHelper.buildImageRequest(
-                        context = context,
-                        imageUrl = pkg.imageUrl,
-                        category = pkg.category,
-                        title = pkg.productTitle,
-                        highRes = false
-                    ),
+                    model = imgRequest,
                     contentDescription = pkg.productTitle,
                     contentScale = ContentScale.Crop,
                     filterQuality = FilterQuality.Medium,

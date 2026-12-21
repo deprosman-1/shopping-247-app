@@ -85,6 +85,7 @@ import com.example.data.model.OrderTrafficEvent
 import com.example.data.model.OrderTrafficStage
 import com.example.data.model.PickupStationPolicy
 import com.example.data.model.Product
+import com.example.data.model.ReturnRefundRequest
 import com.example.data.model.ReturnRefundStatus
 import com.example.data.model.UnfreezeReleaseBasis
 import com.example.data.model.formatDayDateTimeSeconds
@@ -107,6 +108,8 @@ private data class CustomerTrackingFolder(
     val customerEmail: String,
     val primaryAddress: String,
     val ordersOldestToLatest: List<Order>,
+    val orderPartnerBadgesById: Map<String, List<OrderPartnerBadgeInfo>>,
+    val orderTrafficEventsById: Map<String, List<OrderTrafficEvent>>,
     val isIdentityUnlocked: Boolean,
     val totalVolumeNaira: Double,
     val partnerBadges: List<OrderPartnerBadgeInfo>
@@ -124,16 +127,25 @@ fun AdminCentralizedCustomerTrackingDashboard(
     val catalogProducts by viewModel.allProducts.collectAsState()
     val partnerOrganizations by viewModel.partnerOrganizations.collectAsState()
     val trafficEventsMap by viewModel.orderTrafficEventsMap.collectAsState()
+    val returnRequests by viewModel.returnRequests.collectAsState()
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
     }
 
     var flowFilter by rememberSaveable { mutableStateOf("ALL") }
+    var visibleFolderLimit by remember(flowFilter) { mutableStateOf(15) }
     var actionFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     val expandedFolders = remember { mutableStateMapOf<String, Boolean>() }
 
+    val activeDisputeByOrderId = remember(returnRequests) {
+        returnRequests
+            .filter { it.status != ReturnRefundStatus.REFUNDED }
+            .associateBy { it.orderId }
+    }
+
     val customerFolders = remember(orders, flowFilter, unlockedOrderId, partnerOrganizations, catalogProducts, trafficEventsMap) {
         val activeOrders = orders.filter { it.status != OrderStatus.CANCELLED || it.disputeFlag }
+            .distinctBy { it.orderId }
             .filter { ord ->
                 when (flowFilter) {
                     "ONLINE_INSTANT" -> viewModel.resolveCustomerDeliveryPaymentFlow(ord) == CustomerDeliveryPaymentFlow.ONLINE_INSTANT_PAYMENT
@@ -163,9 +175,13 @@ fun AdminCentralizedCustomerTrackingDashboard(
                         o.isCreditAlertConfirmed ||
                         (unlockedOrderId.isNotBlank() && unlockedOrderId.equals(o.orderId, ignoreCase = true))
                 }
-                val badges = queued
-                    .flatMap { viewModel.resolveOrderPartnerBadges(it) }
-                    .distinctBy { it.partnerId }
+                val badgesByOrderId = queued.associate { o ->
+                    o.orderId to runCatching { viewModel.resolveOrderPartnerBadges(o) }.getOrDefault(emptyList())
+                }
+                val eventsByOrderId = queued.associate { o ->
+                    o.orderId to runCatching { viewModel.resolveOrderTrafficEvents(o) }.getOrDefault(emptyList())
+                }
+                val badges = badgesByOrderId.values.flatten().distinctBy { it.partnerId }
                 CustomerTrackingFolder(
                     folderKey = key,
                     folderTag = safeTag,
@@ -175,6 +191,8 @@ fun AdminCentralizedCustomerTrackingDashboard(
                     customerEmail = latestOrd.customerEmail,
                     primaryAddress = latestOrd.deliveryAddress,
                     ordersOldestToLatest = queued,
+                    orderPartnerBadgesById = badgesByOrderId,
+                    orderTrafficEventsById = eventsByOrderId,
                     isIdentityUnlocked = isUnlocked,
                     totalVolumeNaira = queued.sumOf { it.totalAmount },
                     partnerBadges = badges
@@ -284,9 +302,14 @@ fun AdminCentralizedCustomerTrackingDashboard(
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    customerFolders.forEach { folder ->
-                        // Privacy guard: keep unactivated PoA-only folders collapsed & masked until unlocked
-                        val isExpanded = expandedFolders[folder.folderKey] ?: folder.isIdentityUnlocked
+                    val autoExpandUnlocked = customerFolders.size <= 3
+                    val streamedFolders = customerFolders.take(visibleFolderLimit)
+                    streamedFolders.forEach { folder ->
+                        val hasUnlockedOrder = unlockedOrderId.isNotBlank() &&
+                            folder.ordersOldestToLatest.any { it.orderId.equals(unlockedOrderId, ignoreCase = true) }
+                        // Performance + privacy guard: on larger queues keep folders collapsed by default until tapped or matched by Order ID
+                        val defaultOpen = hasUnlockedOrder || (autoExpandUnlocked && folder.isIdentityUnlocked)
+                        val isExpanded = expandedFolders[folder.folderKey] ?: defaultOpen
                         val borderColor = if (folder.isIdentityUnlocked) PaystackTeal else AccentGold
 
                         Card(
@@ -410,8 +433,9 @@ fun AdminCentralizedCustomerTrackingDashboard(
                                             queuePosition = queueIdx + 1,
                                             totalInQueue = folder.ordersOldestToLatest.size,
                                             catalogProducts = catalogProducts,
-                                            trafficEvents = viewModel.resolveOrderTrafficEvents(ord),
-                                            partnerBadges = viewModel.resolveOrderPartnerBadges(ord),
+                                            trafficEvents = folder.orderTrafficEventsById[ord.orderId].orEmpty(),
+                                            partnerBadges = folder.orderPartnerBadgesById[ord.orderId].orEmpty(),
+                                            activeDisputeReq = activeDisputeByOrderId[ord.orderId],
                                             revealCustomerProfile = isOrderUnlocked,
                                             nairaFormat = nairaFormat,
                                             onActionResult = { ok, msg ->
@@ -422,6 +446,21 @@ fun AdminCentralizedCustomerTrackingDashboard(
                                     }
                                 }
                             }
+                        }
+                    }
+                    if (customerFolders.size > visibleFolderLimit) {
+                        OutlinedButton(
+                            onClick = { visibleFolderLimit += 15 },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("central_folders_load_more_btn")
+                        ) {
+                            Text(
+                                text = "Load More Customer Folders (${customerFolders.size - visibleFolderLimit} remaining)",
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -440,6 +479,7 @@ private fun CentralCustomerQueuedOrderCard(
     catalogProducts: List<Product>,
     trafficEvents: List<OrderTrafficEvent>,
     partnerBadges: List<OrderPartnerBadgeInfo>,
+    activeDisputeReq: ReturnRefundRequest?,
     revealCustomerProfile: Boolean,
     nairaFormat: NumberFormat,
     onActionResult: (Boolean, String) -> Unit
@@ -595,6 +635,7 @@ private fun CentralCustomerQueuedOrderCard(
                             flow = flow,
                             stages = stages,
                             eventsByStage = eventsByStage,
+                            activeDisputeReq = activeDisputeReq,
                             pinBoxInput = pinBoxInput,
                             onPinBoxChange = {
                                 pinBoxInput = it.filter { c -> c.isDigit() }.take(4)
@@ -623,6 +664,7 @@ private fun CentralCustomerQueuedOrderCard(
                             flow = flow,
                             stages = stages,
                             eventsByStage = eventsByStage,
+                            activeDisputeReq = activeDisputeReq,
                             pinBoxInput = pinBoxInput,
                             onPinBoxChange = {
                                 pinBoxInput = it.filter { c -> c.isDigit() }.take(4)
@@ -650,9 +692,8 @@ private fun CentralProfileAndOrderDetailsPane(
     nairaFormat: NumberFormat,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val items = remember(order.orderId, order.itemsSummary, catalogProducts) {
-        OrderSlipFormatter.resolveOrderPackagingItems(order, catalogProducts)
+        runCatching { OrderSlipFormatter.resolveOrderPackagingItems(order, catalogProducts) }.getOrDefault(emptyList())
     }
 
     Surface(
@@ -737,19 +778,19 @@ private fun CentralProfileAndOrderDetailsPane(
             )
             if (items.isNotEmpty()) {
                 items.forEach { pkg ->
+                    val imgRequest = ProductImageHelper.rememberImageRequest(
+                        imageUrl = pkg.imageUrl,
+                        category = pkg.category,
+                        title = pkg.productTitle,
+                        highRes = false
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         AsyncImage(
-                            model = ProductImageHelper.buildImageRequest(
-                                context = context,
-                                imageUrl = pkg.imageUrl,
-                                category = pkg.category,
-                                title = pkg.productTitle,
-                                highRes = false
-                            ),
+                            model = imgRequest,
                             contentDescription = pkg.productTitle,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -817,6 +858,7 @@ private fun CentralTrafficStepButtonsPane(
     flow: CustomerDeliveryPaymentFlow,
     stages: List<OrderTrafficStage>,
     eventsByStage: Map<OrderTrafficStage, OrderTrafficEvent>,
+    activeDisputeReq: ReturnRefundRequest?,
     pinBoxInput: String,
     onPinBoxChange: (String) -> Unit,
     pinBoxError: String,
@@ -1060,12 +1102,6 @@ private fun CentralTrafficStepButtonsPane(
         }
 
         // Section 4: Admin Policy-Breach Decline -> UNFREEZE/RELEASE + Live Paystack 4-Digit Confirmation PIN
-        val returnRequests by viewModel.returnRequests.collectAsState()
-        val activeDisputeReq = remember(returnRequests, order.orderId) {
-            returnRequests.firstOrNull {
-                it.orderId == order.orderId && it.status != ReturnRefundStatus.REFUNDED
-            }
-        }
         val isDisputedOrFrozen = activeDisputeReq != null ||
             order.disputeFlag ||
             order.escrowStatus == com.example.data.model.EscrowStatus.DISPUTED ||

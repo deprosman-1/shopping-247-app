@@ -262,14 +262,22 @@ fun AdminControlRoomScreen(
 ) {
     val context = LocalContext.current
     val initialAdminTab by viewModel.adminSelectedTab.collectAsState()
-    var selectedTab by rememberSaveable(initialAdminTab) { mutableIntStateOf(initialAdminTab) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(initialAdminTab.coerceIn(0, 15)) }
     // 0 = Live Store Catalog Cloud Uploads, 1 = Customer Order Files, 2 = Payment Receipts, 3 = Sales Analytics,
     // 4 = Supabase Cloud, 5 = Delivery Options, 6 = Promo Activation, 7 = Pre-Orders, 8 = Store & Security,
-    // 9 = Partners, 10 = Returns/Reviews/Support, 11 = Live Audio/Video, 12 = Expiry & Low Stock, 13 = Add New Products, 14 = Escrow Ledger
-    var isSectionFullScreen by remember(initialAdminTab) { mutableStateOf(initialAdminTab == 15) }
+    // 9 = Partners, 10 = Returns/Reviews/Support, 11 = Live Audio/Video, 12 = Expiry & Low Stock, 13 = Add New Products,
+    // 14 = Escrow Ledger, 15 = Delivery & Payment Monitor
+    var isSectionFullScreen by rememberSaveable { mutableStateOf(initialAdminTab == 15) }
     var productSubViewRequest by remember { mutableStateOf("CATALOG") }
     var productSubViewUploadedOnly by remember { mutableStateOf(false) }
     var productSubViewTrigger by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(initialAdminTab) {
+        val clamped = initialAdminTab.coerceIn(0, 15)
+        if (selectedTab != clamped) {
+            selectedTab = clamped
+        }
+    }
 
     LaunchedEffect(isSectionFullScreen) {
         viewModel.setFullScreen(isSectionFullScreen)
@@ -304,6 +312,23 @@ fun AdminControlRoomScreen(
     val offlineQueue by viewModel.offlineQueue.collectAsState()
     val hangingAlerts by viewModel.hangingAdminAlerts.collectAsState()
     val activeAdminAlertMessage by viewModel.activeAdminAlertMessage.collectAsState()
+    val productReviewsForBadge by viewModel.productReviews.collectAsState()
+    val liveCallStateForBadge by viewModel.liveCallState.collectAsState()
+    val escrowLedgerForBadge by viewModel.escrowLedger.collectAsState()
+
+    val reviewsCount = productReviewsForBadge.size
+    val escrowHeldCount = remember(escrowLedgerForBadge) {
+        escrowLedgerForBadge.count {
+            it.status == com.example.data.model.EscrowStatus.HELD ||
+                it.status == com.example.data.model.EscrowStatus.DELIVERY_CONFIRMED
+        }
+    }
+    val pendingArrivalCount = remember(orders) {
+        orders.count { order ->
+            viewModel.resolveOrderPaymentGroup(order) == com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL &&
+                !order.arrivalPaymentActivated
+        }
+    }
 
     val totalExpiryAndLowStockCount = remember(products) {
         products.count { it.expiryMonthsRemaining <= 0 || it.expiryMonthsRemaining in 1..3 || it.stockQuantity in 0..2 }
@@ -911,7 +936,6 @@ fun AdminControlRoomScreen(
                     icon = { Icon(Icons.Default.Handshake, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("admin_partners_hub_tab")
                 )
-                val reviewsCount = viewModel.productReviews.collectAsState().value.size
                 Tab(
                     selected = selectedTab == 10,
                     onClick = {
@@ -923,7 +947,6 @@ fun AdminControlRoomScreen(
                     icon = { Icon(Icons.Default.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("admin_returns_support_tab")
                 )
-                val liveCallState by viewModel.liveCallState.collectAsState()
                 Tab(
                     selected = selectedTab == 11,
                     onClick = {
@@ -932,7 +955,7 @@ fun AdminControlRoomScreen(
                         isSectionFullScreen = true
                     },
                     text = {
-                        val badge = if (liveCallState.incomingRequests.isNotEmpty()) " (${liveCallState.incomingRequests.size})" else ""
+                        val badge = if (liveCallStateForBadge.incomingRequests.isNotEmpty()) " (${liveCallStateForBadge.incomingRequests.size})" else ""
                         Text("Live Audio/Video$badge")
                     },
                     icon = { Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -966,10 +989,6 @@ fun AdminControlRoomScreen(
                     icon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("admin_add_new_products_tab")
                 )
-                val escrowHeldCount = viewModel.escrowLedger.collectAsState().value.count {
-                    it.status == com.example.data.model.EscrowStatus.HELD ||
-                        it.status == com.example.data.model.EscrowStatus.DELIVERY_CONFIRMED
-                }
                 Tab(
                     selected = selectedTab == 14,
                     onClick = {
@@ -981,12 +1000,6 @@ fun AdminControlRoomScreen(
                     icon = { Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("admin_escrow_ledger_tab")
                 )
-                val pendingArrivalCount = remember(orders) {
-                    orders.count { order ->
-                        viewModel.resolveOrderPaymentGroup(order) == com.example.data.model.CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL &&
-                            !order.arrivalPaymentActivated
-                    }
-                }
                 Tab(
                     selected = selectedTab == 15,
                     onClick = {

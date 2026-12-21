@@ -135,12 +135,7 @@ fun AdminEscrowLedgerSection(
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1000L)
-            liveNowMs = System.currentTimeMillis()
-        }
-    }
+    val liveNowMinuteBucket = liveNowMs / 60_000L
 
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
@@ -151,15 +146,15 @@ fun AdminEscrowLedgerSection(
 
     val ordersById = remember(orders) { orders.associateBy { it.orderId } }
     val partnerSummaries = remember(orders, ledgerEntries, escrowPayouts) {
-        viewModel.getAllPartnerEscrowSummaries()
+        viewModel.getAllPartnerEscrowSummaries().distinctBy { it.partnerId }
     }
     val shoppappDirectSummary = remember(orders, ledgerEntries, escrowPayouts) {
         viewModel.getShoppappDirectEscrowSummary()
     }
     val customerSummaries = remember(orders, ledgerEntries) {
-        viewModel.computeCustomerEscrowSummaries()
+        viewModel.computeCustomerEscrowSummaries().distinctBy { it.customerId }
     }
-    val masterMetrics = remember(selectedPeriod, drilldownPartnerId, orders, ledgerEntries, partnerTransactions, partnerOrganizations, liveNowMs) {
+    val masterMetrics = remember(selectedPeriod, drilldownPartnerId, orders, ledgerEntries, partnerTransactions, partnerOrganizations, liveNowMinuteBucket) {
         viewModel.computeAdminMasterEscrowMetrics(
             period = selectedPeriod,
             partnerFilterId = drilldownPartnerId,
@@ -250,6 +245,12 @@ fun AdminEscrowLedgerSection(
     }
     val inspectionEntries = remember(combinedEntries) {
         combinedEntries.filter { it.cashlessState == CashlessEscrowState.IN_ESCROW_1HR_INSPECTION }
+    }
+    LaunchedEffect(inspectionEntries.isNotEmpty()) {
+        while (inspectionEntries.isNotEmpty()) {
+            delay(1000L)
+            liveNowMs = System.currentTimeMillis()
+        }
     }
     val releasedEntries = remember(combinedEntries) {
         combinedEntries.filter { it.cashlessState == CashlessEscrowState.RELEASED || it.status == EscrowStatus.RELEASED }

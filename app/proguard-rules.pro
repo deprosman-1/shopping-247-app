@@ -13,9 +13,14 @@
     @androidx.annotation.Keep <fields>;
 }
 
-# Preserve Domain & Room Models
+# Preserve Domain, Remote DTOs & Room Models
 -keep class com.example.data.model.** { *; }
+-keep class com.example.data.remote.** { *; }
 -keep class com.example.data.local.** { *; }
+-keepclassmembers enum com.example.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
 -keepclassmembers class * extends androidx.room.RoomDatabase {
     public ** *Dao();
 }
@@ -30,9 +35,10 @@
     public <fields>;
 }
 
-# OkHttp / Retrofit
+# OkHttp / Retrofit / Coil
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-dontwarn coil.**
 -dontwarn javax.annotation.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
