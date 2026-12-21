@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Schedule
@@ -82,7 +83,10 @@ import com.example.data.model.OrderPartnerBadgeInfo
 import com.example.data.model.OrderStatus
 import com.example.data.model.OrderTrafficEvent
 import com.example.data.model.OrderTrafficStage
+import com.example.data.model.PickupStationPolicy
 import com.example.data.model.Product
+import com.example.data.model.ReturnRefundStatus
+import com.example.data.model.UnfreezeReleaseBasis
 import com.example.data.model.formatDayDateTimeSeconds
 import com.example.ui.theme.AccentGold
 import com.example.ui.theme.CyberCyan
@@ -1052,6 +1056,216 @@ private fun CentralTrafficStepButtonsPane(
                         ) { ok, msg -> onActionResult(ok, msg) }
                     }
                 )
+            }
+        }
+
+        // Section 4: Admin Policy-Breach Decline -> UNFREEZE/RELEASE + Live Paystack 4-Digit Confirmation PIN
+        val returnRequests by viewModel.returnRequests.collectAsState()
+        val activeDisputeReq = remember(returnRequests, order.orderId) {
+            returnRequests.firstOrNull {
+                it.orderId == order.orderId && it.status != ReturnRefundStatus.REFUNDED
+            }
+        }
+        val isDisputedOrFrozen = activeDisputeReq != null ||
+            order.disputeFlag ||
+            order.escrowStatus == com.example.data.model.EscrowStatus.DISPUTED ||
+            order.cashlessState == com.example.data.model.CashlessEscrowState.DISPUTED_HOLD
+        var selectedBreachBasis by remember(order.orderId) {
+            mutableStateOf<UnfreezeReleaseBasis?>(null)
+        }
+        var adminUnfreezeNote by remember(order.orderId) { mutableStateOf("") }
+        var issuedAdminPin by remember(order.orderId, activeDisputeReq?.unfreezePinIssued) {
+            mutableStateOf(
+                if (activeDisputeReq?.unfreezeRequestedBy == "ADMIN") activeDisputeReq.unfreezePinIssued else ""
+            )
+        }
+        var adminPinInput by remember(order.orderId) { mutableStateOf("") }
+        var adminUnfreezeError by remember(order.orderId) { mutableStateOf("") }
+        val isAlreadyUnfrozenAndReleased = activeDisputeReq?.status == ReturnRefundStatus.DECLINED &&
+            (activeDisputeReq.unfreezePinConfirmedAt > 0L || order.escrowStatus == com.example.data.model.EscrowStatus.RELEASED)
+
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = Color(0xFF7C3AED).copy(alpha = 0.08f),
+            border = BorderStroke(1.dp, Color(0xFF7C3AED).copy(alpha = 0.55f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("central_admin_unfreeze_panel_${order.orderId}")
+        ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.LockOpen, contentDescription = null, tint = Color(0xFF7C3AED), modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "ADMIN DECLINE & UNFREEZE/RELEASE (POLICY BREACH / SECTION b ONLY)",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFF7C3AED)
+                    )
+                }
+                Text(
+                    text = PickupStationPolicy.RETURN_POLICY_ENFORCEMENT_MANDATE,
+                    fontSize = 9.2.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    UnfreezeReleaseBasis.entries.forEach { basis ->
+                        val selected = selectedBreachBasis == basis
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                selectedBreachBasis = if (selected) null else basis
+                                adminUnfreezeError = ""
+                            },
+                            label = { Text(basis.code, fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("central_breach_chip_${order.orderId}_${basis.name}")
+                        )
+                    }
+                }
+                selectedBreachBasis?.let { basis ->
+                    Text(
+                        text = basis.label,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CyberCyan
+                    )
+                }
+
+                OutlinedTextField(
+                    value = adminUnfreezeNote,
+                    onValueChange = { adminUnfreezeNote = it },
+                    label = { Text("Admin Verification Finding (Damage / Wrong Usage / >24h)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("central_unfreeze_note_${order.orderId}")
+                )
+
+                Button(
+                    enabled = isDisputedOrFrozen && !isAlreadyUnfrozenAndReleased,
+                    onClick = {
+                        viewModel.requestAdminDeclineUnfreezePin(
+                            orderId = order.orderId,
+                            breachBasis = selectedBreachBasis,
+                            adminNote = adminUnfreezeNote
+                        ) { ok, pin, msg ->
+                            if (ok) {
+                                issuedAdminPin = pin
+                                adminUnfreezeError = ""
+                            } else {
+                                adminUnfreezeError = msg
+                            }
+                            onActionResult(ok, msg)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF7C3AED),
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("central_unfreeze_release_btn_${order.orderId}")
+                ) {
+                    Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("UNFREEZE/RELEASE", fontSize = 11.5.sp, fontWeight = FontWeight.Black)
+                }
+
+                if (issuedAdminPin.length == 4 && !isAlreadyUnfrozenAndReleased) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = PaystackTeal.copy(alpha = 0.14f),
+                        border = BorderStroke(1.2.dp, PaystackTeal),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Paystack 4-Digit UNFREEZE/RELEASE Confirmation PIN: $issuedAdminPin",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                color = PaystackTeal,
+                                modifier = Modifier.testTag("central_unfreeze_pin_display_${order.orderId}")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = adminPinInput,
+                                    onValueChange = {
+                                        adminPinInput = it.filter { c -> c.isDigit() }.take(4)
+                                        if (adminUnfreezeError.isNotBlank()) adminUnfreezeError = ""
+                                    },
+                                    label = { Text("Admin Unfreeze PIN") },
+                                    placeholder = { Text(issuedAdminPin) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("central_unfreeze_pin_input_${order.orderId}")
+                                )
+                                Button(
+                                    enabled = issuedAdminPin.length == 4 && adminPinInput.length == 4,
+                                    onClick = {
+                                        viewModel.confirmAdminUnfreezePinWithPaystack(
+                                            orderId = order.orderId,
+                                            pinInput = adminPinInput
+                                        ) { ok, msg ->
+                                            if (ok) {
+                                                adminPinInput = ""
+                                                adminUnfreezeError = ""
+                                            } else {
+                                                adminUnfreezeError = msg
+                                            }
+                                            onActionResult(ok, msg)
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = SuccessGreen,
+                                        contentColor = PaystackNavy
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 50.dp)
+                                        .testTag("central_unfreeze_pin_send_btn_${order.orderId}")
+                                ) {
+                                    Text("Send PIN ($issuedAdminPin)", fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isAlreadyUnfrozenAndReleased) {
+                    Text(
+                        text = "✓ Unfreeze/Release Settled (${activeDisputeReq?.unfreezePayoutRef.orEmpty()}) — Shoppapp/Partner split completed.",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = SuccessGreen,
+                        modifier = Modifier.testTag("central_unfreeze_settled_${order.orderId}")
+                    )
+                }
+
+                if (adminUnfreezeError.isNotBlank()) {
+                    Text(
+                        text = adminUnfreezeError,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color(0xFFDC2626),
+                        modifier = Modifier.testTag("central_unfreeze_pin_error_${order.orderId}")
+                    )
+                }
             }
         }
     }

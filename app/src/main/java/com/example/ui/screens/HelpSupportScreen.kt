@@ -544,7 +544,8 @@ fun HelpSupportScreen(
                     }
                 }
                 item {
-                    Card(shape = RoundedCornerShape(14.dp)) {
+                    val hasAcceptedPolicy by viewModel.hasAcceptedGeneralPolicy.collectAsState()
+                    Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.testTag("help_general_return_policy_card")) {
                         Column(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -552,16 +553,49 @@ fun HelpSupportScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Terms of Sale & Partner Hosting", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                Text("General Shoppapp Policy & Updated Return Policy", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                            }
+                            com.example.data.model.PickupStationPolicy.GENERAL_POLICY_CLAUSES.forEach { clause ->
+                                Text(
+                                    text = clause,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                             Text(
-                                text = "1. Order Confirmation: Bank/POS transfers are verified before dispatch; Payment on Delivery orders use a Paystack one-time generated account confirmed by the dispatch rider before handover.\n" +
-                                    "2. Order Changes, Substitution & Cancellations: Product substitution, order modifications, and cancellations must be made within 1 hour of placing your order using the live 1-hour countdown actions; after 1 hour, those options auto-inactivate.\n" +
-                                    "3. Returns & Refunds: Eligible items may be submitted for return/refund within 24 hours of delivery with clear photo documentation.\n" +
-                                    "4. Partner Sellers: Verified partner business items hosted on Shoppapp follow identical warranty, delivery ETA, and customer protection standards.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Updated Shoppapp Return & Refund Policy (Sections a–e):",
+                                fontWeight = FontWeight.Black,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
                             )
+                            com.example.data.model.PickupStationPolicy.RETURN_POLICY_RULES.forEach { rule ->
+                                Text(
+                                    text = "• $rule",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (rule == com.example.data.model.PickupStationPolicy.RETURN_POLICY_ENFORCEMENT_MANDATE) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    viewModel.acceptGeneralAndReturnPolicyAfterSignUp {
+                                        Toast.makeText(context, "Shoppapp General & Return Policy Accepted!", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                enabled = !hasAcceptedPolicy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("help_policy_i_read_and_accept_button")
+                            ) {
+                                Text(
+                                    text = if (hasAcceptedPolicy) "✓ Policy Read & Accepted" else "I READ AND ACCEPT",
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
                         }
                     }
                 }

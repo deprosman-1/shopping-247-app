@@ -217,7 +217,7 @@ fun AdminGlobalTimeframeAndSplitPanel(
                         Text(nairaFormat.format(masterMetrics.totalLockedInEscrowNaira), fontSize = 12.sp, fontWeight = FontWeight.Black, color = PaystackTeal)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Frozen Disputed Funds (30-Day SLA)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
+                        Text("Frozen Disputed Funds (7-Day SLA)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
                         Text(nairaFormat.format(masterMetrics.frozenDisputedFundsNaira), fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color(0xFFEF4444))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

@@ -123,7 +123,7 @@ fun SynchronizedDisputeResolutionPanel(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = when (role.uppercase()) {
-                            "PARTNER" -> "PARTNER DISPUTE & 30-DAY ESCROW FREEZE TRACKER (${scopedRequests.size})"
+                            "PARTNER" -> "PARTNER DISPUTE & 7-DAY REFUND / 24H RETURN TRACKER (${scopedRequests.size})"
                             "ADMIN" -> "DISPUTE RESOLUTION & CUSTOMER-FIRST PAYSTACK RULINGS (${scopedRequests.size})"
                             else -> "LIVE DISPUTE RESOLUTION & REFUND TRACKER (${scopedRequests.size})"
                         },
@@ -249,7 +249,7 @@ fun SynchronizedDisputeResolutionPanel(
                                         Icon(Icons.Default.LockClock, contentDescription = null, tint = AccentGold, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "Paystack Escrow Frozen beyond 1-hr release • 30-Day Resolution SLA Remaining: ${remDays}d ${remHours}h",
+                                            text = "Paystack Escrow Frozen beyond 1-hr release • 7-Day Refund SLA Remaining: ${remDays}d ${remHours}h",
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.Black,
                                             color = AccentGold

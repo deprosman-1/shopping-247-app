@@ -251,7 +251,10 @@ object PickupStationPolicy {
     const val TOTAL_PICKUP_WORKING_DAYS = FREE_PICKUP_WORKING_DAYS + ADDITIONAL_GRACE_WORKING_DAYS
     const val DEFAULT_LATE_PICKUP_FEE_NAIRA = 1500.0
     const val RETURN_ELIGIBLE_HOURS = 24
-    const val RETURN_RESOLUTION_WORKING_DAYS = 30
+    const val RETURN_RESOLUTION_DAYS = 7
+    const val RETURN_RESOLUTION_WORKING_DAYS = 7
+    const val SEVEN_DAYS_REFUND_WINDOW_MS = 7L * 86_400_000L
+    const val TWENTY_FOUR_HOURS_RETURN_MS = 24L * 3_600_000L
     const val LOCAL_ARRIVAL_WORKING_DAYS = 14
 
     val CONDITIONS_RULES: List<String> = listOf(
@@ -261,11 +264,23 @@ object PickupStationPolicy {
         "Pickup window is 5 working days with daily countdown alerts. For Payment on Arrival customers, after 5 working days an extra 3-day window triggers with automatic capture of the Admin-configured holding fee before cancellation. For Instant Payment Online customers, unpicked orders are automatically cancelled right after 5 working days ('Order Cancelled, reorder products')."
     )
 
+    const val RETURN_POLICY_ENFORCEMENT_MANDATE: String =
+        "ONLY ON THE BASIS OF BREACH OF AGREEMENT TO COMPLY TO THIS SHOPPAPP RETURN POLICY RULES AND SECTION (B) OF THIS POLICY SHALL SHOPPAPP ADMIN INITIATE UNFREEZE/RELEASE OF FROZEN FUNDS. OUTSIDE OF THIS, SECTION (A) RULE SHALL BE APPLIED AT DEFAULT."
+
     val RETURN_POLICY_RULES: List<String> = listOf(
-        "Eligible only for: (1) physical damage during transportation or malfunctioning, or (2) inaccurate ordered product specifications against delivered product (brand, size, colour).",
-        "Returns must be initiated within 24 hours of delivery/collection, with ZERO signs of additional or self-inflicted damage/malfunction in customer custody.",
-        "Shoppapp always tests and verifies products before dispatch in good condition; claims without valid proof are not accepted.",
-        "Verified returned products take a minimum of 30 working days for a refund or replacement, with live status notifications sent to the customer."
+        "(a) 7-Day Verified Refund Default Rule: Refund for all verified refund requests that comply with the Shoppapp Return Policy will be made within 7 days from the time of refund request.",
+        "(b) Customer Minor-Issue Acceptance & Unfreeze/Release: If a customer sees the issue raised in the delivered product and considers it a minor issue and wishes to accept the product after contacting the Shoppapp Admin for explanations and gets satisfied with the reasons expressed by Shoppapp Admin, the customer willingly declares to permit automatic unfreezing of fund and release via the UNFREEZE/RELEASE button and Paystack 4-digit confirmation PIN.",
+        "(c) Exact Delivered Product Image / Screenshot Requirement: Customer must attach a downloaded image of the delivered product or a screenshot image of the product. When the customer attaches and uploads another image other than the exact image or screenshot image of the delivered product, upload is rejected ('wrong image upload') and Shoppapp Admin will be compelled to reject the refund request and immediately demand Paystack to unfreeze/release the fund and complete Shoppapp/Partner split process.",
+        "(d) Invalid / Customer-Caused Reasons Decline: When Admin declines customer refund request after verifying customer reasons for refund request and finds it unrelated to the outlined reasons listed in the Return Policy (physical damage by transportation, order discrepancy, or product malfunction) — such as physical damage caused by customer, wrong handling, or wrong usage — Admin initiates Paystack UNFREEZE/RELEASE with 4-digit PIN verification to complete Shoppapp/Partner split.",
+        "(e) 24-Hour Request & Pickup Station Return Rule: Every product refund request must be made within 24 hours, within which the affected product shall be returned back to the Shoppapp Pickup Station where the product was delivered from. Failure to comply to this policy rule will attract immediate demand by Shoppapp Admin to unfreeze/release the fund and complete Shoppapp/Partner split process.",
+        RETURN_POLICY_ENFORCEMENT_MANDATE
+    )
+
+    val GENERAL_POLICY_CLAUSES: List<String> = listOf(
+        "1. Account, Privacy & Paystack PCI-DSS Security: Shoppapp collects only information required for order fulfillment and payment verification via Paystack. Card numbers, CVVs, and PINs are processed strictly inside Paystack's PCI-DSS Level 1 encrypted portal.",
+        "2. 1-Hour Modification & Inspection Window: Order substitutions and cancellations close 1 hour after submission. Upon delivery/collection, a 1-hour Paystack escrow lock/inspection timer applies unless frozen by a Refund Request.",
+        "3. Pickup Station & Payment on Arrival Rules: Valid Order Package IDs and verified 4-digit Paystack PINs confirm collection. Uncollected Pickup Station items follow the 5-working-day free hold (+3 working days POA holding fee) policy.",
+        "4. Updated Shoppapp Return & Refund Policy (7-Day Refund • 24-Hour Pickup Return): All verified, compliant refund claims settle within 7 days (Section a). Refunds require exact delivered product image/screenshot proof (Section c) and return to the originating Pickup Station within 24 hours (Section e). Mutual minor-issue unfreezing (Section b) or Admin breach decline (Sections c, d, e) triggers Paystack 4-digit PIN UNFREEZE/RELEASE."
     )
 
     fun countWorkingDaysElapsed(startMillis: Long, endMillis: Long): Int {

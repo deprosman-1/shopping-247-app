@@ -292,11 +292,28 @@ fun CustomerOrderTrackingPage(
 
     refundClaimOrderTarget?.let { targetOrder ->
         val prevBankReq = customerDisputes.firstOrNull { it.bankName.isNotBlank() && it.accountNumber.isNotBlank() }
+        val activeReqForOrder = customerDisputes.firstOrNull {
+            it.orderId == targetOrder.orderId && it.status != com.example.data.model.ReturnRefundStatus.REFUNDED
+        }
         RequestRefundClaimDialog(
             order = targetOrder,
             defaultBankName = prevBankReq?.bankName.orEmpty(),
             defaultAccountNumber = prevBankReq?.accountNumber.orEmpty(),
             defaultAccountName = prevBankReq?.accountName.orEmpty().ifBlank { targetOrder.customerName },
+            existingReturnRequest = activeReqForOrder,
+            onVerifyEvidenceUri = { uri, media ->
+                viewModel.verifyDeliveredProductEvidenceUri(targetOrder, uri, media)
+            },
+            onRequestUnfreezePin = { onResult ->
+                viewModel.requestCustomerUnfreezeReleasePin(orderId = targetOrder.orderId, onResult = onResult)
+            },
+            onConfirmUnfreezePin = { pinInput, onResult ->
+                viewModel.confirmCustomerUnfreezePinWithPaystack(orderId = targetOrder.orderId, pinInput = pinInput) { ok, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    onResult(ok, msg)
+                    if (ok) refundClaimOrderTarget = null
+                }
+            },
             onDismiss = { refundClaimOrderTarget = null },
             onSubmitClaim = { reasons, details, proofUri, mediaType, choice, bankName, acctNum, acctName ->
                 viewModel.submitCustomerRefundDisputeFreeze(
@@ -308,7 +325,8 @@ fun CustomerOrderTrackingPage(
                     refundChoice = choice,
                     bankName = bankName,
                     accountNumber = acctNum,
-                    accountName = acctName
+                    accountName = acctName,
+                    requireProofImage = true
                 ) { ok, msg ->
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     if (ok) refundClaimOrderTarget = null
@@ -1390,12 +1408,14 @@ private fun TrackedOrderDetailCard(
                 }
             }
 
-            if (!hasExistingRefundClaim && (
+            val canOpenRefundOrUnfreeze = (
+                (!hasExistingRefundClaim && (
                     order.status == OrderStatus.DELIVERED ||
                         order.escrowStatus == EscrowStatus.HELD ||
                         order.escrowStatus == EscrowStatus.DELIVERY_CONFIRMED
-                    )
-            ) {
+                    )) || order.escrowStatus == EscrowStatus.DISPUTED
+                ) && order.escrowStatus != EscrowStatus.REFUNDED && order.status != OrderStatus.CANCELLED
+            if (canOpenRefundOrUnfreeze) {
                 OutlinedButton(
                     onClick = onOpenRequestRefund,
                     border = BorderStroke(1.2.dp, AccentGold.copy(alpha = 0.75f)),
@@ -1407,7 +1427,12 @@ private fun TrackedOrderDetailCard(
                 ) {
                     Icon(Icons.Default.AssignmentReturn, contentDescription = null, tint = AccentGold, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Request Refund (Freeze Paystack Escrow)", fontSize = 12.sp, fontWeight = FontWeight.Black, color = AccentGold)
+                    Text(
+                        text = if (hasExistingRefundClaim) "Manage Refund / Unfreeze Escrow (Section b)" else "Request Refund (Freeze Paystack Escrow)",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        color = AccentGold
+                    )
                 }
             }
         }

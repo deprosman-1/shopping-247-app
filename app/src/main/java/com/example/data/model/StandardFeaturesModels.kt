@@ -45,6 +45,25 @@ enum class RefundSettlementChoice(val label: String) {
     REUSE_AFTER_CUSTOMER_CREDIT("Reuse money to purchase another item")
 }
 
+enum class UnfreezeReleaseBasis(val code: String, val label: String) {
+    CUSTOMER_MINOR_ISSUE_SECTION_B(
+        "Section (b)",
+        "Section (b): Customer accepted minor issue after Admin explanation & authorized Unfreeze/Release"
+    ),
+    WRONG_IMAGE_UPLOAD_SECTION_C(
+        "Section (c)",
+        "Section (c): Customer uploaded non-matching / wrong product image instead of exact delivered product image/screenshot"
+    ),
+    UNRELATED_OR_CUSTOMER_DAMAGE_SECTION_D(
+        "Section (d)",
+        "Section (d): Reason unrelated to Return Policy (physical damage caused by customer, wrong handling, or wrong usage)"
+    ),
+    LATE_PICKUP_RETURN_BREACH_SECTION_E(
+        "Section (e)",
+        "Section (e): Product not returned to Pickup Station within 24 hours of refund request"
+    )
+}
+
 @Immutable
 data class ReturnRefundRequest(
     val id: String = "RET-${UUID.randomUUID().toString().take(6).uppercase()}",
@@ -75,7 +94,14 @@ data class ReturnRefundRequest(
     val customerFirstSettledAt: Long = 0L,
     val adminCommissionForfeited: Boolean = false,
     val partnerCommissionForfeited: Boolean = false,
-    val resolvedAt: Long = 0L
+    val resolvedAt: Long = 0L,
+    val imageVerificationStatus: String = "VERIFIED_DELIVERED_IMAGE",
+    val unfreezeBasis: UnfreezeReleaseBasis? = null,
+    val unfreezePinIssued: String = "",
+    val unfreezePinIssuedAt: Long = 0L,
+    val unfreezeRequestedBy: String = "",
+    val unfreezePinConfirmedAt: Long = 0L,
+    val unfreezePayoutRef: String = ""
 )
 
 enum class SupportTicketStatus(val label: String) {

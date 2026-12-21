@@ -718,11 +718,28 @@ fun OrdersReceiptsScreen(
                 val prevBankReq = returnRequests.firstOrNull {
                     it.customerId == (currentCustomer?.id ?: targetOrder.customerId) && it.bankName.isNotBlank()
                 }
+                val activeReqForOrder = returnRequests.firstOrNull {
+                    it.orderId == targetOrder.orderId && it.status != com.example.data.model.ReturnRefundStatus.REFUNDED
+                }
                 RequestRefundClaimDialog(
                     order = targetOrder,
                     defaultBankName = prevBankReq?.bankName.orEmpty(),
                     defaultAccountNumber = prevBankReq?.accountNumber.orEmpty(),
                     defaultAccountName = prevBankReq?.accountName.orEmpty().ifBlank { targetOrder.customerName },
+                    existingReturnRequest = activeReqForOrder,
+                    onVerifyEvidenceUri = { uri, media ->
+                        viewModel.verifyDeliveredProductEvidenceUri(targetOrder, uri, media)
+                    },
+                    onRequestUnfreezePin = { onResult ->
+                        viewModel.requestCustomerUnfreezeReleasePin(orderId = targetOrder.orderId, onResult = onResult)
+                    },
+                    onConfirmUnfreezePin = { pinInput, onResult ->
+                        viewModel.confirmCustomerUnfreezePinWithPaystack(orderId = targetOrder.orderId, pinInput = pinInput) { ok, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            onResult(ok, msg)
+                            if (ok) returningOrder = null
+                        }
+                    },
                     onDismiss = { returningOrder = null },
                     onSubmitClaim = { reasons, details, proofUri, mediaType, choice, bankName, acctNum, acctName ->
                         viewModel.submitCustomerRefundDisputeFreeze(
@@ -734,7 +751,8 @@ fun OrdersReceiptsScreen(
                             refundChoice = choice,
                             bankName = bankName,
                             accountNumber = acctNum,
-                            accountName = acctName
+                            accountName = acctName,
+                            requireProofImage = true
                         ) { ok, msg ->
                             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                             if (ok) returningOrder = null
@@ -1141,10 +1159,15 @@ private fun OrderReceiptCard(
                         }
                     }
 
-                    val canRequestRefund = existingReturn == null && (
+                    val canRequestRefund = (
+                        existingReturn == null ||
+                            (existingReturn.status != com.example.data.model.ReturnRefundStatus.REFUNDED &&
+                                order.escrowStatus == EscrowStatus.DISPUTED)
+                        ) && (
                         order.status == OrderStatus.DELIVERED ||
                             order.escrowStatus == EscrowStatus.HELD ||
-                            order.escrowStatus == EscrowStatus.DELIVERY_CONFIRMED
+                            order.escrowStatus == EscrowStatus.DELIVERY_CONFIRMED ||
+                            order.escrowStatus == EscrowStatus.DISPUTED
                         )
                     if (canRequestRefund) {
                         OutlinedButton(
@@ -1157,7 +1180,12 @@ private fun OrderReceiptCard(
                         ) {
                             Icon(Icons.Default.AssignmentReturn, contentDescription = null, tint = AccentGold, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Request Refund", fontSize = 11.5.sp, color = AccentGold, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (existingReturn != null) "Manage Refund / Unfreeze" else "Request Refund",
+                                fontSize = 11.5.sp,
+                                color = AccentGold,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
 

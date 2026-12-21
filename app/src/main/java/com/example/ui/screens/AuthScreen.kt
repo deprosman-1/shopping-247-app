@@ -168,6 +168,8 @@ fun AuthScreen(
     var showAddAddressDialog by remember { mutableStateOf(false) }
     var showChangeLocationDialog by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
+    val pendingPostSignUpPolicyPrompt by viewModel.pendingPostSignUpPolicyPrompt.collectAsState()
+    val hasAcceptedGeneralPolicy by viewModel.hasAcceptedGeneralPolicy.collectAsState()
 
     val deliveredOrderedCount = remember(allOrders, allProducts) {
         val delivered = allOrders.filter { it.status == OrderStatus.DELIVERED }
@@ -1060,6 +1062,16 @@ fun AuthScreen(
                                 ) {
                                     Text("Create Account", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 }
+                                OutlinedButton(
+                                    onClick = { viewModel.openGeneralPolicyAcceptancePrompt() },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("auth_view_general_policy_button"),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Read General Shoppapp & Return Policy", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
 
                             OutlinedButton(
@@ -1199,6 +1211,80 @@ fun AuthScreen(
                 ShareAppDialog(
                     onDismiss = { showQrDialog = false },
                     viewModel = viewModel
+                )
+            }
+
+            if (pendingPostSignUpPolicyPrompt) {
+                AlertDialog(
+                    onDismissRequest = {},
+                    title = {
+                        Text(
+                            text = "Shoppapp General Policy & Updated Return Policy",
+                            fontWeight = FontWeight.Black,
+                            fontSize = 16.sp
+                        )
+                    },
+                    text = {
+                        Column(
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .testTag("post_signup_policy_dialog"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Please read Shoppapp's General Policy and Updated Return & Refund Policy carefully and click \"I READ AND ACCEPT\" below to complete your sign-up onboarding.",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            HorizontalDivider()
+                            Text(
+                                text = "GENERAL SHOPPAPP POLICY",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            com.example.data.model.PickupStationPolicy.GENERAL_POLICY_CLAUSES.forEach { clause ->
+                                Text(text = clause, fontSize = 11.sp, lineHeight = 15.sp)
+                            }
+                            HorizontalDivider()
+                            Text(
+                                text = "UPDATED RETURN & REFUND POLICY (7-DAY REFUND • 24H RETURN)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                color = AccentGold
+                            )
+                            com.example.data.model.PickupStationPolicy.RETURN_POLICY_RULES.forEach { rule ->
+                                val isMandate = rule == com.example.data.model.PickupStationPolicy.RETURN_POLICY_ENFORCEMENT_MANDATE
+                                Text(
+                                    text = if (isMandate) rule else "• $rule",
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 14.5.sp,
+                                    fontWeight = if (isMandate) FontWeight.Black else FontWeight.Normal,
+                                    color = if (isMandate) Color(0xFFDC2626) else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                viewModel.acceptGeneralAndReturnPolicyAfterSignUp {
+                                    Toast.makeText(context, "✅ Shoppapp General & Return Policy accepted!", Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SuccessGreen,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("policy_i_read_and_accept_button")
+                        ) {
+                            Text("I READ AND ACCEPT", fontWeight = FontWeight.Black, fontSize = 13.sp)
+                        }
+                    }
                 )
             }
         }

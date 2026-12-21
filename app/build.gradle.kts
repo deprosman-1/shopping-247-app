@@ -130,6 +130,7 @@ dependencies {
 
 tasks.withType<Test> {
   failFast = true
+  maxHeapSize = "2048m"
   timeout.set(Duration.ofMinutes(5))
   val robolectricJarName = "android-all-instrumented-16-robolectric-13921718-i7.jar"
   val candidateRobolectricDirs = listOfNotNull(

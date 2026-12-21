@@ -38,7 +38,7 @@ enum class PartnerTransactionType(val label: String) {
     HOSTING_FEE_AUTO_DEBIT_SUCCESS("1st-of-Month Paystack Hosting Fee Debit -> Admin"),
     CATALOG_LOCKED_HOSTING_UNPAID("CATALOG LOCKED — HOSTING FEE UNPAID"),
     CATALOG_UNLOCKED_HOSTING_PAID("Catalog Unlocked • Hosting Fee Paid"),
-    DISPUTE_ESCROW_FROZEN("Customer Dispute Freeze • 30-Day Window"),
+    DISPUTE_ESCROW_FROZEN("Customer Dispute Freeze • 7-Day Window"),
     CUSTOMER_FIRST_REFUND_SETTLED("Customer-First Refund Settled • Split Forfeited")
 }
 

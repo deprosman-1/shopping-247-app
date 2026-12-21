@@ -126,7 +126,7 @@ object PartnerDocumentExporter {
             "Sec 5.1 Official Business Account & N100,000 Residual Balance: Verifiable official business bank account holding >= N100,000.00 min residual balance.",
             "Sec 5.2 Automated Paystack Hosting Debit: Paystack auto-debits Monthly Hosting Fee from Partner business account into Admin official account on the 1st of every new hosting month.",
             "Sec 5.3 Catalog Pause & Lock on Insufficient Funds: Insufficient funds on Day 1 triggers immediate CATALOG LOCKED - HOSTING FEE UNPAID until credited and deducted.",
-            "Sec 5.4 Escrow Freeze & Customer-First Refund: 1-hr inspection window freezes immediately on Customer Request Refund (30-day SLA); winning claims pay Customer FIRST & forfeit split commissions.",
+            "Sec 5.4 Escrow Freeze & Customer-First Refund: 1-hr inspection window freezes immediately on Customer Request Refund (7-day SLA; 24h pickup station return rules a-e); winning claims pay Customer FIRST & forfeit split commissions. Admin may only initiate UNFREEZE/RELEASE on policy breach (c/d/e) or customer Section (b) consent.",
             "Sec 5.5 Offline Sales: Use 'Mark Offline Sale as Sold' cleanly; unremoved items trigger 'Not Removed from Catalog' MOU warning/hold.",
             "3. PARTY SIGNATORIES & LEGAL PRACTITIONER ATTESTATION",
             "Partner Signature: ${partner.partnerSignatureName.ifBlank { partner.ownerName }} (Terms Accepted: ${if (partner.mouTermsAccepted) "YES" else "NO"})",
@@ -286,9 +286,9 @@ object PartnerDocumentExporter {
             "    official account on the 1st day of every new hosting month.",
             "5.3 Catalog Lock on Unpaid Fee: On insufficient funds/failed Day-1 debit, Admin immediately enforces",
             "    'CATALOG LOCKED - HOSTING FEE UNPAID' until Partner funds account and Paystack completes transfer.",
-            "5.4 Paystack Escrow Freeze & 30-Day Customer-First Settlement: 1-hr release freezes immediately when a",
-            "    Customer submits 'Request Refund' (30-day SLA). Resolved claims pay Customer FIRST (even if reuse",
-            "    selected), after which Customer may reorder; Admin & Partner split commissions are forfeited.",
+            "5.4 Paystack Escrow Freeze, 7-Day Refund & 24-Hour Pickup Return: Compliant refund claims with exact",
+            "    product image settle within 7 days (Section a, Customer-first; 24h pickup station return Section e).",
+            "    Only policy breach (Sections c/d/e) or Section (b) customer consent triggers 4-digit PIN UNFREEZE.",
             "5.5 Offline Sales & 'Not Removed from Catalog': Partner uses 'Mark Offline Sale as Sold' to deduct stock;",
             "    unremoved offline sales trigger 'Not Removed from Catalog' MOU warning/payout hold."
         ) + bargainClauses

@@ -331,7 +331,8 @@ class MultiPartnerEscrowGovernanceUpgradeTest {
             assertEquals(RefundSettlementChoice.REUSE_AFTER_CUSTOMER_CREDIT, disputeReq.refundChoice)
             assertEquals("Zenith Bank", disputeReq.bankName)
             assertEquals("2001234567", disputeReq.accountNumber)
-            assertTrue(disputeReq.slaExpiresAt > disputeReq.frozenAt + (25L * 86_400_000L))
+            assertTrue(disputeReq.slaExpiresAt >= disputeReq.frozenAt + (6L * 86_400_000L))
+            assertTrue(disputeReq.slaExpiresAt <= disputeReq.frozenAt + (8L * 86_400_000L))
 
             val frozenLedgerEntry = viewModel.escrowLedger.value.firstOrNull { it.orderId == ord.orderId }
             assertNotNull(frozenLedgerEntry)

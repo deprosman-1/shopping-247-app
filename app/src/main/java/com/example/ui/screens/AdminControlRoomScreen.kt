@@ -15439,7 +15439,7 @@ private fun ReturnsAndSupportAdminTab(
                             }
                             if (req.slaExpiresAt > 0L && req.status != ReturnRefundStatus.REFUNDED && req.status != ReturnRefundStatus.DECLINED) {
                                 Text(
-                                    text = "FROZEN BEYOND 1-HR • 30-Day SLA Deadline: ${com.example.data.model.formatTimestampSeconds(req.slaExpiresAt)}",
+                                    text = "FROZEN BEYOND 1-HR • 7-Day Refund SLA Deadline: ${com.example.data.model.formatTimestampSeconds(req.slaExpiresAt)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Black,
                                     color = AccentGold

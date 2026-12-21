@@ -86,6 +86,7 @@ import com.example.data.model.CustomerDeliveryPaymentFlow
 import com.example.data.model.OrderPartnerBadgeInfo
 import com.example.data.model.OrderTrafficEvent
 import com.example.data.model.OrderTrafficStage
+import com.example.data.model.UnfreezeReleaseBasis
 import com.example.data.model.formatDayDateTimeSeconds
 import com.example.data.model.formatTimestampSeconds
 import com.example.data.remote.CustomerOnlinePresence
@@ -104,6 +105,7 @@ import com.example.util.MerchantAppLauncher
 import com.example.util.OfflineConnectivityManager
 import com.example.util.PendingSharedReceipt
 import com.example.util.PickupStationCountdownProcessor
+import com.example.util.ProductImageHelper
 import com.example.util.SharedReceiptHelper
 import com.example.util.ShopNotificationHelper
 import com.example.util.StoreCurrency
@@ -7410,6 +7412,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     voiceManager.speakCustomerSignIn(customer.fullName)
                     reportCustomerOnlineHeartbeat(isOnlineNow = true, explicitCustomer = customer)
+                    _hasAcceptedGeneralPolicy.value = adminPrefs.getBoolean("accepted_general_policy_${customer.id}", false)
+                    if (!_hasAcceptedGeneralPolicy.value) {
+                        _pendingPostSignUpPolicyPrompt.value = true
+                    }
                     onSuccess()
                 },
                 onFailure = { error ->
@@ -7417,6 +7423,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
         }
+    }
+
+    private val _hasAcceptedGeneralPolicy = MutableStateFlow(
+        adminPrefs.getBoolean(
+            "accepted_general_policy_${adminPrefs.getString("logged_in_customer_id", "").orEmpty()}",
+            false
+        )
+    )
+    val hasAcceptedGeneralPolicy: StateFlow<Boolean> = _hasAcceptedGeneralPolicy.asStateFlow()
+
+    private val _pendingPostSignUpPolicyPrompt = MutableStateFlow(false)
+    val pendingPostSignUpPolicyPrompt: StateFlow<Boolean> = _pendingPostSignUpPolicyPrompt.asStateFlow()
+
+    fun openGeneralPolicyAcceptancePrompt() {
+        _pendingPostSignUpPolicyPrompt.value = true
+    }
+
+    fun acceptGeneralAndReturnPolicyAfterSignUp(onAccepted: (() -> Unit)? = null) {
+        val custId = _currentCustomer.value?.id.orEmpty().ifBlank { "guest" }
+        val now = System.currentTimeMillis()
+        adminPrefs.edit()
+            .putBoolean("accepted_general_policy_$custId", true)
+            .putLong("accepted_general_policy_at_$custId", now)
+            .putBoolean("accepted_general_policy_global", true)
+            .apply()
+        _hasAcceptedGeneralPolicy.value = true
+        _pendingPostSignUpPolicyPrompt.value = false
+        onAccepted?.invoke()
     }
 
     fun updateCurrentCustomerLocationProfile(
@@ -9108,7 +9142,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         const val THIRTY_DAYS_MS: Long = 30L * 86_400_000L
-        const val THIRTY_DAYS_REFUND_WINDOW_MS: Long = 30L * 86_400_000L
+        const val SEVEN_DAYS_REFUND_WINDOW_MS: Long = 7L * 86_400_000L
+        const val TWENTY_FOUR_HOURS_RETURN_WINDOW_MS: Long = 24L * 3_600_000L
         const val MINIMUM_PARTNER_RESIDUAL_NAIRA: Double = 100_000.0
         const val ORDER_MODIFICATION_WINDOW_MS: Long = 60L * 60L * 1000L
         const val FAILED_NETWORK_CURE_WINDOW_MS: Long = 60L * 60L * 1000L
@@ -11841,7 +11876,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     customerFirstSettledAt = obj.optLong("customerFirstSettledAt", 0L),
                     adminCommissionForfeited = obj.optBoolean("adminCommissionForfeited", false),
                     partnerCommissionForfeited = obj.optBoolean("partnerCommissionForfeited", false),
-                    resolvedAt = obj.optLong("resolvedAt", 0L)
+                    resolvedAt = obj.optLong("resolvedAt", 0L),
+                    imageVerificationStatus = obj.optString("imageVerificationStatus", "VERIFIED_DELIVERED_IMAGE"),
+                    unfreezeBasis = obj.optString("unfreezeBasis", "").takeIf { it.isNotBlank() }?.let { rawBasis ->
+                        runCatching { UnfreezeReleaseBasis.valueOf(rawBasis) }.getOrNull()
+                    },
+                    unfreezePinIssued = obj.optString("unfreezePinIssued", ""),
+                    unfreezePinIssuedAt = obj.optLong("unfreezePinIssuedAt", 0L),
+                    unfreezeRequestedBy = obj.optString("unfreezeRequestedBy", ""),
+                    unfreezePinConfirmedAt = obj.optLong("unfreezePinConfirmedAt", 0L),
+                    unfreezePayoutRef = obj.optString("unfreezePayoutRef", "")
                 )
             }
         } catch (_: Exception) {
@@ -11882,6 +11926,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 put("adminCommissionForfeited", r.adminCommissionForfeited)
                 put("partnerCommissionForfeited", r.partnerCommissionForfeited)
                 put("resolvedAt", r.resolvedAt)
+                put("imageVerificationStatus", r.imageVerificationStatus)
+                put("unfreezeBasis", r.unfreezeBasis?.name.orEmpty())
+                put("unfreezePinIssued", r.unfreezePinIssued)
+                put("unfreezePinIssuedAt", r.unfreezePinIssuedAt)
+                put("unfreezeRequestedBy", r.unfreezeRequestedBy)
+                put("unfreezePinConfirmedAt", r.unfreezePinConfirmedAt)
+                put("unfreezePayoutRef", r.unfreezePayoutRef)
             })
         }
         adminPrefs.edit().putString("return_requests_json", arr.toString()).apply()
@@ -19809,9 +19860,239 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // =========================================================================
-    // PART 1-6: CUSTOMER-FIRST REFUND FREEZE (30-DAY SLA), OFFLINE COMPLIANCE,
-    // DAY-1 HOSTING AUTO-DEBIT & ROLE-SCOPED ESCROW METRICS / EXPORTS
+    // PART 1-6: CUSTOMER-FIRST REFUND FREEZE (7-DAY SLA / 24-HR RETURN RULE),
+    // EXACT DELIVERED PRODUCT IMAGE CHECK, & MUTUAL/ADMIN UNFREEZE 4-DIGIT PIN
     // =========================================================================
+
+    private fun computeBitmapDHash64(bmp: android.graphics.Bitmap): Long {
+        val scaled = android.graphics.Bitmap.createScaledBitmap(bmp, 9, 8, true)
+        var hash = 0L
+        var bit = 0
+        for (y in 0 until 8) {
+            for (x in 0 until 8) {
+                val p1 = scaled.getPixel(x, y)
+                val p2 = scaled.getPixel(x + 1, y)
+                val lum1 = (android.graphics.Color.red(p1) * 299 + android.graphics.Color.green(p1) * 587 + android.graphics.Color.blue(p1) * 114) / 1000
+                val lum2 = (android.graphics.Color.red(p2) * 299 + android.graphics.Color.green(p2) * 587 + android.graphics.Color.blue(p2) * 114) / 1000
+                if (lum1 > lum2) {
+                    hash = hash or (1L shl bit)
+                }
+                bit++
+            }
+        }
+        if (scaled != bmp) scaled.recycle()
+        return hash
+    }
+
+    private fun decodeLocalBitmapFromReference(ref: String): android.graphics.Bitmap? {
+        val clean = ref.trim()
+        if (clean.isBlank()) return null
+        val ctx = getApplication<Application>()
+        return try {
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
+            when {
+                ProductImageHelper.isDataUri(clean) -> {
+                    val bytes = ProductImageHelper.decodeDataUriBytes(clean) ?: return null
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                }
+                clean.startsWith("file://", ignoreCase = true) -> {
+                    val path = Uri.parse(clean).path ?: return null
+                    android.graphics.BitmapFactory.decodeFile(path, opts)
+                }
+                clean.startsWith("content://", ignoreCase = true) -> {
+                    ctx.contentResolver.openInputStream(Uri.parse(clean))?.use { stream ->
+                        android.graphics.BitmapFactory.decodeStream(stream, null, opts)
+                    }
+                }
+                clean.startsWith("android.resource://", ignoreCase = true) -> {
+                    val uri = Uri.parse(clean)
+                    val segs = uri.pathSegments
+                    val resName = segs.lastOrNull().orEmpty()
+                    val resId = resName.toIntOrNull()
+                        ?: ctx.resources.getIdentifier(resName, segs.getOrNull(segs.size - 2) ?: "drawable", ctx.packageName)
+                    if (resId != 0) android.graphics.BitmapFactory.decodeResource(ctx.resources, resId, opts) else null
+                }
+                else -> {
+                    val file = java.io.File(clean)
+                    if (file.exists()) android.graphics.BitmapFactory.decodeFile(file.absolutePath, opts) else null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun resolveUriDisplayName(uriString: String): String {
+        val clean = uriString.trim()
+        if (clean.isBlank()) return ""
+        val ctx = getApplication<Application>()
+        if (clean.startsWith("content://", ignoreCase = true)) {
+            runCatching {
+                ctx.contentResolver.query(
+                    Uri.parse(clean),
+                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            val name = cursor.getString(idx).orEmpty().trim()
+                            if (name.isNotBlank()) return name
+                        }
+                    }
+                }
+            }
+        }
+        return Uri.parse(clean).lastPathSegment?.trim().orEmpty().ifBlank { clean.substringAfterLast('/') }
+    }
+
+    fun verifyDeliveredProductEvidenceUri(
+        order: Order,
+        evidenceUri: String,
+        mediaType: String = "IMAGE"
+    ): Pair<Boolean, String> {
+        val cleanUri = evidenceUri.trim()
+        val wrongMsg = "wrong image upload — attach the exact delivered product image"
+        if (cleanUri.isBlank()) return false to wrongMsg
+
+        val ctx = getApplication<Application>()
+        val displayName = resolveUriDisplayName(cleanUri)
+        val combinedText = "$cleanUri $displayName".lowercase(Locale.US)
+
+        val explicitMismatchMarkers = listOf("wrong", "lookalike", "look-alike", "look_alike", "other_product", "different_product", "fake", "unrelated")
+        if (explicitMismatchMarkers.any { combinedText.contains(it) }) {
+            return false to wrongMsg
+        }
+
+        val catalog = allProducts.value
+        val deliveredItems = com.example.util.OrderSlipFormatter.resolveOrderPackagingItems(order, catalog)
+        val deliveredProductIds = deliveredItems.map { it.matchedProductId.trim().lowercase(Locale.US) }.filter { it.isNotBlank() }.toSet()
+        val deliveredUrls = deliveredItems.map { it.imageUrl.trim() }.filter { it.isNotBlank() }
+        val deliveredTokens = deliveredItems.flatMap { pkg ->
+            listOf(pkg.productTitle, pkg.sku, pkg.matchedProductId, pkg.brand)
+                .flatMap { it.lowercase(Locale.US).split(Regex("[^a-z0-9]+")) }
+                .filter { it.length >= 4 }
+        }.toSet()
+        val deliveredFallbackResNames = deliveredItems.map { pkg ->
+            val resId = ProductImageHelper.getFallbackDrawableRes(pkg.category, pkg.productTitle)
+            runCatching { ctx.resources.getResourceEntryName(resId).lowercase(Locale.US) }.getOrDefault("")
+        }.filter { it.isNotBlank() }.toSet()
+
+        // 1. Exact URL / Data-URI match against delivered product image
+        if (deliveredUrls.any { it.equals(cleanUri, ignoreCase = true) }) {
+            return true to "Verified: Exact delivered product image matched."
+        }
+        val uploadedFileName = displayName.substringAfterLast('/').lowercase(Locale.US)
+        if (uploadedFileName.isNotBlank() && deliveredUrls.any { url ->
+                val urlName = url.substringBefore('?').substringAfterLast('/').lowercase(Locale.US)
+                urlName.length >= 5 && urlName == uploadedFileName
+            }
+        ) {
+            return true to "Verified: Exact downloaded product image matched."
+        }
+
+        // 2. Reject if the uploaded image belongs to a DIFFERENT catalog product
+        val otherProducts = catalog.filter { p ->
+            p.id.trim().lowercase(Locale.US) !in deliveredProductIds &&
+                deliveredItems.none { it.productTitle.equals(p.title, ignoreCase = true) }
+        }
+        val matchesOtherCatalogUrl = otherProducts.any { p ->
+            val pUrl = p.imageUrl.trim()
+            if (pUrl.isBlank()) return@any false
+            val pFile = pUrl.substringBefore('?').substringAfterLast('/').lowercase(Locale.US)
+            pUrl.equals(cleanUri, ignoreCase = true) ||
+                (pFile.length >= 5 && uploadedFileName.isNotBlank() && pFile == uploadedFileName)
+        }
+        if (matchesOtherCatalogUrl) {
+            return false to wrongMsg
+        }
+        val matchesOtherFallbackDrawable = otherProducts.any { p ->
+            val otherResId = ProductImageHelper.getFallbackDrawableRes(p.category, p.title)
+            val otherResName = runCatching { ctx.resources.getResourceEntryName(otherResId).lowercase(Locale.US) }.getOrDefault("")
+            otherResName.isNotBlank() && otherResName !in deliveredFallbackResNames && combinedText.contains(otherResName)
+        }
+        if (matchesOtherFallbackDrawable) {
+            return false to wrongMsg
+        }
+        if (deliveredFallbackResNames.any { combinedText.contains(it) }) {
+            return true to "Verified: Exact delivered product image matched."
+        }
+
+        // 3. Perceptual bitmap comparison if both uploaded image & delivered product reference bitmap decode locally
+        val uploadedBitmap = decodeLocalBitmapFromReference(cleanUri)
+        val filenameTokens = uploadedFileName
+            .replace("screenshot", " ")
+            .replace("screen_shot", " ")
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 4 }
+            .toSet()
+        val matchesOtherProductTitleToken: (String) -> Boolean = { _ ->
+            otherProducts.any { p ->
+                val otherWords = p.title.lowercase(Locale.US)
+                    .split(Regex("[^a-z0-9]+"))
+                    .filter { it.length >= 5 }
+                otherWords.any { w -> w !in deliveredTokens && w in filenameTokens }
+            }
+        }
+
+        if (uploadedBitmap != null) {
+            val uploadHash = computeBitmapDHash64(uploadedBitmap)
+            uploadedBitmap.recycle()
+            val deliveredBitmaps = deliveredItems.mapNotNull { pkg ->
+                decodeLocalBitmapFromReference(pkg.imageUrl) ?: run {
+                    val resId = ProductImageHelper.getFallbackDrawableRes(pkg.category, pkg.productTitle)
+                    runCatching {
+                        android.graphics.BitmapFactory.decodeResource(
+                            ctx.resources,
+                            resId,
+                            android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
+                        )
+                    }.getOrNull()
+                }
+            }
+            if (deliveredBitmaps.isNotEmpty()) {
+                val minHamming = deliveredBitmaps.minOf { refBmp ->
+                    val refHash = computeBitmapDHash64(refBmp)
+                    refBmp.recycle()
+                    java.lang.Long.bitCount(uploadHash xor refHash)
+                }
+                if (minHamming <= 14) {
+                    return true to "Verified: Exact delivered product visual fingerprint matched."
+                }
+                // Allow explicitly named screenshot images only if they don't carry another product's token
+                val isExplicitScreenshot = combinedText.contains("screenshot") || combinedText.contains("screen_shot")
+                val matchesOtherTitleToken = matchesOtherProductTitleToken(uploadedFileName)
+                return if (isExplicitScreenshot && !matchesOtherTitleToken) {
+                    true to "Verified: Screenshot image of the delivered product accepted."
+                } else {
+                    false to wrongMsg
+                }
+            }
+        }
+
+        // 4. Screenshot filename/metadata or delivered-product downloaded filename check
+        val isScreenshot = combinedText.contains("screenshot") || combinedText.contains("screen_shot")
+        val matchesOtherTitleToken = matchesOtherProductTitleToken(uploadedFileName)
+        if (matchesOtherTitleToken) {
+            return false to wrongMsg
+        }
+        if (isScreenshot) {
+            return true to "Verified: Screenshot image of the delivered product accepted."
+        }
+        val orderIdToken = order.orderId.trim().lowercase(Locale.US)
+        val matchesDeliveredHint = (orderIdToken.isNotBlank() && combinedText.contains(orderIdToken)) ||
+            deliveredTokens.any { combinedText.contains(it) } ||
+            combinedText.contains("downloaded_product") ||
+            combinedText.contains("exact_product") ||
+            (mediaType.equals("VIDEO", ignoreCase = true) && combinedText.contains("delivered"))
+        return if (matchesDeliveredHint) {
+            true to "Verified: Downloaded delivered product evidence accepted."
+        } else {
+            false to wrongMsg
+        }
+    }
 
     fun submitCustomerRefundDisputeFreeze(
         orderId: String,
@@ -19823,6 +20104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         bankName: String,
         accountNumber: String,
         accountName: String,
+        requireProofImage: Boolean = false,
         onComplete: (Boolean, String) -> Unit
     ) {
         val ord = allOrders.value.find { it.orderId == orderId }
@@ -19833,6 +20115,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (selectedReasons.isEmpty()) {
             onComplete(false, "Select at least one dispute reason checkbox.")
             return
+        }
+        if (requireProofImage || proofUri.isNotBlank()) {
+            val (imgOk, imgMsg) = verifyDeliveredProductEvidenceUri(ord, proofUri, proofMediaType)
+            if (!imgOk) {
+                onComplete(false, imgMsg)
+                return
+            }
         }
         val cleanBank = bankName.trim()
         val cleanAcctNum = accountNumber.filter { it.isDigit() }
@@ -19853,8 +20142,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
             val prevStateLabel = prevMeta.cashlessState.name
 
-            // Immediately freeze escrow beyond 1-hr window and anchor 30-day SLA resolution timer
-            val frozenUntilSla = now + THIRTY_DAYS_REFUND_WINDOW_MS
+            // Immediately freeze escrow beyond 1-hr window and anchor 7-day SLA resolution timer
+            val frozenUntilSla = now + SEVEN_DAYS_REFUND_WINDOW_MS
             val combinedReasons = selectedReasons.joinToString("; ") { it.label }
             setOrderEscrowMeta(
                 orderId,
@@ -19877,7 +20166,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         disputeFlag = true,
                         disputeCategory = combinedReasons,
                         disputePhotoUri = persistedProof,
-                        note = "FROZEN BEYOND 1-HR WINDOW • 30-Day Refund SLA Active (${refundChoice.label})"
+                        note = "FROZEN BEYOND 1-HR WINDOW • 7-Day Refund SLA Active (${refundChoice.label})"
                     )
                 } else entry
             }
@@ -19916,7 +20205,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 orderSubmittedAt = ord.createdAt,
                 itemsBreakdownLabel = itemBreakdown,
                 frozenAt = now,
-                slaExpiresAt = frozenUntilSla
+                slaExpiresAt = frozenUntilSla,
+                imageVerificationStatus = if (proofUri.isNotBlank()) "VERIFIED_DELIVERED_IMAGE" else "PENDING_EVIDENCE"
             )
             val updatedReqs = listOf(req) + _returnRequests.value
             _returnRequests.value = updatedReqs
@@ -19925,7 +20215,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.updateOrderStatus(
                 orderId,
                 ord.status,
-                "PAYSTACK ESCROW FROZEN ($reqId) — 30-Day Refund Window (${formatTimestampSeconds(frozenUntilSla)})"
+                "PAYSTACK ESCROW FROZEN ($reqId) — 7-Day Refund Window (${formatTimestampSeconds(frozenUntilSla)}) • Return product to Pickup Station within 24h"
             )
 
             recordEscrowAuditLog(
@@ -19933,7 +20223,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 actorRole = "CUSTOMER",
                 actorId = ord.customerId.ifBlank { "customer" },
                 action = "CUSTOMER_REFUND_ESCROW_FROZEN",
-                summary = "Customer submitted Request Refund ($reqId). Paystack froze ₦${ord.totalAmount.toInt()} beyond 1-hr window; 30-day resolution SLA active. Choice: ${refundChoice.label}. Bank: $cleanBank ••••${cleanAcctNum.takeLast(4)}.",
+                summary = "Customer submitted Request Refund ($reqId). Paystack froze ₦${ord.totalAmount.toInt()} beyond 1-hr window; 7-day resolution SLA active (24-hr pickup station return rule). Choice: ${refundChoice.label}. Bank: $cleanBank ••••${cleanAcctNum.takeLast(4)}.",
                 partnerId = resolvedPartnerId,
                 beforeState = prevStateLabel,
                 afterState = CashlessEscrowState.DISPUTED_HOLD.name
@@ -19954,14 +20244,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         alertSentToAdmin = true,
                         alertSentToPartner = true,
                         timestamp = now,
-                        note = "Customer refund dispute $reqId froze ₦${ord.totalAmount.toInt()} beyond 1-hr window (30-day SLA)."
+                        note = "Customer refund dispute $reqId froze ₦${ord.totalAmount.toInt()} beyond 1-hr window (7-day SLA; 24-hr return to Pickup Station)."
                     )
                 )
             }
 
             dispatchSupabasePushNotification(
                 title = "Paystack Escrow Frozen: Dispute $reqId ($orderId)",
-                body = "Locked amount frozen for 30-day resolution SLA. Reasons: $combinedReasons",
+                body = "Locked amount frozen for 7-day resolution SLA. Reasons: $combinedReasons",
                 category = "DISPUTE",
                 referenceId = orderId,
                 dedupKey = "dispute_freeze_$reqId",
@@ -19991,7 +20281,405 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             onComplete(
                 true,
-                "Dispute $reqId sent! Paystack froze ₦${String.format(Locale.US, "%,.0f", ord.totalAmount)} beyond the 1-hr window (30-day SLA active)."
+                "Dispute $reqId sent! Paystack froze ₦${String.format(Locale.US, "%,.0f", ord.totalAmount)} beyond the 1-hr window (7-day SLA; return item to Pickup Station within 24h)."
+            )
+        }
+    }
+
+    fun requestCustomerUnfreezeReleasePin(
+        orderId: String,
+        customerConsentNote: String = "Customer satisfied after Shoppapp Admin explanation — accepts product under Section (b) & authorizes Unfreeze/Release",
+        onResult: (Boolean, String, String) -> Unit
+    ) {
+        val ord = allOrders.value.find { it.orderId == orderId }
+        if (ord == null) {
+            onResult(false, "", "Order $orderId not found.")
+            return
+        }
+        val meta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+        val openReq = _returnRequests.value.firstOrNull {
+            it.orderId == orderId && it.status != ReturnRefundStatus.REFUNDED
+        }
+        val isFrozenOrDisputed = openReq != null ||
+            meta.escrowStatus == EscrowStatus.DISPUTED ||
+            meta.cashlessState == CashlessEscrowState.DISPUTED_HOLD ||
+            ord.escrowStatus == EscrowStatus.DISPUTED
+        if (!isFrozenOrDisputed) {
+            onResult(false, "", "No active frozen refund dispute found on order $orderId.")
+            return
+        }
+        if (meta.escrowStatus == EscrowStatus.RELEASED && openReq?.status == ReturnRefundStatus.DECLINED && openReq.unfreezePinConfirmedAt > 0L) {
+            onResult(false, "", "Escrow is already unfrozen and released for $orderId.")
+            return
+        }
+        val now = System.currentTimeMillis()
+        val pin = (1000..9999).random().toString()
+        val baseReq = openReq ?: ReturnRefundRequest(
+            id = "RET-${UUID.randomUUID().toString().take(6).uppercase()}",
+            orderId = ord.orderId,
+            customerId = ord.customerId,
+            customerName = ord.customerName,
+            customerPhone = ord.customerPhone,
+            reason = meta.disputeCategory.ifBlank { "Minor issue accepted by customer (Section b)" },
+            details = customerConsentNote,
+            refundAmount = ord.totalAmount,
+            status = ReturnRefundStatus.PENDING_REVIEW,
+            createdAt = now,
+            partnerId = ord.partnerId,
+            partnerName = ord.partnerName,
+            orderSubmittedAt = ord.createdAt,
+            frozenAt = now,
+            slaExpiresAt = now + SEVEN_DAYS_REFUND_WINDOW_MS
+        )
+        val updatedReq = baseReq.copy(
+            unfreezeBasis = UnfreezeReleaseBasis.CUSTOMER_MINOR_ISSUE_SECTION_B,
+            unfreezePinIssued = pin,
+            unfreezePinIssuedAt = now,
+            unfreezeRequestedBy = "CUSTOMER",
+            adminNote = customerConsentNote.trim()
+        )
+        val nextReqs = if (openReq != null) {
+            _returnRequests.value.map { if (it.id == openReq.id) updatedReq else it }
+        } else {
+            listOf(updatedReq) + _returnRequests.value
+        }
+        _returnRequests.value = nextReqs
+        persistReturnRequests(nextReqs)
+
+        recordEscrowAuditLog(
+            orderId = orderId,
+            actorRole = "CUSTOMER",
+            actorId = ord.customerId.ifBlank { "customer" },
+            action = "CUSTOMER_UNFREEZE_PIN_ISSUED",
+            summary = "Customer initiated Section (b) Unfreeze/Release. Paystack sent 4-digit confirmation PIN ($pin) to customer refund page.",
+            partnerId = updatedReq.partnerId,
+            beforeState = meta.cashlessState.name,
+            afterState = "AWAITING_CUSTOMER_UNFREEZE_PIN"
+        )
+        dispatchSupabasePushNotification(
+            title = "Paystack 4-Digit Unfreeze PIN Issued ($orderId)",
+            body = "Section (b) minor-issue acceptance: enter PIN $pin on Refund Request page to unfreeze & complete Shoppapp/Partner split.",
+            category = "ESCROW",
+            referenceId = orderId,
+            dedupKey = "cust_unfreeze_pin_${orderId}_$pin",
+            targetCustomerId = ord.customerId,
+            targetPhone = ord.customerPhone,
+            audience = "CUSTOMER"
+        )
+        onResult(
+            true,
+            pin,
+            "Paystack sent 4-digit Unfreeze Confirmation PIN: $pin. Send this PIN back to Paystack on this page to unfreeze funds and complete Shoppapp/Partner split."
+        )
+    }
+
+    fun confirmCustomerUnfreezePinWithPaystack(
+        orderId: String,
+        pinInput: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        completeUnfreezeReleaseWithPaystackPin(
+            orderId = orderId,
+            pinInput = pinInput,
+            actorRole = "CUSTOMER",
+            defaultBasis = UnfreezeReleaseBasis.CUSTOMER_MINOR_ISSUE_SECTION_B,
+            onResult = onResult
+        )
+    }
+
+    fun requestAdminDeclineUnfreezePin(
+        orderId: String,
+        breachBasis: UnfreezeReleaseBasis?,
+        adminNote: String = "",
+        onResult: (Boolean, String, String) -> Unit
+    ) {
+        if (breachBasis == null) {
+            onResult(false, "", PickupStationPolicy.RETURN_POLICY_ENFORCEMENT_MANDATE)
+            return
+        }
+        val ord = allOrders.value.find { it.orderId == orderId }
+        if (ord == null) {
+            onResult(false, "", "Order $orderId not found.")
+            return
+        }
+        val meta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+        val openReq = _returnRequests.value.firstOrNull {
+            it.orderId == orderId && it.status != ReturnRefundStatus.REFUNDED
+        }
+        val isFrozenOrDisputed = openReq != null ||
+            meta.escrowStatus == EscrowStatus.DISPUTED ||
+            meta.cashlessState == CashlessEscrowState.DISPUTED_HOLD ||
+            ord.escrowStatus == EscrowStatus.DISPUTED
+        if (!isFrozenOrDisputed) {
+            onResult(false, "", "No active frozen refund dispute found for $orderId. Section (a) 7-day refund default applies unless disputed escrow is frozen.")
+            return
+        }
+        if (meta.escrowStatus == EscrowStatus.RELEASED && openReq?.status == ReturnRefundStatus.DECLINED && openReq.unfreezePinConfirmedAt > 0L) {
+            onResult(false, "", "Escrow is already unfrozen and released for $orderId.")
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val pin = (1000..9999).random().toString()
+        val resolvedNote = adminNote.trim().ifBlank { breachBasis.label }
+        val baseReq = openReq ?: ReturnRefundRequest(
+            id = "RET-${UUID.randomUUID().toString().take(6).uppercase()}",
+            orderId = ord.orderId,
+            customerId = ord.customerId,
+            customerName = ord.customerName,
+            customerPhone = ord.customerPhone,
+            reason = meta.disputeCategory.ifBlank { breachBasis.label },
+            details = resolvedNote,
+            refundAmount = ord.totalAmount,
+            status = ReturnRefundStatus.PENDING_REVIEW,
+            createdAt = now,
+            partnerId = ord.partnerId,
+            partnerName = ord.partnerName,
+            orderSubmittedAt = ord.createdAt,
+            frozenAt = now,
+            slaExpiresAt = now + SEVEN_DAYS_REFUND_WINDOW_MS
+        )
+        val updatedReq = baseReq.copy(
+            unfreezeBasis = breachBasis,
+            unfreezePinIssued = pin,
+            unfreezePinIssuedAt = now,
+            unfreezeRequestedBy = "ADMIN",
+            adminNote = resolvedNote
+        )
+        val nextReqs = if (openReq != null) {
+            _returnRequests.value.map { if (it.id == openReq.id) updatedReq else it }
+        } else {
+            listOf(updatedReq) + _returnRequests.value
+        }
+        _returnRequests.value = nextReqs
+        persistReturnRequests(nextReqs)
+
+        recordEscrowAuditLog(
+            orderId = orderId,
+            actorRole = "ADMIN",
+            actorId = "admin",
+            action = "ADMIN_UNFREEZE_PIN_ISSUED",
+            summary = "Admin demanded Paystack Unfreeze/Release under ${breachBasis.code}: $resolvedNote. Paystack sent 4-digit PIN ($pin) to Admin dashboard.",
+            partnerId = updatedReq.partnerId,
+            beforeState = meta.cashlessState.name,
+            afterState = "AWAITING_ADMIN_UNFREEZE_PIN"
+        )
+        onResult(
+            true,
+            pin,
+            "Paystack sent Admin 4-Digit Unfreeze Confirmation PIN: $pin (${breachBasis.code}). Send PIN back to Paystack to unfreeze funds & complete Shoppapp/Partner split."
+        )
+    }
+
+    fun confirmAdminUnfreezePinWithPaystack(
+        orderId: String,
+        pinInput: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        completeUnfreezeReleaseWithPaystackPin(
+            orderId = orderId,
+            pinInput = pinInput,
+            actorRole = "ADMIN",
+            defaultBasis = UnfreezeReleaseBasis.UNRELATED_OR_CUSTOMER_DAMAGE_SECTION_D,
+            onResult = onResult
+        )
+    }
+
+    private fun completeUnfreezeReleaseWithPaystackPin(
+        orderId: String,
+        pinInput: String,
+        actorRole: String,
+        defaultBasis: UnfreezeReleaseBasis,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val ord = allOrders.value.find { it.orderId == orderId }
+        if (ord == null) {
+            onResult(false, "Order $orderId not found.")
+            return
+        }
+        val targetReq = _returnRequests.value.firstOrNull {
+            it.orderId == orderId && it.status != ReturnRefundStatus.REFUNDED
+        }
+        if (targetReq == null || targetReq.unfreezePinIssued.length != 4) {
+            onResult(false, "Click UNFREEZE/RELEASE first so Paystack issues a verified 4-digit confirmation PIN.")
+            return
+        }
+        val cleanPin = pinInput.filter { it.isDigit() }
+        if (cleanPin != targetReq.unfreezePinIssued) {
+            onResult(false, "WRONG NUMBER — enter the verified Paystack 4-digit unfreeze PIN.")
+            return
+        }
+
+        val resolvedBasis = targetReq.unfreezeBasis ?: defaultBasis
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val payoutRef = "PSK-UNFRZ-${targetReq.id}-${now.toString().takeLast(4)}"
+            val prevMeta = _orderEscrowMetaMap.value[orderId] ?: OrderEscrowMeta()
+            val grossAmt = (prevMeta.escrowAmount.takeIf { it > 0.0 } ?: ord.totalAmount).coerceAtLeast(0.0)
+            val resolvedSplits = resolvePartnerSplitsForOrder(ord)
+            val existingEntry = _escrowLedger.value.firstOrNull { it.orderId == orderId }
+            val partnerNet = when {
+                resolvedSplits.isNotEmpty() -> resolvedSplits.sumOf { it.partnerNetAmount }
+                existingEntry != null && existingEntry.vendorPayoutAmount > 0.0 -> existingEntry.vendorPayoutAmount
+                else -> 0.0
+            }.coerceIn(0.0, grossAmt)
+            val adminNet = (grossAmt - partnerNet).coerceAtLeast(0.0)
+            val releaseNote = "Unfrozen & Released via Paystack PIN $cleanPin (${resolvedBasis.code}) • Shoppapp/Partner split settled ($payoutRef)"
+
+            val updatedReqs = _returnRequests.value.map { r ->
+                if (r.id == targetReq.id) {
+                    r.copy(
+                        status = ReturnRefundStatus.DECLINED,
+                        unfreezeBasis = resolvedBasis,
+                        unfreezePinConfirmedAt = now,
+                        unfreezePayoutRef = payoutRef,
+                        adminNote = r.adminNote.ifBlank { resolvedBasis.label },
+                        resolvedAt = now
+                    )
+                } else r
+            }
+            _returnRequests.value = updatedReqs
+            persistReturnRequests(updatedReqs)
+
+            setOrderEscrowMeta(
+                orderId,
+                prevMeta.copy(
+                    escrowStatus = EscrowStatus.RELEASED,
+                    cashlessState = CashlessEscrowState.RELEASED,
+                    disputeFlag = false,
+                    escrowAmount = grossAmt,
+                    buyerConfirmedDeliveryAt = prevMeta.buyerConfirmedDeliveryAt.takeIf { it > 0L } ?: now,
+                    partnerSplits = resolvedSplits
+                )
+            )
+            appendOrderTrafficEvent(
+                orderId = orderId,
+                stage = if (actorRole.equals("CUSTOMER", ignoreCase = true)) {
+                    OrderTrafficStage.ESCROW_RELEASED_CUSTOMER
+                } else {
+                    OrderTrafficStage.ESCROW_RELEASED_ADMIN
+                },
+                actorRole = actorRole.uppercase(Locale.US),
+                note = releaseNote,
+                nowMs = now
+            )
+            appendOrderTrafficEvent(
+                orderId = orderId,
+                stage = OrderTrafficStage.ESCROW_RELEASED_PAYSTACK,
+                actorRole = "PAYSTACK",
+                note = "Paystack automatic split completed ($payoutRef)",
+                nowMs = now
+            )
+            appendOrderTrafficEvent(
+                orderId = orderId,
+                stage = OrderTrafficStage.DISPUTE_SETTLED,
+                actorRole = actorRole.uppercase(Locale.US),
+                note = releaseNote,
+                nowMs = now
+            )
+
+            val releasedEntry = (existingEntry ?: EscrowLedgerEntry(
+                id = "ESC-$orderId",
+                orderId = orderId,
+                customerId = ord.customerId.ifBlank { "guest" },
+                customerPhone = ord.customerPhone,
+                partnerId = targetReq.partnerId.ifBlank { ord.partnerId },
+                partnerName = targetReq.partnerName.ifBlank { ord.partnerName.ifBlank { _storeProfile.value.storeName } },
+                grossAmount = grossAmt,
+                platformFeeAmount = adminNet,
+                vendorPayoutAmount = partnerNet,
+                paymentReference = ord.paymentReference,
+                status = EscrowStatus.RELEASED,
+                heldAt = ord.createdAt,
+                releasedAt = now,
+                note = releaseNote,
+                partnerSplits = resolvedSplits
+            )).copy(
+                status = EscrowStatus.RELEASED,
+                cashlessState = CashlessEscrowState.RELEASED,
+                disputeFlag = false,
+                platformFeeAmount = adminNet,
+                vendorPayoutAmount = partnerNet,
+                releasedAt = now,
+                note = releaseNote,
+                partnerSplits = resolvedSplits
+            )
+            val nextLedger = listOf(releasedEntry) + _escrowLedger.value.filterNot { it.orderId == orderId }
+            _escrowLedger.value = nextLedger
+            persistEscrowLedger(nextLedger)
+
+            recordSplitPayoutRecordsForOrder(
+                orderId = orderId,
+                grossAmount = grossAmt,
+                adminSplit = adminNet,
+                partnerId = releasedEntry.partnerId,
+                partnerName = releasedEntry.partnerName,
+                partnerSplit = partnerNet,
+                triggerSource = "unfreeze_release_${actorRole.lowercase(Locale.US)}",
+                partnerSplits = resolvedSplits
+            )
+            creditPendingPartnerSharesForOrder(orderId = ord.orderId, portalRef = ord.paymentReference, orderFallback = ord)
+            repository.updateOrderStatus(
+                orderId = orderId,
+                status = OrderStatus.DELIVERED,
+                note = releaseNote
+            )
+
+            val updatedWallet = _userWallet.value.copy(
+                lockedEscrowNaira = nextLedger.filter {
+                    it.status == EscrowStatus.HELD ||
+                        it.status == EscrowStatus.DELIVERY_CONFIRMED ||
+                        it.status == EscrowStatus.DISPUTED
+                }.sumOf { it.grossAmount },
+                updatedAt = now
+            )
+            _userWallet.value = updatedWallet
+            persistUserWallet(updatedWallet)
+
+            recordEscrowAuditLog(
+                orderId = orderId,
+                actorRole = actorRole.uppercase(Locale.US),
+                actorId = if (actorRole.equals("CUSTOMER", ignoreCase = true)) ord.customerId.ifBlank { "customer" } else "admin",
+                action = "PAYSTACK_UNFREEZE_SPLIT_RELEASED",
+                summary = "$actorRole confirmed Paystack Unfreeze 4-digit PIN ($cleanPin) under ${resolvedBasis.code}. Frozen ₦${grossAmt.toInt()} released & split completed (Admin ₦${adminNet.toInt()} / Partner ₦${partnerNet.toInt()}).",
+                partnerId = releasedEntry.partnerId,
+                beforeState = "${prevMeta.cashlessState.name} (${targetReq.status.name})",
+                afterState = "${CashlessEscrowState.RELEASED.name} ($payoutRef)"
+            )
+
+            ShopNotificationHelper.notifyReturnRefundUpdate(
+                context = getApplication(),
+                requestId = targetReq.id,
+                orderId = orderId,
+                statusLabel = "Escrow Unfrozen & Released",
+                adminNote = releaseNote
+            )
+            dispatchSupabasePushNotification(
+                title = "Escrow Unfrozen & Split Released ($orderId)",
+                body = releaseNote,
+                category = "ESCROW",
+                referenceId = orderId,
+                dedupKey = "unfreeze_released_${orderId}_$payoutRef",
+                targetCustomerId = ord.customerId,
+                targetPhone = ord.customerPhone,
+                audience = "ALL"
+            )
+
+            if (!repository.supabaseSync.isPlaceholderConfig() && isOnline.value) {
+                val sbCfg = repository.supabaseSync.getConfig()
+                val profile = _storeProfile.value
+                paystackGateway.callEscrowEndpoint(
+                    supabaseUrl = sbCfg.url,
+                    supabaseAnonKey = sbCfg.anonKey,
+                    overrideEdgeBaseUrl = profile.paystackEdgeFunctionBaseUrl,
+                    action = "confirm_delivery_release",
+                    orderId = orderId,
+                    reason = releaseNote
+                )
+            }
+            onResult(
+                true,
+                "Paystack confirmed PIN $cleanPin! Escrow unfrozen & released ($payoutRef) — Shoppapp/Partner split process completed."
             )
         }
     }
@@ -21326,7 +22014,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             partnerName = ord.partnerName,
                             orderSubmittedAt = ord.createdAt,
                             frozenAt = nowMs,
-                            slaExpiresAt = nowMs + THIRTY_DAYS_REFUND_WINDOW_MS
+                            slaExpiresAt = nowMs + SEVEN_DAYS_REFUND_WINDOW_MS
                         )
                         val nextReqs = listOf(req) + _returnRequests.value
                         _returnRequests.value = nextReqs

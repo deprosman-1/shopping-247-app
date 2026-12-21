@@ -144,7 +144,7 @@ fun PickupStationConditionsAndReturnPolicyCard(
                             color = AccentGold
                         )
                         Text(
-                            text = "5 Working Days Hold • +3 Days (${nairaFmt.format(lateFeeNaira)} fee) • Paystack One-Time Acct • 24h/30-Day Returns",
+                            text = "5 Working Days Hold • +3 Days (${nairaFmt.format(lateFeeNaira)} fee) • Paystack One-Time Acct • 24h Return / 7-Day Refund",
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -209,7 +209,7 @@ fun PickupStationConditionsAndReturnPolicyCard(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                     Text(
-                        text = "Shoppapp Product Return Policy (24 Hours • 30 Working Days):",
+                        text = "Shoppapp Product Return Policy (24 Hours Pickup Return • 7-Day Refund):",
                         fontWeight = FontWeight.Black,
                         fontSize = 11.5.sp,
                         color = SuccessGreen
