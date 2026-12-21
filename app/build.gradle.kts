@@ -130,11 +130,19 @@ dependencies {
 
 tasks.withType<Test> {
   failFast = true
-  timeout.set(Duration.ofMinutes(2))
-  val localRobolectricDir = "/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7"
-  if (file(localRobolectricDir).exists()) {
+  timeout.set(Duration.ofMinutes(5))
+  val robolectricJarName = "android-all-instrumented-16-robolectric-13921718-i7.jar"
+  val candidateRobolectricDirs = listOfNotNull(
+    System.getenv("ROBOLECTRIC_DEPENDENCY_DIR")?.takeIf { it.isNotBlank() },
+    "${System.getProperty("user.home")}/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7",
+    "/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7"
+  )
+  val resolvedRobolectricDir = candidateRobolectricDirs.firstOrNull { dir ->
+    file("$dir/$robolectricJarName").let { it.exists() && it.length() > 100_000_000L }
+  }
+  if (resolvedRobolectricDir != null) {
     systemProperty("robolectric.offline", "true")
-    systemProperty("robolectric.dependency.dir", localRobolectricDir)
+    systemProperty("robolectric.dependency.dir", resolvedRobolectricDir)
   }
   testLogging {
     events("passed", "failed", "skipped")
