@@ -128,6 +128,8 @@ fun AdminCentralizedCustomerTrackingDashboard(
     val partnerOrganizations by viewModel.partnerOrganizations.collectAsState()
     val trafficEventsMap by viewModel.orderTrafficEventsMap.collectAsState()
     val returnRequests by viewModel.returnRequests.collectAsState()
+    val storeProfile by viewModel.storeProfile.collectAsState()
+    val storeName = storeProfile.storeName.ifBlank { "Shoppapp" }
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply { maximumFractionDigits = 0 }
     }
@@ -433,6 +435,8 @@ fun AdminCentralizedCustomerTrackingDashboard(
                                             queuePosition = queueIdx + 1,
                                             totalInQueue = folder.ordersOldestToLatest.size,
                                             catalogProducts = catalogProducts,
+                                            partnerOrganizations = partnerOrganizations,
+                                            storeName = storeName,
                                             trafficEvents = folder.orderTrafficEventsById[ord.orderId].orEmpty(),
                                             partnerBadges = folder.orderPartnerBadgesById[ord.orderId].orEmpty(),
                                             activeDisputeReq = activeDisputeByOrderId[ord.orderId],
@@ -477,6 +481,8 @@ private fun CentralCustomerQueuedOrderCard(
     queuePosition: Int,
     totalInQueue: Int,
     catalogProducts: List<Product>,
+    partnerOrganizations: List<com.example.data.model.PartnerOrganization>,
+    storeName: String,
     trafficEvents: List<OrderTrafficEvent>,
     partnerBadges: List<OrderPartnerBadgeInfo>,
     activeDisputeReq: ReturnRefundRequest?,
@@ -607,6 +613,81 @@ private fun CentralCustomerQueuedOrderCard(
                         badge = badge,
                         tag = "central_partner_badge_${order.orderId}_${badge.partnerId}"
                     )
+                }
+            }
+
+            // Partner MOU Split Notice per order (visible to Admin & Partners for every customer order)
+            val nonOfficialPartnerBadges = remember(partnerBadges) {
+                partnerBadges.filter { !it.isOfficialStorefront }
+            }
+            if (order.partnerSplits.isNotEmpty() || nonOfficialPartnerBadges.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AccentGold.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("central_order_partner_mou_split_${order.orderId}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (order.partnerSplits.isNotEmpty()) {
+                            order.partnerSplits.forEach { split ->
+                                val resolvedName = split.partnerName.ifBlank {
+                                    partnerOrganizations.firstOrNull { it.id == split.partnerId }?.businessName
+                                        ?: nonOfficialPartnerBadges.firstOrNull { it.partnerId == split.partnerId }?.businessName
+                                        ?: "Partner"
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Partner MOU Split ($resolvedName)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = AccentGold
+                                    )
+                                    Text(
+                                        text = "$storeName: ${nairaFormat.format(split.adminCommissionAmount)} • Partner Net: ${nairaFormat.format(split.partnerNetAmount)}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        } else {
+                            nonOfficialPartnerBadges.forEach { badge ->
+                                val org = partnerOrganizations.firstOrNull { it.id == badge.partnerId }
+                                val partnerName = org?.businessName?.ifBlank { badge.businessName } ?: badge.businessName.ifBlank { "Partner" }
+                                val commPct = org?.stipulatedCommissionPercent?.coerceIn(0.0, 95.0)
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Partner MOU Split ($partnerName)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = AccentGold
+                                    )
+                                    if (commPct != null) {
+                                        val shareAmt = order.totalAmount * (commPct / 100.0)
+                                        val partnerNet = (order.totalAmount - shareAmt).coerceAtLeast(0.0)
+                                        Text(
+                                            text = "$storeName (${commPct.toInt()}%): ${nairaFormat.format(shareAmt)} • Partner Net: ${nairaFormat.format(partnerNet)}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "$storeName & Partner MOU revenue split applies to this order.",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

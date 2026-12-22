@@ -83,7 +83,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import com.example.data.model.AdminBargainConfig
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -164,8 +163,6 @@ fun ProductDetailScreen(
     var quantity by remember(product?.id) { mutableIntStateOf(1) }
     var addedFeedback by remember(product?.id) { mutableStateOf(false) }
     var showFullScreenImage by remember(product?.id) { mutableStateOf(false) }
-    var appliedBargainPrice by remember(product?.id) { mutableStateOf<Double?>(null) }
-    var bargainResultMsg by remember(product?.id) { mutableStateOf("") }
 
     val nairaFormat = remember {
         NumberFormat.getCurrencyInstance(Locale("en", "NG")).apply {
@@ -409,8 +406,6 @@ fun ProductDetailScreen(
                                     size = selectedSize,
                                     color = selectedColor,
                                     quantity = quantity,
-                                    customBargainPrice = appliedBargainPrice,
-                                    bargainNote = bargainResultMsg,
                                     onFeedback = { success, msg ->
                                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                         if (success) {
@@ -467,8 +462,6 @@ fun ProductDetailScreen(
                                             size = selectedSize,
                                             color = selectedColor,
                                             quantity = quantity,
-                                            customBargainPrice = appliedBargainPrice,
-                                            bargainNote = bargainResultMsg,
                                             onFeedback = { success, msg ->
                                                 if (!success) {
                                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -973,14 +966,13 @@ fun ProductDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val currentUnitPrice = appliedBargainPrice ?: calculatedUnitPrice
                                     Text(
-                                        text = nairaFormat.format(currentUnitPrice * quantity),
+                                        text = nairaFormat.format(calculatedUnitPrice * quantity),
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Black,
-                                        color = if (appliedBargainPrice != null) SuccessGreen else if (effectiveDiscount > 0) Color(0xFFEF4444) else MaterialTheme.colorScheme.primary
+                                        color = if (effectiveDiscount > 0) Color(0xFFEF4444) else MaterialTheme.colorScheme.primary
                                     )
-                                    if (effectiveDiscount > 0 || appliedBargainPrice != null) {
+                                    if (effectiveDiscount > 0) {
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = nairaFormat.format(product.basePrice * quantity),
@@ -1017,23 +1009,21 @@ fun ProductDetailScreen(
                                         }
                                     }
                                 }
-                                val currentUnitPrice = appliedBargainPrice ?: calculatedUnitPrice
                                 if (selectedCurrency != StoreCurrency.NGN) {
                                     Text(
-                                        text = "≈ ${viewModel.formatDisplayPrice(currentUnitPrice * quantity)} (${selectedCurrency.code})",
+                                        text = "≈ ${viewModel.formatDisplayPrice(calculatedUnitPrice * quantity)} (${selectedCurrency.code})",
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = CyberCyan
                                     )
                                 }
-                                val totalSavings = (product.basePrice * quantity) - (currentUnitPrice * quantity)
+                                val totalSavings = (product.basePrice * quantity) - (calculatedUnitPrice * quantity)
                                 if (totalSavings > 0) {
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = if (appliedBargainPrice != null) "💎 Total Bargain Savings: ${nairaFormat.format(totalSavings)}!" 
-                                               else "🔥 Admin Special Offer: You Save ${nairaFormat.format(totalSavings)}!",
+                                        text = "🔥 Admin Special Offer: You Save ${nairaFormat.format(totalSavings)}!",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (appliedBargainPrice != null) SuccessGreen else Color(0xFF16A34A),
+                                        color = Color(0xFF16A34A),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp
                                     )
@@ -1050,7 +1040,7 @@ fun ProductDetailScreen(
                                             selectedBrand = selectedBrand,
                                             selectedColorName = selectedColor.name,
                                             selectedSize = selectedSize,
-                                            formattedAmount = nairaFormat.format(currentUnitPrice)
+                                            formattedAmount = nairaFormat.format(calculatedUnitPrice)
                                         ),
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
@@ -1177,8 +1167,6 @@ fun ProductDetailScreen(
                                                 }?.let { viewModel.setDetailColor(it) }
                                             }
                                         }
-                                        appliedBargainPrice = null
-                                        bargainResultMsg = ""
                                     },
                                     label = { Text(chipText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) },
                                     colors = FilterChipDefaults.filterChipColors(
@@ -1258,8 +1246,6 @@ fun ProductDetailScreen(
                                                 it.name.equals(colName, ignoreCase = true)
                                             } ?: ProductColor(colName, hex)
                                             viewModel.setDetailColor(matchedColorObj)
-                                            appliedBargainPrice = null
-                                            bargainResultMsg = ""
                                             coroutineScope.launch {
                                                 val targetUrl = product.resolveColorImageUrl(colName, selectedBrand, szName, displayColors)
                                                 val idx = galleryImages.indexOfFirst { it.equals(targetUrl, ignoreCase = true) }
@@ -1319,8 +1305,6 @@ fun ProductDetailScreen(
                                     selected = selectedSize.equals(sz, ignoreCase = true),
                                     onClick = { 
                                         viewModel.setDetailSize(sz)
-                                        appliedBargainPrice = null
-                                        bargainResultMsg = ""
                                     },
                                     label = { Text(sizeLabel, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
                                     colors = FilterChipDefaults.filterChipColors(
@@ -1359,8 +1343,6 @@ fun ProductDetailScreen(
                                 Surface(
                                     onClick = {
                                         viewModel.setDetailColor(c)
-                                        appliedBargainPrice = null
-                                        bargainResultMsg = ""
                                         coroutineScope.launch {
                                             val targetUrl = product.resolveColorImageUrl(c.name, selectedBrand, selectedSize, displayColors)
                                             val idx = galleryImages.indexOfFirst { it.equals(targetUrl, ignoreCase = true) }
@@ -1493,315 +1475,6 @@ fun ProductDetailScreen(
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFFF59E0B)
                                     )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // ==============================================================
-                // CUSTOMER PRICE BARGAIN INPUT BOX (CONDITIONAL ON ₦200,000 CHECKOUT TOTAL)
-                // ==============================================================
-                val bargainConfig by viewModel.adminBargainConfig.collectAsState()
-                val cartSubtotal by viewModel.cartSubtotal.collectAsState()
-
-                val isCategoryEligible = viewModel.isCategoryEligibleForBargain(product.category)
-                val effectiveDefaultBargainAmount = viewModel.getDefaultBargainAmountForCategory(product.category)
-                val totalProductAmount = calculatedUnitPrice * quantity
-                val isThresholdMet = bargainConfig.minCheckoutThreshold <= 0.0 || cartSubtotal >= bargainConfig.minCheckoutThreshold || totalProductAmount >= bargainConfig.minCheckoutThreshold
-                val isEligible = bargainConfig.isActive && isCategoryEligible && isThresholdMet
-                var proposedBargainInput by remember(product.id) { mutableStateOf("") }
-                var isCappedMsg by remember(product.id) { mutableStateOf(false) }
-
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isEligible) CyberCyan.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                    ),
-                    border = BorderStroke(
-                        width = 1.5.dp,
-                        color = if (isEligible) CyberCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 10.dp)
-                        .testTag("product_detail_bargain_box")
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isEligible) CyberCyan.copy(alpha = 0.2f) else Color.Gray.copy(alpha = 0.2f),
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (isEligible) Icons.Default.Sell else Icons.Default.Lock,
-                                            contentDescription = null,
-                                            tint = if (isEligible) CyberCyan else Color.Gray,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = "SPECIAL OFFER: PRICE BARGAIN BOX",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isEligible) CyberCyan else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = when {
-                                            !bargainConfig.isActive -> "Bargain privilege is currently LOCKED by Admin"
-                                            !isCategoryEligible -> "Offer designated exclusively for '${bargainConfig.designatedCategory}'"
-                                            !isThresholdMet -> "Requires ${nairaFormat.format(bargainConfig.minCheckoutThreshold)} checkout total"
-                                            else -> "Deduct ${nairaFormat.format(bargainConfig.minBargainDeductibleAmount)} – ${nairaFormat.format(bargainConfig.maxBargainDeductibleAmount)} off (${product.category})"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontSize = 11.sp,
-                                        color = if (isEligible) SuccessGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        if (!bargainConfig.isActive) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFF450A0A),
-                                border = BorderStroke(1.dp, Color(0xFFEF4444)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "🔒 Price bargaining is currently deactivated by store administrator.",
-                                    color = Color.White,
-                                    fontSize = 11.5.sp,
-                                    modifier = Modifier.padding(12.dp)
-                                )
-                            }
-                        } else if (!isCategoryEligible) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.Sell, contentDescription = null, tint = AccentGold, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Admin has designated the active Price Bargain offer exclusively to '${bargainConfig.designatedCategory}'. Standard catalog price applies to '${product.category}'.",
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 15.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        } else if (!isThresholdMet) {
-                            val currentTotal = cartSubtotal.coerceAtLeast(totalProductAmount)
-                            val remainingAmount = (bargainConfig.minCheckoutThreshold - currentTotal).coerceAtLeast(0.0)
-                            // INACTIVE MESSAGE FOR CHECKOUT LESS THAN MINIMUM THRESHOLD
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFF450A0A),
-                                border = BorderStroke(1.dp, Color(0xFFEF4444))
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "BARGAIN PRIVILEGE LOCKED",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
-                                            color = Color.White
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "Unlock the bargain offer by adding the remaining amount (${nairaFormat.format(remainingAmount)}) to unlock the offer!",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        lineHeight = 16.sp,
-                                        color = Color(0xFFFCA5A5)
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "Price bargaining requires a minimum total of ${nairaFormat.format(bargainConfig.minCheckoutThreshold)}. Build your cart to ${nairaFormat.format(bargainConfig.minCheckoutThreshold)} or more to automatically unlock custom price bargaining!",
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
-                                        color = Color.White
-                                    )
-
-                                    val neededToReachThreshold = (bargainConfig.minCheckoutThreshold - cartSubtotal).coerceAtLeast(0.0)
-                                    val unitsNeededToUnlock = kotlin.math.ceil(neededToReachThreshold / calculatedUnitPrice).toInt().coerceAtLeast(1)
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Button(
-                                        onClick = {
-                                            quantity = unitsNeededToUnlock.coerceAtMost(product.stockQuantity)
-                                            viewModel.addToCart(
-                                                product = product,
-                                                brand = selectedBrand,
-                                                size = selectedSize,
-                                                color = selectedColor,
-                                                quantity = unitsNeededToUnlock,
-                                                customBargainPrice = null
-                                            )
-                                            Toast.makeText(context, "Added $unitsNeededToUnlock units to Cart! Price Bargain Offer Unlocked!", Toast.LENGTH_LONG).show()
-                                            viewModel.navigateTo(AppScreen.CART)
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("add_units_unlock_bargain_pdp_button")
-                                    ) {
-                                        Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "➕ Add $unitsNeededToUnlock Units to Cart to Unlock Bargain Offer (${nairaFormat.format(calculatedUnitPrice * unitsNeededToUnlock)})",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
-                                            color = Color.White
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            // ACTIVE PRICE BARGAIN INPUT BOX (MIN-MAX DEDUCTIBLE BRACKET)
-                            val minBracket = minOf(bargainConfig.minBargainDeductibleAmount, bargainConfig.maxBargainDeductibleAmount).coerceAtLeast(0.0)
-                            val maxBracket = maxOf(bargainConfig.minBargainDeductibleAmount, bargainConfig.maxBargainDeductibleAmount).coerceAtLeast(minBracket)
-                            val defaultDiscountedPrice = (calculatedUnitPrice - minBracket).coerceAtLeast(0.0)
-
-                            // Quick 1-Tap Apply Lowest Bracket Deduction Button
-                            Button(
-                                onClick = {
-                                    proposedBargainInput = minBracket.toLong().toString()
-                                    val res = viewModel.evaluateBargainDeduction(calculatedUnitPrice, minBracket, product.category)
-                                    appliedBargainPrice = res.approvedPrice
-                                    bargainResultMsg = res.message
-                                    isCappedMsg = res.isKindOfferFallback
-                                    Toast.makeText(context, "Applied ${nairaFormat.format(res.approvedDeductionAmount)} Instant Deduction!", Toast.LENGTH_SHORT).show()
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = Color.Black),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("apply_default_bargain_offer_button")
-                            ) {
-                                Icon(Icons.Default.Sell, contentDescription = null, tint = Color.Black, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Instant Deduction: -${nairaFormat.format(minBracket)} (Pay ${nairaFormat.format(defaultDiscountedPrice)})",
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 11.sp
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Text(
-                                text = "Propose a deductible amount (${nairaFormat.format(minBracket)} – ${nairaFormat.format(maxBracket)} for instant approval; outside gets ${nairaFormat.format(minBracket)} kind offer):",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = proposedBargainInput,
-                                    onValueChange = { proposedBargainInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                                    placeholder = { Text("e.g. ${((minBracket + maxBracket) / 2).toLong()}") },
-                                    label = { Text("Deduct Amount (₦ off)") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("customer_bargain_amount_input")
-                                )
-
-                                Button(
-                                    onClick = {
-                                        val proposedDeduction = proposedBargainInput.toDoubleOrNull()
-                                        if (proposedDeduction == null || proposedDeduction < 0.0) {
-                                            Toast.makeText(context, "Please enter a valid deductible amount", Toast.LENGTH_SHORT).show()
-                                            return@Button
-                                        }
-                                        val res = viewModel.evaluateBargainDeduction(calculatedUnitPrice, proposedDeduction, product.category)
-                                        appliedBargainPrice = res.approvedPrice
-                                        bargainResultMsg = res.message
-                                        isCappedMsg = res.isKindOfferFallback
-                                        Toast.makeText(
-                                            context,
-                                            if (res.isKindOfferFallback) "Kind Offer Applied: -${nairaFormat.format(res.approvedDeductionAmount)}" else "Instant Approval: -${nairaFormat.format(res.approvedDeductionAmount)}",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = Color.White),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .height(54.dp)
-                                        .testTag("apply_customer_bargain_button")
-                                ) {
-                                    Text("APPLY BARGAIN", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color.White)
-                                }
-                            }
-
-                            // DISPLAY RESULT MESSAGE / KIND OFFER FALLBACK
-                            if (bargainResultMsg.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isCappedMsg) AccentGold.copy(alpha = 0.15f) else SuccessGreen.copy(alpha = 0.15f),
-                                    border = BorderStroke(1.dp, if (isCappedMsg) AccentGold else SuccessGreen)
-                                ) {
-                                    Column(modifier = Modifier.padding(10.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = if (isCappedMsg) Icons.Default.Warning else Icons.Default.CheckCircle,
-                                                contentDescription = null,
-                                                tint = if (isCappedMsg) AccentGold else SuccessGreen,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = if (isCappedMsg) "KIND OFFER APPLIED (LOWEST BRACKET)" else "INSTANT APPROVAL",
-                                                fontWeight = FontWeight.Black,
-                                                fontSize = 11.sp,
-                                                color = if (isCappedMsg) AccentGold else SuccessGreen
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = bargainResultMsg,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            lineHeight = 16.sp,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
                                 }
                             }
                         }

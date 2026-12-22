@@ -900,9 +900,18 @@ private fun PartnerEscrowTransactionCard(
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                modifier = Modifier.fillMaxWidth()
+                border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("partner_order_mou_split_${row.orderId}")
             ) {
                 Column(modifier = Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "Partner MOU Split",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        color = AccentGold
+                    )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Your Product Sales (Gross)", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(nairaFormat.format(row.grossAmount), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)

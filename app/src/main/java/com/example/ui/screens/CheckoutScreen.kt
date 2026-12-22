@@ -2065,7 +2065,7 @@ private fun SelectDeliveryConditionStep(
                 .fillMaxWidth()
                 .testTag("step1_order_confirm_card")
         ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2074,42 +2074,101 @@ private fun SelectDeliveryConditionStep(
                     Text(
                         text = "Order Summary (${if (totalItemsCount > 0) "$totalItemsCount item(s)" else "Active Cart"})",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Black
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = if (isOrderConfirmed) "Confirmed ✓" else "Ready",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isOrderConfirmed) SuccessGreen else CyberCyan
-                    )
-                }
-                if (combinedDeliveryFee > 0.0) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Subtotal • Delivery (${selectedZone.zoneName})", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (isOrderConfirmed) SuccessGreen.copy(alpha = 0.16f) else CyberCyan.copy(alpha = 0.14f)
+                    ) {
                         Text(
-                            text = "${nairaFormat.format(subtotal)} + ${nairaFormat.format(combinedDeliveryFee)}",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold
+                            text = if (isOrderConfirmed) "Confirmed ✓" else "Ready",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isOrderConfirmed) SuccessGreen else CyberCyan,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
-                } else {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Subtotal", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("step1_order_summary_horizontal_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Subtotal",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = nairaFormat.format(subtotal),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(if (combinedDeliveryFee > 0.0) "Order Total" else "Total", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text(
-                        text = nairaFormat.format(estimatedTotal),
-                        fontWeight = FontWeight.Black,
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.primary
+                    if (combinedDeliveryFee > 0.0) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(30.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        )
+                        Column(modifier = Modifier.weight(1.1f)) {
+                            Text(
+                                text = "Delivery (${selectedZone.zoneName})",
+                                fontSize = 10.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "+${nairaFormat.format(combinedDeliveryFee)}",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(30.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                     )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        Text(
+                            text = if (combinedDeliveryFee > 0.0) "Order Total" else "Total",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = nairaFormat.format(estimatedTotal),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -4859,53 +4918,6 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                 color = if (podEligible) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFDC2626),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-
-            val partnerCartItems = remember(cartItems) { cartItems.filter { it.product.partnerId.isNotBlank() } }
-            val partnerSplitBreakdown = remember(partnerCartItems, subtotal, effectivePayableTotal, deliveryFee, vatAmount, couponDiscountAmount, loyaltyDiscountAmount, safeBargainDiscount) {
-                if (partnerCartItems.isEmpty()) null
-                else {
-                    val effMerch = (effectivePayableTotal - deliveryFee - vatAmount).coerceAtLeast(0.0)
-                    val factor = if (subtotal > 0.0) (effMerch / subtotal).coerceIn(0.0, 1.0) else 1.0
-                    var gross = 0.0
-                    var share247 = 0.0
-                    var partnerNet = 0.0
-                    partnerCartItems.forEach { item ->
-                        val itemGross = (item.unitPrice * item.quantity) * factor
-                        val pct = item.product.partnerCommissionPercent.coerceIn(0.0, 95.0)
-                        val cut = itemGross * (pct / 100.0)
-                        gross += itemGross
-                        share247 += cut
-                        partnerNet += (itemGross - cut).coerceAtLeast(0.0)
-                    }
-                    Triple(gross, share247, partnerNet)
-                }
-            }
-            if (partnerFolder != null || partnerSplitBreakdown != null) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = AccentGold.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, AccentGold.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth().testTag("checkout_partner_mou_split_card")
-                ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Partner MOU Split (${partnerFolder?.businessName ?: partnerCartItems.firstOrNull()?.product?.partnerName ?: "Partner"})",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Black,
-                            color = AccentGold
-                        )
-                        if (partnerSplitBreakdown != null) {
-                            val (_, pShare247, pNet) = partnerSplitBreakdown
-                            Text(
-                                text = "${storeProfile.storeName}: ${nairaFormat.format(pShare247)} • Partner Net: ${nairaFormat.format(pNet)}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
