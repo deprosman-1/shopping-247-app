@@ -1068,6 +1068,17 @@ fun CheckoutScreen(
 
                                 isPlacingOrder = true
                                 if (restoredItems.isEmpty() && pendingForResume != null) {
+                                    val pendingIsPoA = pendingForResume.paymentMethod == PaymentMethod.CASH_ON_DELIVERY ||
+                                        pendingForResume.cashlessPaymentMode.isDoorstep ||
+                                        pendingForResume.chosenPaymentGroup.equals(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name, ignoreCase = true)
+                                    if (pendingIsPoA && !pendingForResume.arrivalPaymentActivated) {
+                                        isPlacingOrder = false
+                                        val msg = "All payment methods are locked for Order ${pendingForResume.orderId}. Present your Order ID at ${selectedArrivalChannel.label} so Pickup Station Staff or Doorstep Rider can activate payment."
+                                        skippedStepNotice = msg
+                                        skippedStepActionTarget = "PAYMENT"
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        return@UploadPaymentReceiptOrderConfirmationAndTotalStep
+                                    }
                                     viewModel.resumePaymentForSubmittedOrder(
                                         orderId = pendingForResume.orderId,
                                         cashlessMode = selectedCashlessMode,
@@ -2648,7 +2659,8 @@ private fun PaymentConfirmedStatusStep(
             }
 
             if (!isConfirmed) {
-                val isArrivalPaymentLocked = isDoorstep && !(order?.arrivalPaymentActivated == true)
+                val isArrivalPaymentLocked = (isDoorstep || order?.chosenPaymentGroup.equals(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name, ignoreCase = true)) &&
+                    !(order?.arrivalPaymentActivated == true)
                 val arrivalLockLabel = if (order?.chosenDeliveryChannel?.contains("PICKUP", ignoreCase = true) == true ||
                     order?.deliveryAddress?.contains("Pickup Station", ignoreCase = true) == true
                 ) {
@@ -4993,6 +5005,28 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                     color = PaystackTeal,
                     modifier = Modifier.testTag("checkout_mode_a_section")
                 )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = PaystackTeal.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, PaystackTeal.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("checkout_online_pin_handoff_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Security, contentDescription = null, tint = PaystackTeal, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Pays & submits BOTH order and payment immediately via Paystack. At Pickup Station or Doorstep, only give your Order ID & 4-Digit PIN to Staff/Rider so they send the PIN back to Paystack to start the 1-hour Escrow countdown.",
+                            fontSize = 10.sp,
+                            lineHeight = 13.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
 
                 // 3 RECTANGULAR BOXES ARRANGED SIDE BY SIDE (ONE-CLICK OPEN)
                 Row(
@@ -5456,6 +5490,8 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                 }
 
                 // ONE-CLICK OPENED SUB-OPTIONS (a) & (b) FOR SELECTED ARRIVAL BOX
+                val isResumedOrderArrivalUnlocked = isResumingSubmittedOrder &&
+                    activePendingOrder?.let { it.arrivalPaymentActivated && it.arrivalSavedCardUnlocked } == true
                 val arrivalAccent = if (selectedArrivalChannel == ArrivalPaymentChannel.PICKUP_STATION) CyberCyan else SuccessGreen
                 Card(
                     shape = RoundedCornerShape(14.dp),
@@ -5470,8 +5506,37 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                             fontWeight = FontWeight.Black,
                             color = arrivalAccent
                         )
+                        if (!isResumedOrderArrivalUnlocked) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFDC2626).copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("checkout_arrival_all_methods_locked_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Default.Lock, contentDescription = "All payment methods locked", tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "ALL PAYMENT METHODS LOCKED — ORDER ONLY. No money is charged now. All payment options stay locked until Pickup Station Staff or Doorstep Rider activates them using your Order ID.",
+                                        fontSize = 10.sp,
+                                        lineHeight = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFDC2626)
+                                    )
+                                }
+                            }
+                        }
                         Text(
-                            text = "(a) Paystack One-Time Account & QR / SMS Link (Zero Cash)",
+                            text = if (isResumedOrderArrivalUnlocked) {
+                                "(a) Paystack One-Time Account & QR / SMS Link (ACTIVATED)"
+                            } else {
+                                "(a) Preferred Arrival Method — LOCKED UNTIL STAFF/RIDER ACTIVATION"
+                            },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -5498,17 +5563,26 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        if (!isResumedOrderArrivalUnlocked) {
+                                            Icon(Icons.Default.Lock, contentDescription = "Locked until arrival", tint = Color(0xFFDC2626), modifier = Modifier.size(12.dp))
+                                        }
+                                        Text(
+                                            text = "1-Time Paystack Acct",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = if (acctSelected) SuccessGreen else MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
                                     Text(
-                                        text = "1-Time Paystack Acct",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = if (acctSelected) SuccessGreen else MaterialTheme.colorScheme.onSurface,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = "Transfer digitally before inspection",
-                                        fontSize = 9.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = if (isResumedOrderArrivalUnlocked) "Transfer digitally before inspection" else "LOCKED UNTIL ARRIVAL",
+                                        fontSize = 8.5.sp,
+                                        fontWeight = if (isResumedOrderArrivalUnlocked) FontWeight.Normal else FontWeight.Black,
+                                        color = if (isResumedOrderArrivalUnlocked) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFDC2626),
                                         textAlign = TextAlign.Center
                                     )
                                 }
@@ -5529,17 +5603,26 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        if (!isResumedOrderArrivalUnlocked) {
+                                            Icon(Icons.Default.Lock, contentDescription = "Locked until arrival", tint = Color(0xFFDC2626), modifier = Modifier.size(12.dp))
+                                        }
+                                        Text(
+                                            text = "QR / SMS Paystack Link",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = if (qrSelected) AccentGold else MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
                                     Text(
-                                        text = "QR / SMS Paystack Link",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = if (qrSelected) AccentGold else MaterialTheme.colorScheme.onSurface,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = "Scan QR or tap SMS link on arrival",
-                                        fontSize = 9.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = if (isResumedOrderArrivalUnlocked) "Scan QR or tap SMS link on arrival" else "LOCKED UNTIL ARRIVAL",
+                                        fontSize = 8.5.sp,
+                                        fontWeight = if (isResumedOrderArrivalUnlocked) FontWeight.Normal else FontWeight.Black,
+                                        color = if (isResumedOrderArrivalUnlocked) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFDC2626),
                                         textAlign = TextAlign.Center
                                     )
                                 }
@@ -5549,8 +5632,6 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                         // (b) SAVED CARD (1-CLICK PAYSTACK) — LOCKED UNTIL ORDER ID ARRIVAL ACTIVATION
-                        val isResumedOrderArrivalUnlocked = isResumingSubmittedOrder &&
-                            activePendingOrder?.let { it.arrivalPaymentActivated && it.arrivalSavedCardUnlocked } == true
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = if (isResumedOrderArrivalUnlocked) AccentGold.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -5716,9 +5797,9 @@ private fun UploadPaymentReceiptOrderConfirmationAndTotalStep(
                         } else {
                             when (selectedCashlessMode) {
                                 CashlessPaymentMode.PAY_ON_ARRIVAL_ONE_TIME_ACCOUNT ->
-                                    "Submit Order — ${selectedArrivalChannel.label} 1-Time Acct ($formattedTotal)"
+                                    "Submit Order Only — ${selectedArrivalChannel.label} 1-Time Acct (Locked • $formattedTotal)"
                                 CashlessPaymentMode.PAY_ON_ARRIVAL_QR_LINK ->
-                                    "Submit Order — ${selectedArrivalChannel.label} QR / SMS Link ($formattedTotal)"
+                                    "Submit Order Only — ${selectedArrivalChannel.label} QR / SMS Link (Locked • $formattedTotal)"
                                 CashlessPaymentMode.ONLINE_ONE_TIME_ACCOUNT ->
                                     "Get 1-Time Paystack Account & Pay $formattedTotal"
                                 CashlessPaymentMode.ONLINE_CARD_USSD ->

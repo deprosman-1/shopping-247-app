@@ -1240,7 +1240,13 @@ fun CustomerDeliveryOtpBanner(
                     color = SuccessGreen
                 )
                 Text(
-                    text = "Paystack confirmed your payment! Give this 4-digit PIN to the Doorstep Rider or Pickup Station Admin Staff to send back to Paystack and resume your 1-Hour Escrow fund lock & countdown.",
+                    text = "Order ID: ${order.orderId}",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Paystack confirmed your payment! Give your Order ID (${order.orderId}) and this 4-digit PIN to the Pickup Station Staff or Doorstep Rider so they send the PIN back to Paystack to initiate your 1-Hour Escrow countdown.",
                     fontSize = 10.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -17039,7 +17039,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         return@placeOrder
                     }
 
-                    if (cashlessMode.isDoorstep) {
+                    if (isPaymentOnArrival) {
                         val prevMeta = _orderEscrowMetaMap.value[createdOrder.orderId] ?: OrderEscrowMeta()
                         setOrderEscrowMeta(
                             createdOrder.orderId,
@@ -17257,6 +17257,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
+            val prevMetaForLock = _orderEscrowMetaMap.value[existingOrder.orderId]
+            val isExistingPoA = existingOrder.paymentMethod == PaymentMethod.CASH_ON_DELIVERY ||
+                existingOrder.cashlessPaymentMode.isDoorstep ||
+                existingOrder.chosenPaymentGroup.equals(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name, ignoreCase = true) ||
+                prevMetaForLock?.chosenPaymentGroup.equals(CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name, ignoreCase = true)
+            val isExistingPoAActivated = (prevMetaForLock?.arrivalPaymentActivated == true) || existingOrder.arrivalPaymentActivated
+            if (isExistingPoA && !isExistingPoAActivated) {
+                onResult(
+                    false,
+                    existingOrder,
+                    null,
+                    "PAYMENT LOCKED: Order ${existingOrder.orderId} is a Payment on Arrival order. All payment methods remain locked until Pickup Station Staff or Doorstep Rider enters Order ID ${existingOrder.orderId} to activate payment."
+                )
+                return@launch
+            }
+            if (isExistingPoA && (cashlessMode == CashlessPaymentMode.WALLET || useWalletBalance)) {
+                onResult(
+                    false,
+                    existingOrder,
+                    null,
+                    "Wallet payments are disabled for Payment on Arrival order ${existingOrder.orderId}. Complete payment using the Staff/Rider-activated arrival channel."
+                )
+                return@launch
+            }
+
             val existingTotal = existingOrder.totalAmount.coerceAtLeast(0.0)
             val alreadyAppliedWallet = existingOrder.walletAmountUsed.coerceIn(0.0, existingTotal)
             val outstandingBeforeNewWallet = (existingTotal - alreadyAppliedWallet).coerceAtLeast(0.0)
@@ -17272,7 +17297,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            val isPaymentOnArrival = cashlessMode.isDoorstep || expectedPaymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL
+            val isPaymentOnArrival = isExistingPoA || cashlessMode.isDoorstep || expectedPaymentGroup == CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL
             val newAdditionalWallet = if (!isPaymentOnArrival && (useWalletBalance || cashlessMode == CashlessPaymentMode.WALLET)) {
                 minOf(_userWallet.value.balanceNaira, outstandingBeforeNewWallet).coerceAtLeast(0.0)
             } else 0.0
@@ -17344,6 +17369,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         cashlessState = CashlessEscrowState.UNPAID,
                         cashlessPaymentMode = cashlessMode,
                         escrowStatus = EscrowStatus.NONE,
+                        chosenPaymentGroup = CheckoutPaymentGroup.PAYMENT_ON_ARRIVAL.name,
+                        arrivalPaymentActivated = false,
+                        arrivalSavedCardUnlocked = false,
                         walletAmountUsed = mergedWalletTotal
                     )
                 )
